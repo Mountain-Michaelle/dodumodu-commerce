@@ -1,4 +1,4 @@
-import { sql, and, eq, inArray } from "drizzle-orm";
+import { sql, and, eq } from "drizzle-orm";
 import type { Db } from "../db";
 import { orders, abuseIpWindows } from "../schema";
 
@@ -207,9 +207,18 @@ export async function evidenceForOrders(
   //
   // Bounded to the page's own day range plus a day either side, so this can never
   // become a full-table scan however large the orders table grows.
-  const times = targets.map((o) => o.createdAt.getTime());
-  const from = new Date(Math.min(...times) - 86_400_000);
-  const to = new Date(Math.max(...times) + 86_400_000);
+  // A loop, not Math.min(...times): spreading an array passes every element as a call argument, and
+  // past roughly 120,000 of them V8 throws "Maximum call stack size exceeded". The monthly KPI report
+  // hands this function a whole window of orders, so a 12-month window hit that and returned a 500.
+  let earliestMs = Infinity;
+  let latestMs = -Infinity;
+  for (const o of targets) {
+    const t = o.createdAt.getTime();
+    if (t < earliestMs) earliestMs = t;
+    if (t > latestMs) latestMs = t;
+  }
+  const from = new Date(earliestMs - 86_400_000);
+  const to = new Date(latestMs + 86_400_000);
 
   const candidates = await db
     .select({
@@ -223,7 +232,11 @@ export async function evidenceForOrders(
     })
     .from(orders)
     .where(and(
-      inArray(orders.phoneNorm, identities),
+      // ONE array parameter, not inArray(): that sends a bind parameter per phone, and the Postgres
+      // protocol carries the parameter count in 16 bits, so a statement with more than 65,535 of them
+      // fails ("bind message has 4179 parameter formats but 0 parameters"). The monthly KPI report
+      // passes every order in its window through here, and a busy month has that many phones.
+      sql`${orders.phoneNorm} = ANY(${sql.param(identities)})`,
       // One query, bounded, rather than a query per row.
       sql`${orders.createdAt} >= ${from} AND ${orders.createdAt} <= ${to}`,
     ));
@@ -259,8 +272,8 @@ export async function evidenceForOrders(
   // reported "no previous orders" for a customer who had one.
   const deliveredBefore = new Map<string, { id: number; created_at: Date }[]>();
   if (targets.length > 0) {
-    const windowFrom = new Date(Math.min(...times) - 86_400_000 * 365);
-    const windowTo = new Date(Math.max(...times) + 86_400_000);
+    const windowFrom = new Date(earliestMs - 86_400_000 * 365);
+    const windowTo = new Date(latestMs + 86_400_000);
     const rows = await db.execute(sql`
       SELECT o.phone_norm, o.id, o.created_at
       FROM orders o
