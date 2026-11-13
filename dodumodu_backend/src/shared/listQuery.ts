@@ -119,6 +119,9 @@ export function normalizeSearch(value: string, min = 2): string | null {
  * also what a phone prefix match needs.
  */
 export function likePattern(term: string): string {
-  const escaped = term.replace(/[\\%_]/g, (matched) => `\\${matched}`);
-  return `%${escaped}%`;
+  return `%${escapeLike(term)}%`;
+}
+
+function escapeLike(term: string): string {
+  return term.replace(/[\\%_]/g, (matched) => `\\${matched}`);
 }

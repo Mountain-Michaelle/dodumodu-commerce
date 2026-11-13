@@ -30,7 +30,7 @@ import {
 import {
   orderCrmService, availableActions, type OrderAction,
 } from "../../services/orderCrmService";
-import { parseListQuery, pageMeta, normalizeSearch, likePattern } from "../../shared/listQuery";
+import { parseListQuery, pageMeta, normalizeSearch } from "../../shared/listQuery";
 import { orderListFiltersSchema } from "../../validation/adminSchema";
 import { orderSchema } from "../../validation/orderSchema";
 import { orderCsv } from "./csv";
@@ -252,7 +252,7 @@ orderV2Routes.get("/", async (c) => guarded(c, async () => {
   const db = createDb(c.env.DATABASE_URL);
   const search = normalizeSearch(query.search);
   const { rows, total } = await ordersRepo.listForAdmin(db, {
-    search: search ? likePattern(search) : null,
+    search,
     filters: filtersFromQuery(query.filters),
     sort: query.sort,
     limit: query.limit,
@@ -299,7 +299,7 @@ orderV2Routes.get("/export", async (c) => guarded(c, async () => {
   const db = createDb(c.env.DATABASE_URL);
   const search = normalizeSearch(query.search);
   const { rows } = await ordersRepo.listForAdmin(db, {
-    search: search ? likePattern(search) : null,
+    search,
     filters: filtersFromQuery(query.filters),
     sort: query.sort,
     limit: query.limit,

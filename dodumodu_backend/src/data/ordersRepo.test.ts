@@ -36,6 +36,9 @@ function stubDb(row: unknown, captured: Captured): Db {
 function renderSql(where: unknown): string {
   const chunks = (where as { queryChunks?: unknown[] }).queryChunks ?? [];
   return chunks.map((chunk) => {
+    if (Array.isArray((chunk as { queryChunks?: unknown[] }).queryChunks)) return renderSql(chunk);
+    // inArray(...) interpolates its values as an array of parameters ({ value }); show them as (a,b).
+    if (Array.isArray(chunk)) return `(${chunk.map((p) => String((p as { value?: unknown }).value ?? p)).join(",")})`;
     const value = (chunk as { value?: unknown }).value;
     if (Array.isArray(value)) return value.join("");
     if (typeof chunk === "string") return chunk;
@@ -105,4 +108,50 @@ test("quickDateRange resolves half-open Lagos-calendar ranges", () => {
     ["2025-12-31T23:00:00.000Z", "2026-01-31T23:00:00.000Z"]);
   assert.deepEqual(iso(quickDateRange("last-month", now)),
     ["2025-11-30T23:00:00.000Z", "2025-12-31T23:00:00.000Z"]);
+});
+
+/* The orders search. Every branch is a substring match (a fragment from anywhere in a reference, a phone
+   number or a name finds the order), the term is escaped, and status is resolved to enum values. The
+   plan - one trigram index per field, answered as a bitmap union - is verified against the database by
+   hand (migration 0030); what is pinned here is the condition the repo builds. */
+
+/** Stand-in for matchingIds' chain: select().from().innerJoin().leftJoin().where().orderBy().limit(). */
+function stubListDb(captured: Captured): Db {
+  const chain: Record<string, unknown> = {};
+  for (const step of ["from", "innerJoin", "leftJoin", "orderBy"]) chain[step] = () => chain;
+  chain.where = (condition: unknown) => { captured.where = condition; return chain; };
+  chain.limit = async () => [];
+  return { select: () => chain } as unknown as Db;
+}
+
+async function searchSql(term: string): Promise<string> {
+  const captured: Captured = { where: undefined };
+  await ordersRepo.matchingIds(stubListDb(captured), term, filtersFromQuery({}), 20);
+  return renderSql(captured.where);
+}
+
+test("order search matches the term anywhere in the reference, phone and name", async () => {
+  const sqlText = await searchSql("okafor");
+  assert.match(sqlText, /lower\(\[reference\]\) like %okafor%/);
+  assert.match(sqlText, /\[phone\] like %okafor%/);
+  assert.match(sqlText, /lower\(\[customer_name\]\) like %okafor%/);
+  // not wrapped twice (the routes used to pre-wrap the term and the repo wrapped it again)
+  assert.ok(!sqlText.includes("%%"), sqlText);
+});
+
+test("order search escapes LIKE wildcards, so 100% means those characters", async () => {
+  assert.match(await searchSql("100%"), /like %100\\%%/);
+});
+
+test("order search resolves status words to enum values, with - or _ standing for a space", async () => {
+  assert.match(await searchSql("deliv"), /delivered/);
+  assert.match(await searchSql("not-pick"), /not_picking/);
+  assert.match(await searchSql("not pick"), /not_picking/);
+  assert.ok(!(await searchSql("okafor")).includes("not_picking"), "a name search does not drag in statuses");
+});
+
+test("a search made only of separators is not a status search", async () => {
+  for (const term of ["_", "__", "-", "--"]) {
+    assert.ok(!(await searchSql(term)).includes("awaiting_payment"), `"${term}" matched every status that has a space`);
+  }
 });

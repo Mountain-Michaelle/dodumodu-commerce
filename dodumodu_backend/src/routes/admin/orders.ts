@@ -8,7 +8,7 @@ import {
 } from "../../data/ordersRepo";
 import { orderCrmService, availableActions } from "../../services/orderCrmService";
 import { assignmentRepo } from "../../data/assignmentRepo";
-import { parseListQuery, pageMeta, normalizeSearch, likePattern } from "../../shared/listQuery";
+import { parseListQuery, pageMeta, normalizeSearch } from "../../shared/listQuery";
 import { orderListFiltersSchema } from "../../validation/adminSchema";
 import { PERMISSIONS } from "../../auth/adminAuth";
 import { orderCsv } from "./csv";
@@ -150,7 +150,7 @@ export function orderRoutes() {
     const db = createDb(c.env.DATABASE_URL);
     const search = normalizeSearch(query.search);
     const { rows, total } = await ordersRepo.listForAdmin(db, {
-      search: search ? likePattern(search) : null,
+      search,
       filters: filtersFromQuery(query.filters),
       sort: query.sort,
       limit: query.limit,
@@ -214,7 +214,7 @@ export function orderRoutes() {
     // button offers, and exporting the whole table from a browser action is how a
     // list endpoint turns into an accidental full-table scan.
     const { rows } = await ordersRepo.listForAdmin(db, {
-      search: search ? likePattern(search) : null,
+      search,
       filters: filtersFromQuery(query.filters),
       sort: query.sort,
       limit: query.limit,
