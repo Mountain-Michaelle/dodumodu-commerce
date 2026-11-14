@@ -260,13 +260,16 @@ orderV2Routes.get("/", async (c) => guarded(c, async () => {
     // Row-level scope (Phase 6): a mono operator's list is only their own orders.
     scope: orderScope(sess).sqlWhere(),
   });
-  const spam = await withSpamFlags(db, rows);
+  // Independent of each other, so they run together (one round trip, not two in a row).
+  const [spam, evidence] = await Promise.all([
+    withSpamFlags(db, rows),
+    orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
+      id: row.id, reference: row.reference, createdAt: row.createdAt,
+      phoneNorm: row.phoneNorm ?? null, address: row.address ?? "",
+      productId: row.productId, quantity: row.quantity,
+    }))),
+  ]);
   const spamById = new Map(spam.map((s) => [s.id, s.spamFlagged]));
-  const evidence = await orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
-    id: row.id, reference: row.reference, createdAt: row.createdAt,
-    phoneNorm: row.phoneNorm ?? null, address: row.address ?? "",
-    productId: row.productId, quantity: row.quantity,
-  })));
   const orders = rows.map((o: OrderListItem) => {
     const item = evidence.get(o.id);
     return {

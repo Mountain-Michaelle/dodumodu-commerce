@@ -161,18 +161,20 @@ export function orderRoutes() {
 
 
     // Both enrichments are whole-page, fixed-cost queries. Neither adds a query
-    // per displayed row.
-    const spam = await withSpamFlags(db, rows);
+    // per displayed row, and neither needs the other's result, so they run together.
+    const [spam, evidence] = await Promise.all([
+      withSpamFlags(db, rows),
+      orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
+        id: row.id,
+        reference: row.reference,
+        createdAt: row.createdAt,
+        phoneNorm: row.phoneNorm ?? null,
+        address: row.address ?? "",
+        productId: row.productId,
+        quantity: row.quantity,
+      }))),
+    ]);
     const spamById = new Map(spam.map((s) => [s.id, s.spamFlagged]));
-    const evidence = await orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
-      id: row.id,
-      reference: row.reference,
-      createdAt: row.createdAt,
-      phoneNorm: row.phoneNorm ?? null,
-      address: row.address ?? "",
-      productId: row.productId,
-      quantity: row.quantity,
-    })));
     const orders = rows.map((o: OrderListItem) => {
       const item = evidence.get(o.id);
       return {
@@ -248,36 +250,39 @@ export function orderRoutes() {
     const order = await ordersRepo.findById(db, Number(c.req.param("id")));
     if (!order) return c.json({ error: { code: "NOT_FOUND", message: "Order not found" } }, 404);
 
-    // One order plus its history: two reads, both indexed by order_id, because a
-    // detail screen that fetched the history per event would be exactly the N+1
+    // One order plus everything a detail screen shows about it. Every read below depends only on the
+    // order loaded above, and none on another, so they run together: one round trip of latency
+    // instead of five in a row (on the production driver each is an HTTPS request). All are
+    // fixed-cost, indexed lookups - a detail screen that fetched per event would be exactly the N+1
     // this project is meant to avoid.
-    const history = await ordersRepo.statusHistoryForOrder(db, order.id);
-    // Assignment history: who this order has been assigned to, newest first, so
-    // the order modal can show the current owner and the reversal control with
-    // its own trail - separate from status history, because assignment is not a
-    // status. One indexed read - skipped entirely while Assignment Mode is dark,
-    // so the flag costs nothing on the default deployment.
-    const assignments = assignmentEnabled(c) ? await assignmentRepo.listForOrder(db, order.id) : [];
-    // The full spam flag lives HERE and not on the list: this is where an operator
-    // has room to read a reason and decide whether to revert it.
     //
-    // Resolved from the canonical identity rather than the raw phone text, so it
-    // matches however this particular order happened to be typed. A null identity
-    // shows no flag - it never means "not flagged by accident".
+    // The spam flag is resolved from the canonical identity rather than the raw phone text, so it
+    // matches however this particular order happened to be typed. A null identity shows no flag - it
+    // never means "not flagged by accident".
     const phoneNorm = normalizePhone(order.phone);
-    const spamFlag = phoneNorm ? await spamRepo.findActive(db, phoneNorm) : null;
-    // Customer evidence and abuse observation. Both are strictly read-only: this
-    // endpoint reports, it never decides anything about the order.
-    const item = await orderEvidence.evidenceForOrder(db, {
-      id: order.id,
-      reference: order.reference,
-      createdAt: order.createdAt,
-      phoneNorm: phoneNorm,
-      address: order.address,
-      productId: order.productId,
-      quantity: order.quantity,
-    });
-    const abuse = await orderEvidence.abuseObservationForIp(db, order.createdFromIp);
+    const [history, assignments, spamFlag, item, abuse] = await Promise.all([
+      ordersRepo.statusHistoryForOrder(db, order.id),
+      // Assignment history: who this order has been assigned to, newest first, so the order modal can
+      // show the current owner and the reversal control with its own trail - separate from status
+      // history, because assignment is not a status. Skipped entirely while Assignment Mode is dark,
+      // so the flag costs nothing on the default deployment.
+      assignmentEnabled(c) ? assignmentRepo.listForOrder(db, order.id) : Promise.resolve([]),
+      // The full spam flag lives HERE and not on the list: this is where an operator has room to read
+      // a reason and decide whether to revert it.
+      phoneNorm ? spamRepo.findActive(db, phoneNorm) : Promise.resolve(null),
+      // Customer evidence and abuse observation. Both are strictly read-only: this endpoint reports,
+      // it never decides anything about the order.
+      orderEvidence.evidenceForOrder(db, {
+        id: order.id,
+        reference: order.reference,
+        createdAt: order.createdAt,
+        phoneNorm: phoneNorm,
+        address: order.address,
+        productId: order.productId,
+        quantity: order.quantity,
+      }),
+      orderEvidence.abuseObservationForIp(db, order.createdFromIp),
+    ]);
     return c.json({
       order: { ...order, actions: availableActions(order) },
       history,
