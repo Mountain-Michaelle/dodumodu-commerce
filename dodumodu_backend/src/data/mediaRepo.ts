@@ -145,36 +145,48 @@ export const mediaRepo = {
       ? asc(sortColumn(opts.sort.field))
       : desc(sortColumn(opts.sort.field));
 
-    const rows = await db.select().from(media)
+    // The page and the count share a WHERE and need nothing from each other, so they run together.
+    const rowsQuery = db.select().from(media)
       .where(where)
       .orderBy(ordered, desc(media.id))
       .limit(opts.limit)
       .offset(opts.offset);
-
-    const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(media).where(where);
+    const [rows, [{ total }]] = await Promise.all([
+      rowsQuery,
+      db.select({ total: sql<number>`count(*)::int` }).from(media).where(where),
+    ]);
     return { rows, total };
   },
 
   /**
-   * The whole inventory in one round trip. Called once per listing rather than
-   * once per row: asking on the page costs a single query however many rows are
-   * shown, and asking per row is fifty HTTP round trips to the database on the
+   * The references for the keys asked about, in one round trip. Called once per listing
+   * rather than once per row: asking on the page costs a single query however many rows
+   * are shown, and asking per row is fifty HTTP round trips to the database on the
    * page a person opens most often.
+   *
+   * Pass the keys the caller will look up (the page's, or the one being deleted). Without
+   * them this returns the WHOLE inventory - every reference to every image - which is what a
+   * 24-row page used to download and index in Node on every open: 35 ms of database time and
+   * 131 ms end to end at 20,000 library images, growing with the library, to answer for 24.
    * This reads the SAME fragment referencesForKey reads, so the library's "In
    * use" column and the delete guard's refusal reason are two views of one
    * statement and cannot disagree about a key. The library also gets the owner
    * columns for free, which is what lets it say "used by Sparkler (product 42)"
    * rather than a bare "in use".
    */
-  async referencesByKey(db: Db): Promise<Map<string, MediaReference[]>> {
-    const rows = await db
+  async referencesByKey(db: Db, keys?: string[]): Promise<Map<string, MediaReference[]>> {
+    if (keys && keys.length === 0) return new Map();
+    const query = db
       .select({
         key: sql<string>`refs.key`,
         source: sql<string>`refs.source`,
         ownerId: sql<number | null>`refs.owner_id`,
         ownerKind: sql<MediaReference["ownerKind"]>`refs.owner_kind`,
       })
-      .from(sql`(${REFERENCES}) refs`);
+      .from(sql`(${REFERENCES}) refs`)
+      .$dynamic();
+    // One array parameter, not a bind parameter per key (the protocol caps those at 65,535).
+    const rows = await (keys ? query.where(sql`refs.key = ANY(${sql.param(keys)})`) : query);
 
     const byKey = new Map<string, MediaReference[]>();
     for (const row of rows) {
@@ -224,7 +236,7 @@ export const mediaRepo = {
    * explanation disagree - so publishes are included here now.
    */
   async referencesForKey(db: Db, r2Key: string): Promise<MediaReference[]> {
-    const byKey = await mediaRepo.referencesByKey(db);
+    const byKey = await mediaRepo.referencesByKey(db, [r2Key]);
     return byKey.get(r2Key) ?? [];
   },
 
