@@ -171,13 +171,16 @@ export function ordersView({ shell, identity }) {
     return el("input", {
       type: "checkbox", "aria-label": `Select order ${row.reference}`,
       checked: state.selected.has(row.id),
+      dataset: { orderId: row.id },
       onchange: (event) => {
         if (event.target.checked) state.selected.add(row.id);
         else state.selected.delete(row.id);
-        // Re-render rather than patch the bar in place: the bulk action set depends
-        // on which rows are on screen, and a partial update is how a bar offers an
-        // action for rows that are no longer there.
-        render({ orders: lastOrders, page: lastPage });
+        // The bar and the toolbar are REBUILT from the loaded rows, never patched: the bulk
+        // action set depends on which rows are on screen, and a partial update is how a bar
+        // offers an action for rows that are no longer there. What is not rebuilt is the
+        // table, which does not depend on the selection - rebuilding 50 to 1000 rows on every
+        // tick also destroyed the checkbox the operator was on, so keyboard focus was lost.
+        renderSelection();
       },
     });
   }
@@ -405,22 +408,19 @@ export function ordersView({ shell, identity }) {
   let lastOrders = [];
   let lastPage = null;
 
-  function render({ orders, page }) {
-    lastOrders = orders;
-    lastPage = page;
+  // The export/copy targets: ticked rows win, otherwise the visible page.
+  // lastOrders must be the source (never a re-fetch), because the loaded
+  // page on screen IS the definition of "this page".
+  const targetRows = () => (state.selected.size > 0
+    ? lastOrders.filter((row) => state.selected.has(row.id))
+    : lastOrders);
+  const targetLabel = () => (state.selected.size > 0
+    ? `${state.selected.size} selected order${state.selected.size === 1 ? "" : "s"}`
+    : `the ${lastOrders.length} order${lastOrders.length === 1 ? "" : "s"} on this page`);
 
-    // The export/copy targets: ticked rows win, otherwise the visible page.
-    // lastOrders must be the source (never a re-fetch), because the loaded
-    // page on screen IS the definition of "this page".
-    const targetRows = () => (state.selected.size > 0
-      ? lastOrders.filter((row) => state.selected.has(row.id))
-      : lastOrders);
-    const targetLabel = () => (state.selected.size > 0
-      ? `${state.selected.size} selected order${state.selected.size === 1 ? "" : "s"}`
-      : `the ${lastOrders.length} order${lastOrders.length === 1 ? "" : "s"} on this page`);
-
-    ui.results(
-      el("div", { class: "list-summary" },
+  /** The toolbar row: the count, Assignment Mode, export and copy. Its labels follow the selection. */
+  function summaryRow(page) {
+    return el("div", { class: "list-summary" },
         resultCount({ page, noun: "order" }),
         el("div", { class: "list-actions" },
           // Assignment Mode is a view switch, not a filter value, so it lives in
@@ -472,12 +472,28 @@ export function ordersView({ shell, identity }) {
             onclick: () => copyAsText(targetRows(), targetLabel()),
           },
             el("span", { class: "toolbar-icon" }, svgIcon(ICON_COPY)),
-            el("span", { class: "button-label", text: state.selected.size > 0 ? "Copy selected as text" : "Copy page as text" })))),
-      // The bulk bar rides directly under the toolbar, ABOVE the table: a
-      // selection is acted on from the top of the screen, not after scrolling
-      // past every row to the paginator (where it used to live).
-      state.selected.size > 0 ? bulkBarFor([...state.selected]) : null,
-      adminTable({
+            el("span", { class: "button-label", text: state.selected.size > 0 ? "Copy selected as text" : "Copy page as text" }))));
+  }
+
+  /** The bulk bar for the current selection, or null when nothing is ticked. */
+  function selectionBar() {
+    // The bulk bar rides directly under the toolbar, ABOVE the table: a
+    // selection is acted on from the top of the screen, not after scrolling
+    // past every row to the paginator (where it used to live).
+    return state.selected.size > 0 ? bulkBarFor([...state.selected]) : null;
+  }
+
+  // The four things on screen, kept so a selection change can swap the two that depend on it
+  // (toolbar labels, bulk bar) without touching the table.
+  let parts = null;
+
+  function render({ orders, page }) {
+    lastOrders = orders;
+    lastPage = page;
+    parts = {
+      summary: summaryRow(page),
+      bar: selectionBar(),
+      table: adminTable({
         caption: "Orders",
         rows: orders,
         rowKey: (row) => row.id,
@@ -512,13 +528,37 @@ export function ordersView({ shell, identity }) {
           { label: "Actions", className: "col-actions", render: ({ row }) => actionMenu(rowMenuActions(row)) },
         ],
       }),
-      adminPagination({
+      pager: adminPagination({
         page,
         onPage: (n) => { state.page = n; load(); },
         onPageSize: (n) => { state.pageSize = n; state.page = 1; load(); },
-      }));
+      }),
+    };
+    ui.results(parts.summary, parts.bar, parts.table, parts.pager);
 
     if (assignHost) renderAssignmentControls(assignHost);
+  }
+
+  /**
+   * A tick changed the selection: rebuild the toolbar and the bulk bar, leave the table where it is.
+   * The table is a function of the loaded rows only (the checkbox state is the one thing in it that
+   * follows the selection, and it is synced below), so rebuilding it was pure cost: 2,354 DOM nodes
+   * at 50 rows and 43,339 at 1,000 on every single tick, and the focused checkbox destroyed each time.
+   */
+  function renderSelection() {
+    if (!parts) return;
+    const summary = summaryRow(lastPage);
+    const bar = selectionBar();
+    parts.summary.replaceWith(summary);
+    if (parts.bar && bar) parts.bar.replaceWith(bar);
+    else if (parts.bar) parts.bar.remove();
+    else if (bar) summary.after(bar);
+    parts.summary = summary;
+    parts.bar = bar;
+    // "Clear" unticks rows that are still on screen.
+    for (const box of parts.table.querySelectorAll("input[data-order-id]")) {
+      box.checked = state.selected.has(Number(box.dataset.orderId));
+    }
   }
 
   /* ---- row actions, driven entirely by the server ---- */
@@ -691,7 +731,7 @@ export function ordersView({ shell, identity }) {
     const selectedRows = () => lastOrders.filter((row) => state.selected.has(row.id));
     return bulkBar({
       count: ids.length,
-      onClear: () => { state.selected.clear(); render({ orders: lastOrders, page: lastPage }); },
+      onClear: () => { state.selected.clear(); renderSelection(); },
       actions: [
         offer("deliver", "Mark delivered", false),
         offer("revert", "Revert delivery", false),
