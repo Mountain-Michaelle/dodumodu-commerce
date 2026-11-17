@@ -84,7 +84,25 @@ export function productsView({ shell, identity, onNavigate }) {
       }));
   }
 
+  // While any row is building, the list refreshes itself quietly (no spinner) until it is live or failed, so a row
+  // never keeps saying "Deploying" after the build has finished. Stops when the list leaves the screen.
+  let listTimer = null;
+  function watchBuilding(products) {
+    clearTimeout(listTimer);
+    if (!products.some((row) => row.latestPublish?.buildStatus === "triggered")) return;
+    listTimer = setTimeout(async () => {
+      if (!host?.isConnected) return;
+      try {
+        const data = await api.get(`/products${qs({
+          q: state.q, categoryId: state.categoryId, active: state.active, page: state.page, pageSize: state.pageSize,
+        })}`);
+        if (host?.isConnected) render(data);
+      } catch { watchBuilding(products); }
+    }, 4000);
+  }
+
   function render({ products, page }) {
+    watchBuilding(products);
     const showView = can("products:read"); // view storefront is a read-level action
     ui.results(
       el("div", { class: "list-summary" }, resultCount({ page, noun: "product" })),
@@ -121,12 +139,15 @@ export function productsView({ shell, identity, onNavigate }) {
               return el("span", { class: "badge badge-neutral", text: "Not published" });
             }
             const status = row.latestPublish.buildStatus ?? "pending";
-            const label = status === "pending" ? "Awaiting deploy"
-              : status === "triggered" ? "Deploying"
-              : status === "failed" ? "Deploy failed"
-              : "Published";
+            const hasLive = Boolean(row.latestPublish.hasLive);
+            // "verified" is the only state that means customers are being served this version. While a newer
+            // version builds or fails, the previous verified one stays live, and the label says so.
+            const label = status === "verified" ? "Live"
+              : status === "triggered" ? (hasLive ? "Updating (previous version live)" : "Deploying")
+              : status === "failed" ? (hasLive ? "Update failed (previous version live)" : "Deploy failed")
+              : (hasLive ? "Update not started (previous version live)" : "Awaiting deploy");
             return statusBadge(
-              status === "failed" ? "failed" : status === "triggered" ? "triggered" : "active",
+              status === "failed" ? "failed" : status === "triggered" ? "triggered" : status === "verified" ? "active" : "neutral",
               label);
           }},
           { label: "Updated", className: "col-when", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.updatedAt) }) },
@@ -211,7 +232,7 @@ export function productsView({ shell, identity, onNavigate }) {
           // Offered only when there is a snapshot and the last attempt did not reach
           // Cloudflare. It re-fires the deploy against the SAME snapshot, so retrying
           // can never change what customers will receive.
-          latestPublish && latestPublish.buildStatus === "failed"
+          latestPublish && ["failed", "pending"].includes(latestPublish.buildStatus)
             ? el("button", {
               class: "button button-danger", type: "button", text: "Rebuild storefront",
               title: "Ask Cloudflare to rebuild the site from the last published snapshot",
@@ -246,11 +267,24 @@ export function productsView({ shell, identity, onNavigate }) {
           options: [{ value: "", label: "— none —" }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
         }),
         adminField({ name: "active", label: "Active (visible on the storefront)", type: "checkbox", value: product.active !== false }),
+        adminField({
+          name: "botCheckEnabled", label: "Bot check on the order form (Cloudflare)", type: "checkbox", value: product.botCheckEnabled !== false,
+          hint: "Takes effect within a minute, no rebuild. Off: customers are never asked to verify; spam protection then relies on the hidden field and the spam rules. Orders that skipped the check are marked in the order list.",
+        }),
       ] }),
       fieldset({ legend: "Search engine listing", columns: 2, fields: [
         adminField({ name: "seoTitle", label: "SEO title", value: product.seoTitle || "" }),
         adminField({ name: "seoDescription", label: "SEO description", value: product.seoDescription || "", type: "textarea" }),
       ] }),
+      el("div", { class: "form-section" },
+        el("h3", { class: "detail-heading", text: "Carousel images" }),
+        isNew
+          ? el("p", { class: "form-note", text: "After you create the product, the carousel image uploader opens so you can add its photos." })
+          : el("p", { class: "form-note", text: "The photos customers swipe through on the product page. The first one is the main photo. Save any changes above first: this opens a separate window." }),
+        isNew ? null : el("button", {
+          class: "button", type: "button", text: "Add or manage carousel images",
+          onclick: () => { modal.close(); openImages(product); },
+        })),
       isNew ? null : el("p", { class: "form-note" },
         "Changing the price affects only NEW orders. Every order already placed keeps the price, discount and total it was created with."),
       saveBar({
@@ -268,6 +302,7 @@ export function productsView({ shell, identity, onNavigate }) {
             seoTitle: values.seoTitle || null,
             seoDescription: values.seoDescription || null,
             active: values.active,
+            botCheckEnabled: values.botCheckEnabled,
           };
           try {
             if (isNew) {
@@ -275,6 +310,7 @@ export function productsView({ shell, identity, onNavigate }) {
               toast(`Product “${created.name}” created`, "success");
               modal.close();
               load();
+              openImages(created);
             } else {
               await api.patch(`/products/${product.id}`, {
                 ...payload, expectedUpdatedAt: toWireTimestamp(product.updatedAt),
@@ -405,28 +441,38 @@ export function productsView({ shell, identity, onNavigate }) {
  */
 function publishOutcome(result) {
   const deployment = result?.deployment || {};
-  if (deployment.status === "failed") {
+  // "failed" (GitHub refused or was unreachable) and "pending" (no token configured) both mean no build is
+  // running. Both carry the exact reason, which is shown rather than a generic apology.
+  if (deployment.status === "failed" || deployment.status === "pending") {
     return {
       kind: "error",
-      message: "Published. Storefront rebuild FAILED.",
-      detail: deployment.error || "Cloudflare did not accept the rebuild request. The snapshot is safe - retry the rebuild.",
+      message: result.reused
+        ? "Already published, but the build could not start."
+        : "Published, but the build could not start.",
+      detail: deployment.error || "The deploy request was not accepted. The snapshot is safe - retry the build.",
       retry: true,
     };
   }
-  if (deployment.status === "pending") {
-    // No deploy hook configured: local development, or a deployment that has not
-    // been wired up yet. The publish is real either way.
+  if (result.outcome === "unchanged") {
     return {
       kind: "success",
-      message: `Published (snapshot #${result.publishId}).`,
-      detail: "No deploy hook is configured, so the storefront was not rebuilt. Run npm run prerender locally.",
+      message: "No changes since the last publish.",
+      detail: "This version is already built and live. Nothing was rebuilt.",
+      retry: false,
+    };
+  }
+  if (result.outcome === "already-running") {
+    return {
+      kind: "success",
+      message: "This version is already being built.",
+      detail: "No second build was started. Watch the steps in the panel.",
       retry: false,
     };
   }
   return {
     kind: "success",
-    message: `Published (snapshot #${result.publishId}).`,
-    detail: "Storefront rebuild in progress.",
+    message: `Published (${result.publishRef || `snapshot #${result.publishId}`}).`,
+    detail: "Build started. The panel shows each step as it happens.",
     retry: false,
   };
 }
@@ -459,10 +505,9 @@ async function openPublish(product) {
       const outcome = publishOutcome(result);
       toast(outcome.message, outcome.kind, 6000);
       if (outcome.detail) toast(outcome.detail, outcome.kind === "error" ? "error" : "info", 9000);
-      if (outcome.retry) offerRetry(product);
-      // Reopened either way: the history list is how the operator sees the status
-      // they were just told about, and the detail view carries the retry button.
+      // Reopened either way: the detail view carries the live steps, the exact error and the retry button.
       load();
+      openDetail(product.id);
     } catch (err) {
       // Only reachable when the PUBLISH itself failed - the snapshot was never
       // written - which is genuinely an error and genuinely different.
@@ -471,21 +516,17 @@ async function openPublish(product) {
   }
 
   /** Retries only the rebuild, against the snapshot that already exists. */
-  async function retryDeploy(product) {
+  async function retryDeploy(product, refresh) {
     try {
       const result = await api.post(`/products/${product.id}/redeploy`, {});
       const outcome = publishOutcome(result);
-      toast(outcome.kind === "error" ? "Rebuild failed again." : "Rebuild requested.", outcome.kind, 6000);
+      toast(outcome.kind === "error" ? "The build could not start." : "Build started.", outcome.kind, 6000);
       if (outcome.kind === "error" && outcome.detail) toast(outcome.detail, "error", 9000);
       load();
+      if (refresh) refresh(); else openDetail(product.id);
     } catch (err) {
       toastError(err);
     }
-  }
-
-  function offerRetry(product) {
-    toast("Use “Rebuild storefront” on this product to try again.", "info", 8000);
-    void product;
   }
 
   /**
@@ -500,6 +541,16 @@ async function loadDeploymentStatus(product, host) {
   try {
     const status = await api.get(`/products/${product.id}/status`);
     mountDeploymentStatus(host, status, { onRetry: () => retryDeploy(product, refresh) });
+    // While a build runs the panel keeps itself current: poll until it is live or failed, and stop as soon as
+    // the panel is closed. A stale "deploying" is exactly what this exists to prevent.
+    clearTimeout(host._pollTimer);
+    const building = status.state === "DEPLOYING" || status.build?.state === "running";
+    host._pollUntil = host._pollUntil || Date.now() + 25 * 60 * 1000;
+    if (building && host.isConnected && Date.now() < host._pollUntil) {
+      host._pollTimer = setTimeout(() => { if (host.isConnected) refresh(); }, 3000);
+    } else if (!building) {
+      host._pollUntil = 0;
+    }
   } catch {
     mountStatusUnavailable(host, refresh);
   }
@@ -508,7 +559,7 @@ async function loadDeploymentStatus(product, host) {
 /** Plain-English names for the four deployment states. */
   function describeBuildStatus(status) {
     switch (status) {
-      case "pending": return "rebuild not started";
+      case "pending": return "build not started";
       // Deliberately not "building": the hook was accepted, and nothing has
       // confirmed a build has started.
       case "triggered": return "rebuild requested";

@@ -564,8 +564,9 @@ ok("turnstile: the page no longer hardcodes an eager challenges.cloudflare.com s
   !/<script[^>]+src="[^"]*challenges\.cloudflare\.com/i.test(html));
 ok("turnstile: the token callback bridges the page's global to the lazy loader",
   /window\.__turnstileTokenReceived/.test(html));
-ok("turnstile: the widget stays hidden until it loads, so it cannot shift layout",
-  hasRule(".cf-turnstile{display:none") && hasRule('.cf-turnstile[data-ready="true"]{display:block}'));
+ok("turnstile: the container is never display:none or clipped (either can stall the challenge)",
+  hasRule(".cf-turnstile{max-width:100%}") && !hasRule(".cf-turnstile{display:none")
+    && hasRule('.cf-turnstile[data-ready="true"]{min-height:65px;margin:0 0 12px}'));
 
 /* With no site key the widget is disabled, so ensureToken() resolves with nothing
    and the payload carries an empty token. That is CORRECT, and the server has to
@@ -578,13 +579,13 @@ const orchestrateSource = readFileSync(new URL("../shared/scripts/orchestrate.js
 const orderSchemaSource = backend("validation/orderSchema.ts");
 ok("turnstile: the payload always carries the field, empty included, so the server decides",
   /payload\.turnstileToken\s*=\s*form\.elements\[.turnstileToken.\]\?\.value\s*\|\|\s*""/.test(orchestrateSource));
-ok("turnstile: orchestrate waits for a token instead of posting a blank one when configured",
-  /await ensureToken\(\)/.test(orchestrateSource));
+ok("turnstile: the bot check never blocks sending - a token is used if there (or a moment away), otherwise the order goes without",
+  /payload\.turnstileToken = await quickToken\(/.test(orchestrateSource));
 ok("turnstile: the server's shape check accepts the blank token this build sends",
   !/turnstileToken:\s*z\.string\(\)\.min\(1\)/.test(orderSchemaSource)
     && /turnstileToken:\s*z\.string\(\)/.test(orderSchemaSource));
 ok("turnstile: the server keeps a real gate for the token, it is just not the schema's job",
-  /verifyTurnstile\(/.test(backend("routes/orders.ts")));
+  /verifyTurnstileOutcome\(/.test(backend("routes/orders.ts")));
 
 /* Copy must not promise pay on delivery where the gate now refuses it. */
 ok("copy: nothing on the page still claims pay on delivery is nationwide",

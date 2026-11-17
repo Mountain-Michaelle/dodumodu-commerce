@@ -90,8 +90,6 @@ export type Env = {
    * in the image path.
    */
   IMAGE_DELIVERY_BASE: string;
-  /** Cloudflare Pages deploy hook fired by the admin's Publish action. */
-  PAGES_DEPLOY_HOOK: string;
   /**
    * The PUBLIC storefront origin, e.g. https://yoursite.com.
    *
@@ -104,7 +102,6 @@ export type Env = {
   MAX_ORDER_QUANTITY: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
-  /** Public origin of the deployed Worker, e.g. https://<your-worker>.workers.dev. */ WORKER_URL: string;
   /** OPay API root, e.g. the sandbox or production host. */
   OPAY_BASE_URL: string;
   /**
@@ -143,6 +140,8 @@ export type Env = {
   OPAY_MERCHANT_ID: string;
   OPAY_WEBHOOK_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
+  /** The PUBLIC Turnstile site key. Applied to every storefront page at request time (see services/turnstileInjection.ts). */
+  TURNSTILE_SITE_KEY?: string;
   RECONCILE_CRON_SECRET: string;
 
   // admin-auth v2 secrets (Worker secrets only; see src/auth/config.ts)
@@ -158,6 +157,23 @@ export type Env = {
    * it reaches the backend, independent of the database. Empty/unset = feature skipped.
    */
   ORDER_BACKUP_EMAIL?: string;
+  /** Where orders held as verified spam are emailed (comma separated). Unset = nothing is ever held. */
+  SPAM_ORDER_EMAIL?: string;
+  /** Where rotating-phone-flood alerts are emailed (comma separated). Unset = every active admin's address. */
+  RPF_ALERT_EMAIL?: string;
+  /** "off" | "shadow" (default: log only) | "divert". */
+  RL_SPAM_ACTION?: string;
+  /** Orders one phone may place in 24h before further ones are held (default 5). */
+  RL_SPAM_PHONE_MAX_24H?: string;
+  RL_SPAM_SIMILAR_MIN?: string;
+  RL_SPAM_BURST_MIN?: string;
+  RL_SPAM_BURST_MINUTES?: string;
+  RL_SPAM_WINDOW_HOURS?: string;
+  /** "off" | "alert" (default). Alerts only; nothing is ever blocked automatically. */
+  RL_RPF_MODE?: string;
+  RL_RPF_DEVICE_PHONES?: string;
+  RL_RPF_IP_PHONES?: string;
+  RL_RPF_WINDOW_MINUTES?: string;
 
   // Build-deploy secrets — set via wrangler secret put; never committed.
   /** CI authenticates build-status mutations (mark-deployed/verified/failed) with this secret. */

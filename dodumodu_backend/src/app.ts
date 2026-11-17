@@ -11,6 +11,11 @@ import { catalogRoute } from "./routes/catalog";
 import { ordersRoute } from "./routes/orders";
 import { paymentsRoute } from "./routes/payments";
 import { adminRoute } from "./routes/admin";
+import { ciRoute } from "./routes/ci";
+import { productPageHandler } from "./routes/productPage";
+import { livePage, liveSlugs } from "./services/livePage";
+import { injectTurnstile, stripTurnstile } from "./services/turnstileInjection";
+import { botCheckEnabled } from "./services/botCheckSwitch";
 import { PUBLIC_ORIGIN_HEADER } from "./auth/public-origin";
 import { authRoute as adminAuthRoute, adminRoute as adminAuthAdminRoute } from "./auth/routes";
 import { adminBasePath, isLegacyAdminPath, rewriteAdminHtml } from "./config/adminBase";
@@ -24,7 +29,9 @@ import { visitorRetentionRoute } from "./routes/visitorRetention";
 import * as site from "./generated/site";
 import { robotsTxt, sitemapXml } from "./staticAssets";
 import { HTTPException } from "hono/http-exception";
-import { logError } from "./shared/logger";
+import { logError, logWarn } from "./shared/logger";
+import { reportConfigOnce } from "./config/configCheck";
+import { securityHeaders } from "./middleware/securityHeaders";
 
 /**
  * The CORS allowlist, from ALLOWED_ORIGINS (comma separated). Scoped to exact
@@ -46,6 +53,16 @@ export function isOriginAllowed(origin: string, allowedOrigins: string | undefin
 }
 
 export const app = new Hono<{ Bindings: Env }>();
+
+// Browser protections (CSP, frame, HSTS, nosniff, referrer) on every response; see middleware/securityHeaders.ts.
+app.use("*", securityHeaders());
+
+// Names (never values) of anything misconfigured in production, logged once per isolate. A report only: each
+// feature already refuses on its own, so a gap here never takes the storefront down.
+app.use("*", async (c, next) => {
+  reportConfigOnce(c.env as unknown as Record<string, unknown>, (problems) => logWarn("config_problems", { problems: problems.join("; ") }));
+  await next();
+});
 
 // Last line of defence: any fault no route handled is logged (Cloudflare Workers Logs) with
 // the method, path and cf-ray, and the client gets the same bland 500 as before - no message,
@@ -98,6 +115,8 @@ app.route("/", paymentsRoute);
 app.route("/", monthlyKpiSnapshotsRoute);
 app.route("/", visitorAnalyticsRoute);
 app.route("/", visitorRetentionRoute);
+// Deploy pipeline (GitHub Actions) <-> Worker. Bearer-secret only and outside the admin namespace.
+app.route("/ci", ciRoute);
 
 // The admin console gets its OWN limits, not the customer ones.
   //
@@ -219,7 +238,14 @@ async function adminNamespaceDispatcher(c: Context<{ Bindings: Env }>, next: Nex
 // CSP) and the content-hashed JS (immutable cache). Registered last so every
 // API and admin route above wins its own path first; anything else falls
 // through to mountStatic (local dev) or 404 (Worker).
-app.get("/", (c) => c.html(site.INDEX_HTML));
+// The flagship product is the home page. When this build baked no products (an application-only rebuild) it is
+// rendered from its verified snapshot, exactly like its /glow-serum/ page.
+app.get("/", async (c) => {
+  const flagship = await livePage(c.env, "glow-serum").catch(() => null);
+  const page = flagship?.html ?? site.INDEX_HTML;
+  const on = await botCheckEnabled(c.env, "glow-serum");
+  return c.html(on ? injectTurnstile(page, c.env.TURNSTILE_SITE_KEY).html : stripTurnstile(page).html);
+});
 
 // Root-level product pages: /:slug serves the prerendered snapshot captured at
 // build time. No database read happens here — every page is pre-rendered into
@@ -252,8 +278,8 @@ app.get("/robots.txt", (c) => c.text(robotsTxt(c.env.SITE_URL), 200, {
 }));
 
 // sitemap.xml — lists flagship and every published product route.
-app.get("/sitemap.xml", (c) => {
-  const products = JSON.parse(site.PRODUCTS ?? "{}") as Record<string, unknown>;
+app.get("/sitemap.xml", async (c) => {
+  const products = Object.fromEntries((await liveSlugs(c.env)).map((slug) => [slug, true])) as Record<string, unknown>;
   return c.text(sitemapXml(c.env.SITE_URL, products), 200, {
     "Content-Type": "application/xml; charset=utf-8",
     "Cache-Control": "public, max-age=3600",
@@ -274,45 +300,37 @@ function mediaKeyFromPath(pathname: string): string | null {
   return key;
 }
 
+// Uploaded photos have a unique name per upload (timestamp + uuid), so a given key never changes: cache it for a year,
+// in the browser and (on a custom domain, where the Cache API exists) at Cloudflare's edge, so a repeat view costs no
+// Worker run and no R2 read. Anything outside the uploads prefix keeps a short cache, because its name can be reused.
+const MEDIA_IMMUTABLE = "public, max-age=31536000, immutable";
+const MEDIA_SHORT = "public, max-age=3600";
+
 app.get("/media/*", async (c) => {
   const key = mediaKeyFromPath(c.req.path);
   if (!key) return c.text("Not found", 404);
+
+  const edge = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cacheKey = new Request(c.req.url, { method: "GET" });
+  if (edge) {
+    const hit = await edge.match(cacheKey).catch(() => undefined);
+    if (hit) return hit;
+  }
+
   const object = await c.env.MEDIA_BUCKET.get(key);
   if (!object) return c.text("Not found", 404);
-  const headers: Record<string, string> = {};
-  if (object.httpMetadata?.contentType) headers["Content-Type"] = object.httpMetadata.contentType;
-  if (object.httpMetadata?.cacheControl) headers["Cache-Control"] = object.httpMetadata.cacheControl;
-  else headers["Cache-Control"] = "no-cache";
-  return c.body(object.body, 200, headers);
+  const headers = new Headers();
+  if (object.httpMetadata?.contentType) headers.set("Content-Type", object.httpMetadata.contentType);
+  headers.set("Cache-Control", object.httpMetadata?.cacheControl
+    ?? (key.startsWith(`${c.env.IMAGE_KEY_PREFIX ?? "uploads"}/`) ? MEDIA_IMMUTABLE : MEDIA_SHORT));
+  if (object.httpEtag) headers.set("ETag", object.httpEtag);
+  const response = new Response(object.body, { status: 200, headers });
+  if (edge) c.executionCtx?.waitUntil(edge.put(cacheKey, response.clone()).catch(() => undefined));
+  return response;
 });
 
-// One handler for both URL shapes. The canonical URL, the sitemap, the admin deployment check and the
-// CI verifier all use the trailing-slash form (/slug/), so it must resolve exactly like /slug.
-const productPage = async (c: Context<{ Bindings: Env }>, next: Next) => {
-  const slug = c.req.param("slug");
-  // PRODUCTS is emitted by scripts/build-site.mjs as a JSON string (see the
-  // `lit` helper), so parse it here rather than casting the module type.
-  const products = JSON.parse(site.PRODUCTS ?? "{}") as Record<
-    string,
-    { html: string; etag: string; publishId: number }
-  >;
-  const entry = products[slug ?? ""];
-  if (!entry) {
-    // Not a prerendered product page. Let the static-file middleware (mounted
-    // after the app routes in src/node.ts) serve any real file under siteDist
-    // (hashed JS/CSS, robots.txt, sitemap.xml, ...) before giving up with 404.
-    return await next();
-  }
-  // ETag revalidation: snapshot is immutable, so the ETag changes iff content
-  // changed. A matching If-None-Match means the client already has the page.
-  const inm = c.req.header("if-none-match");
-  if (inm === entry.etag) {
-    return c.body(null, 304);
-  }
-  return c.html(entry.html, 200, {
-    ETag: entry.etag,
-    "Cache-Control": "public, max-age=60, stale-while-revalidate=3600",
-  });
-};
+// Served at BOTH /slug and /slug/ (see routes/productPage.ts).
+// PRODUCTS is emitted by scripts/build-site.mjs as a JSON string, so it is parsed per request.
+const productPage = productPageHandler(livePage);
 app.get("/:slug", productPage);
 app.get("/:slug/", productPage);

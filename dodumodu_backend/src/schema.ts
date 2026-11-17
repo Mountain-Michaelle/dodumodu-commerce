@@ -48,6 +48,9 @@ export const products = pgTable("products", {
   seoTitle: text("seo_title"),
   seoDescription: text("seo_description"),
   active: boolean("active").notNull().default(true),
+  // Cloudflare bot check on this product's order form. Read live (not part of a publish), so it can be flipped to compare
+  // conversion with and without it.
+  botCheckEnabled: boolean("bot_check_enabled").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -140,6 +143,8 @@ export const orders = pgTable("orders", {
   // only asks "in-app or not", and retaining a full UA on every order would be
   // personal data kept for no benefit.
   clientKind: text("client_kind"),
+  // verified | missing | unverified | off. See migrations/0033. NULL: placed before this existed, or by hand.
+  botCheck: text("bot_check"),
   whatsapp: text("whatsapp").notNull(),
   address: text("address").notNull(),
   state: text("state").notNull(),
@@ -188,6 +193,8 @@ export const orders = pgTable("orders", {
   // Migration 0028. The operator (email) who entered this order by hand in the admin console.
   // NULL = placed by a customer through the storefront.
   createdBy: text("created_by"),
+  // Migration 0029. 'rpf_suspect' when the order belongs to an open rotating-phone-flood alert; NULL otherwise.
+  abuseTag: text("abuse_tag"),
   // Soft delete (migration 0018). NULL means live; a timestamp means the order
   // was deleted and is hidden from the list unless an operator filters for it.
   // Never a hard DELETE: a delivered order is the record a parcel arrived, and
@@ -382,6 +389,16 @@ export const productPublishes = pgTable("product_publishes", {
   payload: jsonb("payload").notNull(),
   publishedBy: text("published_by").notNull(),
   buildStatus: text("build_status").notNull().default("triggered"),
+  // What the last deploy attempt did: the exact error (GitHub's reason included), HTTP
+  // status, how many attempts, and when. Delivery bookkeeping only - never the payload.
+  deployError: text("deploy_error"),
+  deployHttpStatus: integer("deploy_http_status"),
+  deployAttempts: integer("deploy_attempts").notNull().default(0),
+  deployAttemptedAt: timestamp("deploy_attempted_at"),
+  // Public id of this publish ("pub_" + 20 hex): the marker the storefront page carries.
+  publishRef: text("publish_ref").notNull(),
+  // Hash of the snapshot content, so publishing identical content reuses this row.
+  contentHash: text("content_hash"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -456,6 +473,22 @@ export const siteBuilds = pgTable("site_builds", {
   triggeredAt: timestamp("triggered_at").notNull().defaultNow(),
   verifiedAt: timestamp("verified_at"),
   verificationError: text("verification_error"),
+  triggerPublishId: integer("trigger_publish_id"),
+  runUrl: text("run_url"),
+  currentStep: text("current_step"),
+  failedStep: text("failed_step"),
+  lastEventAt: timestamp("last_event_at").notNull().defaultNow(),
+});
+
+// The step-by-step log of one build, written by the GitHub Actions run, read by the admin panel.
+export const deployEvents = pgTable("deploy_events", {
+  id: serial("id").primaryKey(),
+  buildId: text("build_id").notNull(),
+  step: text("step").notNull(),
+  label: text("label").notNull().default(""),
+  status: text("status").notNull(),
+  message: text("message"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const visitorAnalyticsMeta = pgTable("visitor_analytics_meta", {

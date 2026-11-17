@@ -1448,9 +1448,9 @@ for (const [file, subject] of [
 // path into the library with different numbers would undo that silently.
 {
   const source = readFileSync(join(siteRoot, "shared", "scripts", "admin", "ui.js"), "utf8");
-  ok("the resize measure is unchanged: one MAX_EDGE, one quality, one shrink()",
-    (source.match(/const MAX_EDGE = 1400;/g) || []).length === 1
-      && (source.match(/const JPEG_QUALITY = 0\.82;/g) || []).length === 1
+  ok("the resize measure is single-sourced: one MAX_EDGE, one WebP quality, one shrink()",
+    (source.match(/const MAX_EDGE = 1200;/g) || []).length === 1
+      && (source.match(/const WEBP_QUALITY = 0\.8;/g) || []).length === 1
       && (source.match(/async function shrink\(/g) || []).length === 1,
     "the picker's uploads must go through the same shrink as every other upload");
 }
@@ -1587,30 +1587,22 @@ ok("imgAttrs emits src, srcset, sizes, width and height together", () => {
 {
   const { planImageOutput } = await import("../shared/scripts/admin/ui.js");
 
-  ok("an opaque image still goes out as JPEG at 0.82 - byte-identical to before", () => {
-    const opaque = planImageOutput({ hasAlpha: false });
-    ok("still JPEG", opaque.type === "image/jpeg");
-    ok("still .jpg", opaque.extension === "jpg");
-    ok("still quality 0.82", opaque.quality === 0.82, `got ${opaque.quality}`);
+  ok("every image goes out as WebP, opaque or transparent", () => {
+    for (const hasAlpha of [false, true, null]) {
+      const out = planImageOutput({ hasAlpha });
+      ok(`WebP (alpha=${hasAlpha})`, out.type === "image/webp" && out.extension === "webp");
+      ok("at quality 0.8", out.quality === 0.8, `got ${out.quality}`);
+    }
   });
 
-  ok("an image with real transparency goes out as PNG", () => {
-    const alpha = planImageOutput({ hasAlpha: true });
-    ok("PNG, because transparency cannot survive JPEG", alpha.type === "image/png");
-    ok("with a .png extension", alpha.extension === "png");
-    ok("and no lossy quality, because PNG ignores it", alpha.quality === undefined);
+  ok("a browser that cannot encode WebP falls back to JPEG, or PNG for real transparency", () => {
+    const opaque = planImageOutput({ hasAlpha: false, webp: false });
+    ok("JPEG", opaque.type === "image/jpeg" && opaque.extension === "jpg" && opaque.quality === 0.82);
+    const alpha = planImageOutput({ hasAlpha: true, webp: false });
+    ok("PNG", alpha.type === "image/png" && alpha.extension === "png" && alpha.quality === undefined);
   });
 
-  ok("an unreadable alpha channel falls back to the old JPEG path, not to a guess", () => {
-    // A tainted canvas cannot be read. Choosing PNG there would balloon every
-    // product photo; guessing the other way would flatten a logo. Falling back to
-    // the previous behaviour is the conservative answer.
-    const refused = planImageOutput({ hasAlpha: null });
-    ok("falls back to JPEG", refused.type === "image/jpeg");
-    ok("at the original quality", refused.quality === 0.82);
-  });
-
-  ok("the alpha path is the ONLY difference - there is still exactly one shrink()", () => {
+  ok("there is still exactly one shrink()", () => {
     const source = readFileSync(join(siteRoot, "shared", "scripts", "admin", "ui.js"), "utf8");
     const shrinks = source.match(/async function shrink\(/g) || [];
     ok("exactly one shrink()", shrinks.length === 1, `got ${shrinks.length}`);
@@ -1641,9 +1633,9 @@ ok("imgAttrs emits src, srcset, sizes, width and height together", () => {
   const noComments = source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
   const timePromise = /1\s*[-–]\s*3\s*min/i;
 
-  ok("a failed REBUILD never says the publish failed", /Published\. Storefront rebuild FAILED\./.test(source));
-  ok("a successful publish says the rebuild is in progress, with no time estimate",
-    /Storefront rebuild in progress\./.test(source));
+  ok("a failed build start says the snapshot was published, not that publishing failed", /Published, but the build could not start\./.test(source));
+  ok("a successful publish says the build started and points at the live steps, with no time estimate",
+    /Build started\. The panel shows each step as it happens\./.test(source));
   ok("no unmeasured '1-3 minute' promise is quoted to an operator", !timePromise.test(noComments));
   ok("'triggered' is never shown raw next to a date",
     !/\(\$\{entry\.buildStatus\}\)/.test(source));
@@ -1651,8 +1643,8 @@ ok("imgAttrs emits src, srcset, sizes, width and height together", () => {
     /describeBuildStatus/.test(source) && /rebuild requested/.test(source));
   ok("a rebuild retry reuses the existing snapshot rather than publishing again",
     /redeploy/.test(source) && /retryDeploy/.test(source));
-  ok("the retry button only appears after a failed rebuild",
-    /latestPublish\.buildStatus === "failed"/.test(source));
+  ok("the retry button only appears after a failed or never-started build",
+    /\["failed", "pending"\]\.includes\(latestPublish\.buildStatus\)/.test(source));
 }
 
 /* ---- the storefront deployment panel ---- */
@@ -1675,7 +1667,8 @@ ok("imgAttrs emits src, srcset, sizes, width and height together", () => {
   ok("a stale live version is marked, not hidden", /is-stale/.test(source));
   ok("View Storefront opens the real page in a new tab", /View Storefront/.test(source)
     && /rel: "noopener noreferrer"/.test(source));
-  ok("Retry is offered only where it helps", /status.state === "FAILED" && onRetry/.test(source));
+  ok("Retry is offered only where it helps: a failed deploy, or a publish with no build running",
+    /status\.state === "FAILED" \|\| \(status\.state === "PUBLISHED" && status\.publishRef && status\.build\?\.state !== "running"\)\) && onRetry/.test(source));
   ok("an unconfigured SITE_URL is explained, never shown as a failure",
     /cannot be checked until SITE_URL is configured/.test(source));
   ok("no unmeasured time promise appears in the panel",

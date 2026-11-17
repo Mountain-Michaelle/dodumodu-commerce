@@ -1,6 +1,6 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db";
-import { productPublishes } from "../schema";
+import { productPublishes, products } from "../schema";
 
 // The publish log is append-only on purpose: nothing here updates or deletes a
 // snapshot, because a snapshot is what makes a build reproducible. If it could
@@ -20,23 +20,71 @@ export const publishesRepo = {
     return row;
   },
 
-  /**
-   * Records the DEPLOYMENT outcome against an existing snapshot.
-   *
-   * `payload` is deliberately absent from the SET list. That is the whole point of
-   * this method: the statement cannot corrupt published content even if it were
-   * called with the wrong row.
-   *
-   * Returns false when the row is gone, so a retry against a deleted publish fails
-   * quietly rather than throwing from a path that is trying to recover from a
-   * failure already.
-   */
-  async markBuildStatus(db: Db, id: number, status: string): Promise<boolean> {
+  /** Records the outcome of one deploy attempt, error text included, and counts it. */
+  async recordDeployAttempt(
+    db: Db, id: number,
+    attempt: { status: string; error: string | null; httpStatus: number | null },
+  ): Promise<boolean> {
     const rows = await db.update(productPublishes)
-      .set({ buildStatus: status })
+      .set({
+        buildStatus: attempt.status,
+        deployError: attempt.error,
+        deployHttpStatus: attempt.httpStatus,
+        deployAttempts: sql`${productPublishes.deployAttempts} + 1`,
+        deployAttemptedAt: new Date(),
+      })
       .where(eq(productPublishes.id, id))
       .returning();
     return rows.length > 0;
+  },
+
+  /**
+   * What a build's outcome means for the publishes it carried. "verified" is the durable "this snapshot is live"
+   * marker the Worker serves from after any rebuild; a failure never downgrades a publish that already went live.
+   */
+  async setBuildOutcome(db: Db, publishRefs: string[], status: "verified" | "failed", error?: string | null) {
+    if (publishRefs.length === 0) return;
+    const where = status === "failed"
+      ? and(inArray(productPublishes.publishRef, publishRefs), sql`${productPublishes.buildStatus} <> 'verified'`)
+      : inArray(productPublishes.publishRef, publishRefs);
+    await db.update(productPublishes)
+      .set(status === "failed" ? { buildStatus: "failed", deployError: error ?? null } : { buildStatus: "verified", deployError: null })
+      .where(where);
+  },
+
+  async setBuildOutcomeById(db: Db, id: number, error?: string | null) {
+    await db.update(productPublishes)
+      .set({ buildStatus: "failed", deployError: error ?? null })
+      .where(and(eq(productPublishes.id, id), sql`${productPublishes.buildStatus} <> 'verified'`));
+  },
+
+  /** The newest VERIFIED snapshot of one product, by slug: what customers must keep getting after any rebuild. */
+  async latestLiveBySlug(db: Db, slug: string) {
+    const [row] = await db.select({
+      id: productPublishes.id, publishRef: productPublishes.publishRef, payload: productPublishes.payload,
+    })
+      .from(productPublishes)
+      .innerJoin(products, eq(products.id, productPublishes.productId))
+      .where(and(eq(products.slug, slug), eq(productPublishes.buildStatus, "verified")))
+      .orderBy(desc(productPublishes.id))
+      .limit(1);
+    return row ?? null;
+  },
+
+  /** Slugs that have a verified snapshot (for the sitemap). */
+  async liveSlugs(db: Db): Promise<string[]> {
+    const rows = await db.selectDistinct({ slug: products.slug })
+      .from(productPublishes)
+      .innerJoin(products, eq(products.id, productPublishes.productId))
+      .where(eq(productPublishes.buildStatus, "verified"));
+    return rows.map((r) => r.slug);
+  },
+
+  /** The newest publish of EVERY product: what a storefront build must render. */
+  async latestPerProduct(db: Db) {
+    const rows = await db.select().from(productPublishes).orderBy(desc(productPublishes.id));
+    const seen = new Set<number>();
+    return rows.filter((r) => (seen.has(r.productId) ? false : (seen.add(r.productId), true)));
   },
 
   // The newest snapshot for one product: what the live site was built from.
@@ -58,6 +106,9 @@ export const publishesRepo = {
       id: productPublishes.id,
       publishedBy: productPublishes.publishedBy,
       buildStatus: productPublishes.buildStatus,
+      publishRef: productPublishes.publishRef,
+      deployError: productPublishes.deployError,
+      deployAttempts: productPublishes.deployAttempts,
       createdAt: productPublishes.createdAt,
     })
       .from(productPublishes)

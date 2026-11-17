@@ -7,7 +7,7 @@ import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, ensureToken, resetTurnstile } from "./turnstile.js";
+import { armTurnstile, quickToken, waitForToken, resetTurnstile } from "./turnstile.js";
 
 import "./stick.js";
 
@@ -104,18 +104,31 @@ export function initProductPage({ slug, productId }) {
     refreshPaymentOptions();
   }
 
-  // Download the anti-spam challenge only as the customer approaches the form.
-  // Free on the critical path: the first paint, the hero image and the scroll
-  // down to the form all happen before a single byte of Turnstile is requested.
+  // Start the anti-spam challenge once the page itself has finished loading (and sooner if the customer heads for the
+  // form), so a fresh token is already waiting at "Place order". It is invisible unless Cloudflare needs a tap, and it
+  // never competes with the first paint or the hero image. See turnstile.js.
   armTurnstile(form);
 
   // First paint already happened from static HTML — the quantity input is a
   // plain <input type="number"> until this resolves. Fetch page data (one
   // request covers product/packages/discount tiers/images/testimonials) and
   // render everything that depends on it right after.
+  // The gallery is printed into the page by the publish build, so it needs no API round trip.
+  try {
+    const gallery = JSON.parse(carouselContainer?.dataset.gallery || "null");
+    if (Array.isArray(gallery)) {
+      renderCarousel(carouselContainer, gallery.map((g) => ({ key: g.key, altText: g.alt })), imageOptions());
+    }
+  } catch (e) { /* malformed attribute: keep the static first photo */ }
+
+  // Ask for the pricing data NOW (the script has just run), not at the next idle moment: on a slow phone that gap is
+  // hundreds of milliseconds of a quantity box with no price beside it. Rendering still waits for idle.
+  const pageDataRequest = getPageData(slug);
+  pageDataRequest.catch(() => {}); // handled where it is awaited; this only prevents an "unhandled" report
+
   const __r = async () => {
     try {
-      const data = await getPageData(slug);
+      const data = await pageDataRequest;
       pricing.product = data.product;
       pricing.packageOptions = data.product.packageOptions || [];
       pricing.discountTiers = data.discountTiers;
@@ -126,19 +139,17 @@ export function initProductPage({ slug, productId }) {
       renderPackageSelector(packageSelect, packageField, pricing.packageOptions);
       rerenderPricing();
 
-      const images = (data.images && data.images.length)
-        ? data.images.map((img) => ({ url: mediaUrl(img.r2Key), altText: img.altText }))
-        : null;
-      renderCarousel(carouselContainer, images);
+      // A published page already drew its gallery from data-gallery (below). Only a page without one
+      // (local dev, the source page) builds it from the API.
+      if (!carouselContainer?.dataset.gallery) {
+        renderCarousel(carouselContainer, (data.images || []).map((img) => ({ key: img.r2Key, altText: img.altText })), imageOptions());
+      }
       renderTestimonials(testimonialsContainer, (data.testimonials || []).map((t) => ({ url: mediaUrl(t.r2Key), ...t })));
       hydrateDeliveryDates(data.deliveryOptions);
       restoreDraft();
       refreshPaymentOptions();
     } catch (err) {
-      // No backend: still render the carousel with static fallback images so the
-      // gallery works end-to-end without any API. The hero image in static HTML
-      // stays as the first slide; renderCarousel replaces it with the full set.
-      if (carouselContainer) renderCarousel(carouselContainer, null);
+      // No backend: the gallery printed into the page (or its static hero) stays as it is.
       if (quantityPriceEl) quantityPriceEl.innerHTML = "";
     }
   };
@@ -324,23 +335,13 @@ export function initProductPage({ slug, productId }) {
     retryBanner.dataset.visible = "false";
     statusEl.textContent = "Placing your order...";
 
-    // The challenge is only downloaded when the form is near the viewport or
-    // the customer touches a field, so on a fast connection the token is
-    // usually already sitting in the hidden input and this resolves at once.
-    // On a slow one we wait for it here rather than posting an empty token the
-    // API would reject with a 400 the customer cannot act on.
-    try {
-      await ensureToken();
-    } catch (err) {
-      submitButton.disabled = false;
-      submitButton.dataset.loading = "false";
-      statusEl.textContent = "Security check failed. Tap Place order again.";
-      return;
-    }
-
+    // The bot check never decides whether an order is sent. A token that is already there (the normal case) goes with
+    // the order; one that is a moment away is waited for briefly; otherwise the order goes without it and the server
+    // records it as unconfirmed. The page then keeps the check going and completes the SAME order when it arrives.
+    statusEl.textContent = "Placing your order...";
     const idempotencyKey = getOrCreateIdempotencyKey();
     const payload = collectOrderPayload(form, productId);
-    payload.turnstileToken = form.elements["turnstileToken"]?.value || "";
+    payload.turnstileToken = await quickToken(2500);
     lastAttemptPayload = payload;
 
     await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
@@ -356,10 +357,30 @@ export function initProductPage({ slug, productId }) {
     manualRetryButton.disabled = false;
   });
 
+  let pendingRounds = 0;
   async function submitWithRetry(payload, idempotencyKey, ui) {
+    let botCheckRetried = false;
+    let lastErr = null; // why the last attempt failed, so the final message is the true one
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await createOrder(payload, idempotencyKey);
+        // Recorded, but the bot check did not complete: keep trying it in the background and finish the same order when
+        // it does. No thank-you page until then (it is also the page that counts a conversion).
+        if (result.botCheck === "missing" || result.botCheck === "unverified") {
+          ui.statusEl.textContent = "Confirming your order...";
+          if (payload.turnstileToken) resetTurnstile(); // that token was spent or expired; with none sent, the solve already running is kept
+          if (!(await waitForToken(pendingRounds++ ? 12000 : 20000))) {
+            ui.submitButton.disabled = pendingRounds > 1;
+            ui.submitButton.dataset.loading = "false";
+            ui.statusEl.textContent = pendingRounds > 1
+              ? "Thanks! We have your order and will confirm on WhatsApp shortly."
+              : "Almost done. Tap Place order once more to finish.";
+            return;
+          }
+          payload.turnstileToken = form.elements["turnstileToken"]?.value || "";
+          attempt = -1;
+          continue;
+        }
         clearIdempotencyKey();
         // The order exists — the draft of the same details must not come back
         // on the next visit and re-fill a second order for the same person.
@@ -375,7 +396,19 @@ export function initProductPage({ slug, productId }) {
         window.location.href = "/thank-you.html";
         return;
       } catch (err) {
-        if (err.status && err.status !== 429) {
+        lastErr = err;
+        // 429 and 503 are the server asking for a retry (rate limit; verifier or database briefly unavailable).
+        if (err.status && err.status !== 429 && err.status !== 503) {
+          if (err.code === "turnstile_failed" && !botCheckRetried) {
+            // Cloudflare did not recognise the token. Nothing was created: send the SAME order again without it, once;
+            // the server accepts it as unconfirmed and the check is retried afterwards. A customer is never stranded.
+            botCheckRetried = true;
+            resetTurnstile();
+            payload.turnstileToken = "";
+            attempt = -1;
+            continue;
+          }
+          resetTurnstile();
           // A real validation/business error (including 500s the server chose
           // to return as a response) — retrying won't help.
           //
@@ -392,7 +425,7 @@ export function initProductPage({ slug, productId }) {
               if (message) setFieldError(field, message);
             }
           }
-          ui.statusEl.textContent = err.message || "Something went wrong.";
+          ui.statusEl.textContent = (err.message || "Something went wrong.") + (err.code === "turnstile_failed" && err.detail ? ` (${err.detail})` : "");
           ui.submitButton.disabled = false;
           ui.submitButton.dataset.loading = "false";
           return;
@@ -404,7 +437,10 @@ export function initProductPage({ slug, productId }) {
       }
     }
     // Idempotency makes retries safe, but we still don't hammer a dead connection forever.
-    ui.statusEl.textContent = "";
+    // The server DID answer (503/429): say what it said instead of blaming the customer's connection.
+    ui.statusEl.textContent = lastErr?.status
+      ? `${lastErr.message}${lastErr.detail ? ` (${lastErr.detail})` : ""}`
+      : lastErr ? `Could not send (${lastErr.name}).` : "";
     ui.retryBanner.dataset.visible = "true";
     ui.submitButton.disabled = false;
     ui.submitButton.dataset.loading = "false";
@@ -416,6 +452,10 @@ export function initProductPage({ slug, productId }) {
 // is the public origin or path in front of it. A value that is already an
 // absolute http(s) URL is used as-is, which is how a database row can point at
 // a real CDN asset instead of a storage key.
+function imageOptions() {
+  return { mode: window.IMAGE_MODE || "transform", deliveryBase: window.IMAGE_DELIVERY_BASE || "/media" };
+}
+
 function mediaUrl(r2Key) {
   if (/^https?:\/\//i.test(r2Key)) return r2Key;
   const base = window.IMAGE_DELIVERY_BASE || "/media";

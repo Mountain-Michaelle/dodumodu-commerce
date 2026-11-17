@@ -1,4 +1,18 @@
 import type { Env } from "../env";
+import { isUsableSecret } from "../shared/secureEqual";
+
+/**
+ * What publishing needs from the Worker's own environment, checked when Publish or Retry is pressed - never at build
+ * time. A missing value is reported on the product page with the exact command to fix it.
+ *   GITHUB_DEPLOY_TOKEN   lets the Worker start the workflow
+ *   DEPLOY_TRIGGER_SECRET lets the workflow report back and fetch snapshots (/ci)
+ */
+export function missingDeployConfig(env: Env): string[] {
+  const missing: string[] = [];
+  if (!isUsableSecret(env.GITHUB_DEPLOY_TOKEN)) missing.push("GITHUB_DEPLOY_TOKEN");
+  if (!isUsableSecret(env.DEPLOY_TRIGGER_SECRET)) missing.push("DEPLOY_TRIGGER_SECRET");
+  return missing;
+}
 
 /**
  * Asks GitHub Actions to run the storefront-deploy workflow via repository_dispatch.
@@ -31,17 +45,21 @@ const isTransient = (status: number) => status === 429 || status >= 500;
 
 export async function triggerGitHubDispatch(
   env: Env,
-  context?: { publishId?: number | string; productId?: number | string; buildId?: number | string },
+  context?: {
+    publishId?: number | string; publishRef?: string; productId?: number | string; buildId?: number | string;
+  },
 ): Promise<DispatchResult> {
   const token = (env.GITHUB_DEPLOY_TOKEN ?? "").trim();
+  const missing = missingDeployConfig(env);
 
-  if (token === "") {
+  if (missing.length > 0) {
     // Explicit unconfigured state: the snapshot still publishes, but no deploy can be
     // triggered until the token is set. retryable: true so the admin can retry after
     // configuring the secret, rather than being stuck on a dead "pending".
     return {
       status: "pending",
-      error: "GITHUB_DEPLOY_TOKEN is not configured — deploy will not be triggered until set",
+      error: `Not configured on the Worker: ${missing.join(", ")}. The snapshot is saved; nothing was deployed. `
+        + `Set each with "wrangler secret put <NAME>", then press Retry.`,
       httpStatus: null,
       durationMs: 0,
       retryable: true,
@@ -59,6 +77,9 @@ export async function triggerGitHubDispatch(
       signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
       headers: {
         Accept: "application/vnd.github+json",
+        // GitHub rejects API requests that carry no User-Agent with a 403. curl and
+        // browsers add one themselves; a Worker's fetch() does not.
+        "User-Agent": "dodumodu-backend-deploy-trigger",
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -68,6 +89,7 @@ export async function triggerGitHubDispatch(
         client_payload: {
           source: "admin-publish",
           publish_id: context?.publishId ?? null,
+          publish_ref: context?.publishRef ?? null,
           product_id: context?.productId ?? null,
           build_id: context?.buildId ?? null,
         },
@@ -89,9 +111,19 @@ export async function triggerGitHubDispatch(
     }
 
     if (!res.ok) {
+      // GitHub says WHY in the body (bad token, missing permission, SSO, no User-Agent).
+      // Surface it, capped; the token is never echoed back by GitHub.
+      const detail = await res.text().then((t) => {
+        try { return String((JSON.parse(t) as { message?: unknown }).message ?? "").slice(0, 300); }
+        catch { return t.slice(0, 300); }
+      }).catch(() => "");
+      console.warn(JSON.stringify({
+        event: "github_dispatch_rejected", httpStatus: res.status, detail,
+        durationMs: Date.now() - started,
+      }));
       return finish({
         status: "failed",
-        error: `GitHub dispatch rejected (HTTP ${res.status})`,
+        error: `GitHub dispatch rejected (HTTP ${res.status})${detail ? `: ${detail}` : ""}`,
         httpStatus: res.status,
         retryable: true,
       });

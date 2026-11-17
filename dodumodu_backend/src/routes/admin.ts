@@ -1,3 +1,6 @@
+import { abuseRoutes } from "./admin/abuse";
+import { isNonProduction } from "../config/environment";
+import { isUsableSecret, secureEqual } from "../shared/secureEqual";
 import { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -7,11 +10,12 @@ import { productsRepo } from "../data/productsRepo";
 import { testimonialsRepo } from "../data/testimonialsRepo";
 import { productPagesRepo } from "../data/productPagesRepo";
 import { publishesRepo } from "../data/publishesRepo";
-import { siteBuildsRepo } from "../data/siteBuildsRepo";
+import { deployProgress } from "../services/deployProgress";
+import { livePage } from "../services/livePage";
 import { publishService } from "../services/publishService";
 import { notificationService } from "../services/notificationService";
 import {
-  verifyStorefront, resolvePublishState, publishVersion, readPublishVersion, readBuildId,
+  verifyStorefront, resolvePublishState,
 } from "../services/storefrontStatus";
 import { ProductNotFoundError } from "../services/catalogService";
 import {
@@ -141,7 +145,10 @@ adminRoute.use("*", async (c, next) => {
   // form.
   const isPublic = PUBLIC_PATHS.some(
     (p) => c.req.path === p || c.req.path.endsWith(p),
-  ) || /\/assets\/admin\.[^.]+\.min\.(?:css|js)$/.test(c.req.path);
+  );
+  // The console bundle is the whole admin UI (every route it calls is in there), so it is no longer public:
+  // it needs a signed-in session like the console page itself. Only the sign-in assets above stay open.
+  const isConsoleAsset = c.req.method === "GET" && /\/assets\/admin\.[^.]+\.min\.(?:css|js)$/.test(c.req.path);
   if (isPublic) {
     return next();
   }
@@ -151,7 +158,7 @@ adminRoute.use("*", async (c, next) => {
     const secret = c.env.DEPLOY_TRIGGER_SECRET;
     const auth = c.req.header("authorization");
     let principal: Principal;
-    if (secret && auth === `Bearer ${secret}`) {
+    if (isUsableSecret(secret) && secureEqual(auth?.startsWith("Bearer ") ? auth.slice(7) : null, secret)) {
       c.set("authType", "build-secret");
       principal = { email: "ci@deploy", permissions: [] } as Principal;
     } else {
@@ -161,7 +168,9 @@ adminRoute.use("*", async (c, next) => {
       //    that, any visitor could send the header themselves and be an administrator.
       //  * An admin-auth v2 session (__Host-sid): the sign-in this deployment actually uses.
       const v2 = adminAuthEnabled(c.env as never);
-      const accessTrusted = !v2 || c.env.TRUST_ACCESS_HEADER === "1";
+      // Fail closed: in production the header counts only when TRUST_ACCESS_HEADER=1 says so on purpose. The
+      // implicit "v2 is off, so trust it" rule applies to local/sandbox runs only (they have no Access in front).
+      const accessTrusted = c.env.TRUST_ACCESS_HEADER === "1" || (!v2 && isNonProduction(c.env.ENVIRONMENT));
       const accessEmail = accessTrusted ? c.req.header(ACCESS_EMAIL_HEADER) : undefined;
       if (accessEmail || !v2) {
         principal = resolvePrincipal(accessEmail, c.env.ADMIN_OPERATORS);
@@ -175,7 +184,7 @@ adminRoute.use("*", async (c, next) => {
         const base = adminBasePath({ ENVIRONMENT: c.env.ENVIRONMENT, ADMIN_BASE_PATH: c.env.ADMIN_BASE_PATH }) ?? "/admin";
         const flat = c.req.path.replace(/\/+$/, "");
         const isShell = c.req.method === "GET" && (flat === "" || flat === base);   // the namespace may already be stripped from the path
-        if (!isShell && !mayCall(sess.role, sess.perms, c.req.method, c.req.path)) throw new ForbiddenError(PERMISSIONS.ordersRead);
+        if (!isShell && !isConsoleAsset && !mayCall(sess.role, sess.perms, c.req.method, c.req.path)) throw new ForbiddenError(PERMISSIONS.ordersRead);
         if (!isSameOriginWrite(c.req.method, c.req.header("origin"), c.req.header("host"))) {
           throw new ForbiddenError(PERMISSIONS.ordersWrite);                          // cookie-authenticated writes must come from this site
         }
@@ -226,26 +235,36 @@ async function signInPage(c: Context<{ Bindings: Env }>) {
 }
 adminRoute.get("/sign-in", (c) => signInPage(c as never));
 adminRoute.get("/sign-in/", (c) => signInPage(c as never));
-adminRoute.get("/assets/auth.css", (c) => {
-  c.header("Content-Type", "text/css; charset=utf-8");
-  return c.body(ADMIN_AUTH_CSS, 200);
-});
-adminRoute.get("/assets/auth.js", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(namespaceJs(ADMIN_AUTH_JS, c.env), 200);
-});
-adminRoute.get("/assets/sessions.js", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(namespaceJs(ADMIN_SESSIONS_JS, c.env), 200);
-});
-adminRoute.get("/assets/devices.js", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(namespaceJs(ADMIN_DEVICES_JS, c.env), 200);
-});
-adminRoute.get("/assets/admin-ui.js", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(namespaceJs(ADMIN_UI_JS, c.env), 200);
-});
+
+// Static sign-in/console-page assets. Their URLs carry no content hash (the page references plain names), so they cannot be
+// "immutable"; instead they get a content ETag and a short freshness window: a repeat visit costs nothing or a 304 with no
+// body, and a deploy reaches every browser within minutes. (The hashed console bundle below stays immutable.)
+const etagMemo = new Map<string, string>();
+function weakEtag(body: string): string {
+  let tag = etagMemo.get(body);
+  if (!tag) {
+    let h = 0x811c9dc5;   // FNV-1a: cheap and non-secret; it only has to change when the content changes
+    for (let i = 0; i < body.length; i++) { h ^= body.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    tag = `W/"${h.toString(36)}-${body.length.toString(36)}"`;
+    if (etagMemo.size > 64) etagMemo.clear();
+    etagMemo.set(body, tag);
+  }
+  return tag;
+}
+function staticAsset(c: { req: { header: (k: string) => string | undefined }; header: (k: string, v: string) => void; body: (b: string | null, s: 200 | 304) => Response }, body: string, type: string): Response {
+  const etag = weakEtag(body);
+  c.header("Content-Type", type);
+  c.header("ETag", etag);
+  c.header("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+  if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
+  return c.body(body, 200);
+}
+const JS = "text/javascript; charset=utf-8", CSS = "text/css; charset=utf-8";
+adminRoute.get("/assets/auth.css", (c) => staticAsset(c as never, ADMIN_AUTH_CSS, CSS));
+adminRoute.get("/assets/auth.js", (c) => staticAsset(c as never, namespaceJs(ADMIN_AUTH_JS, c.env), JS));
+adminRoute.get("/assets/sessions.js", (c) => staticAsset(c as never, namespaceJs(ADMIN_SESSIONS_JS, c.env), JS));
+adminRoute.get("/assets/devices.js", (c) => staticAsset(c as never, namespaceJs(ADMIN_DEVICES_JS, c.env), JS));
+adminRoute.get("/assets/admin-ui.js", (c) => staticAsset(c as never, namespaceJs(ADMIN_UI_JS, c.env), JS));
 adminRoute.get("/assets/device-accept.js", (c) => {
   c.header("Content-Type", "text/javascript; charset=utf-8");
   c.header("Cache-Control", "no-store");
@@ -259,14 +278,8 @@ const deviceAcceptPage = (c: { env: Env; html: (h: string, s: 200) => Response; 
 };
 adminRoute.get("/device/accept", (c) => deviceAcceptPage(c as never));
 adminRoute.get("/device/accept/", (c) => deviceAcceptPage(c as never));
-adminRoute.get("/assets/qr.js", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(ADMIN_QR_JS, 200);
-});
-adminRoute.get("/assets/qr-logo.mjs", (c) => {
-  c.header("Content-Type", "text/javascript; charset=utf-8");
-  return c.body(ADMIN_QR_LOGO_MJS, 200);
-});
+adminRoute.get("/assets/qr.js", (c) => staticAsset(c as never, ADMIN_QR_JS, JS));
+adminRoute.get("/assets/qr-logo.mjs", (c) => staticAsset(c as never, ADMIN_QR_LOGO_MJS, JS));
 adminRoute.get("/assets/:asset", (c) => {
   const filename = c.req.param("asset");
   const asset = ADMIN_CONSOLE_ASSETS[filename as keyof typeof ADMIN_CONSOLE_ASSETS];
@@ -274,7 +287,7 @@ adminRoute.get("/assets/:asset", (c) => {
   c.header("Content-Type", filename.endsWith(".css")
     ? "text/css; charset=utf-8"
     : "text/javascript; charset=utf-8");
-  c.header("Cache-Control", "public, max-age=31536000, immutable");
+  c.header("Cache-Control", "private, max-age=31536000, immutable");
   return c.body(asset, 200);
 });
 
@@ -347,6 +360,8 @@ adminRoute.route("/media", mediaRoutes());
 // or fulfilment state, and no public route can reach it.
 adminRoute.route("/spam", spamRoutes);
 adminRoute.route("/blocks", blockRoutes);
+// Held (spam) orders and rotating-phone-flood suspects: administrators only, blocking behind a step-up.
+adminRoute.route("/abuse", abuseRoutes);
 adminRoute.route("/reports", reportRoutes);
 
 /** The operator, for the panel's own header. */
@@ -588,34 +603,41 @@ adminRoute.post("/products/:id/publish", async (c) => {
   }
 
   try {
-    const { record, deployment } = await publishService.publish(db, c.env, product.slug, c.get("principal").email);
-    try {
-      await notificationService.createForAdmins(db, {
-        type: "publish_requested",
-        title: "Product publish requested",
-        body: `${product.name} - rebuild ${deployment.status}`,
-        href: `/products/${product.id}`,
-        dedupeKey: `publish-requested:${record.id}`,
-      });
-    } catch (err) {
-      console.error(JSON.stringify({
-        event: "notification_create_failed", notificationType: "publish_requested",
-        publishId: record.id, error: err instanceof Error ? err.message : String(err),
-      }));
+    const { record, deployment, reused, outcome, buildId } =
+      await publishService.publish(db, c.env, product.slug, c.get("principal").email);
+    if (outcome === "dispatched") {
+      try {
+        await notificationService.createForAdmins(db, {
+          type: "publish_requested",
+          title: "Product publish requested",
+          body: `${product.name} - rebuild ${deployment.status}`,
+          href: `/products/${product.id}`,
+          dedupeKey: `publish-requested:${buildId}`,
+        });
+      } catch (err) {
+        console.error(JSON.stringify({
+          event: "notification_create_failed", notificationType: "publish_requested",
+          publishId: record.id, error: err instanceof Error ? err.message : String(err),
+        }));
+      }
     }
-    // 200 either way, and deliberately so. The publish SUCCEEDED - the immutable
-    // snapshot exists and is what customers will receive once the storefront
-    // rebuilds. A deploy hook failure is reported in the body, because returning
-    // 5xx here would tell the admin their publish failed when it did not, and
-    // invite them to publish again over a perfectly good snapshot.
+    // 200 either way, and deliberately so. The publish SUCCEEDED - the immutable snapshot exists and is
+    // what customers receive once the storefront rebuilds. A dispatch failure is reported in the body,
+    // with GitHub's own reason, because a 5xx would tell the admin their publish failed when it did not.
     return c.json({
       published: true,
+      // true when the content was identical to the newest publish: nothing new was created.
+      reused,
+      // dispatched | already-running | unchanged
+      outcome,
       publishId: record.id,
+      publishRef: record.publishRef,
+      buildId,
       publishedAt: record.createdAt,
-      payload: record.payload,
       deployment: {
         status: deployment.status,
         error: deployment.error,
+        httpStatus: deployment.httpStatus,
         retryable: deployment.retryable,
       },
     });
@@ -645,27 +667,43 @@ adminRoute.get("/products/:id/status", async (c) => {
   if (!product) return c.json({ error: "Product not found" }, 404);
 
   const latest = await publishesRepo.latestForProduct(db, product.id);
-  const verification = await verifyStorefront(c.env, product.slug);
+  const verification = await verifyStorefront(c.env, product.slug, async (slug) => (await livePage(c.env, slug, { fresh: true }))?.html ?? null);
   const liveVersion = verification.liveVersion;
+  // The build behind the newest publish: its steps, its failure, its run link. Read fresh on every call
+  // so the panel can poll it; nothing here is a stored claim that the page is live.
+  const progress = latest ? await deployProgress(db, latest) : null;
+
+  // One effective status from the evidence: a failed or stalled build wins over a stale "pending" flag,
+  // and LIVE is decided only by the storefront marker below.
+  const effective =
+    progress?.state === "failed" ? "failed"
+      : progress?.state === "running" || progress?.state === "verified" ? "triggered"
+        : latest?.buildStatus ?? "pending";
 
   const state = resolvePublishState({
-    latestPublishId: latest?.id ?? null,
-    buildStatus: latest?.buildStatus ?? "pending",
+    latestPublishRef: latest?.publishRef ?? null,
+    buildStatus: effective,
     liveVersion,
   });
 
   return c.json({
     state,
     publishId: latest?.id ?? null,
-    publishVersion: latest ? publishVersion(latest.id) : null,
-    // What the storefront is actually serving. Deliberately reported even when it
-    // matches, so the operator can see that a check happened rather than trust a
-    // word that could equally have come from a stored flag.
+    publishRef: latest?.publishRef ?? null,
+    // Kept for the panel's existing field: it is the same public ref.
+    publishVersion: latest?.publishRef ?? null,
+    // What the storefront is actually serving, reported even when it matches so the operator can see a
+    // check happened rather than trust a word that could equally have come from a stored flag.
     liveVersion,
     buildStatus: latest?.buildStatus ?? null,
+    build: progress,
+    // Why the last dispatch or build failed, in one place for the panel.
+    deployError: progress?.error ?? latest?.deployError ?? null,
+    deployHttpStatus: latest?.deployHttpStatus ?? null,
+    deployAttempts: latest?.deployAttempts ?? 0,
+    deployAttemptedAt: latest?.deployAttemptedAt ?? null,
     storefrontUrl: verification.url || null,
-    // Why a check failed, when one did. "unconfigured" locally is normal, not an
-    // error; the admin renders it as "not verified" rather than as a failure.
+    // "unconfigured" locally is normal, not an error; the admin renders it as "not verified".
     verificationReason: verification.reason,
     checkedAt: new Date().toISOString(),
   });
@@ -685,16 +723,20 @@ adminRoute.post("/products/:id/redeploy", async (c) => {
     return c.json({ error: "A redeploy takes no body" }, 400);
   }
 
-  const result = await publishService.redeploy(db, c.env, product.id);
+  const result = await publishService.redeploy(db, c.env, product.id, c.get("principal").email);
   if (!result) {
     return c.json({ error: "This product has never been published" }, 404);
   }
   return c.json({
     published: true,
+    outcome: result.outcome,
     publishId: result.publishId,
+    publishRef: result.publishRef,
+    buildId: result.buildId,
     deployment: {
       status: result.deployment.status,
       error: result.deployment.error,
+      httpStatus: result.deployment.httpStatus,
       retryable: result.deployment.retryable,
     },
   });
@@ -710,259 +752,29 @@ adminRoute.get("/products/:id/publishes", async (c) => {
   return c.json({ publishes: await publishesRepo.listForProduct(db, product.id) });
 });
 
-// Deploy-trigger endpoint: called by the verified deployment pipeline after
-// `wrangler deploy` completes. It records the build's intended publication set
-// so the publication-consistency safeguard can revalidate before anything is
-// marked LIVE. Never public, never unauthenticated: it runs behind the same
-// Cloudflare Access principal middleware as every other admin route, and the
-// build secret is never logged.
-const deployTriggerSchema = z.object({
-  buildId: z.string().min(1).max(120),
-  intendedPublications: z.array(
-    z.object({ slug: z.string().min(1).max(120), publishId: z.number().int().positive() }),
-  ).max(500),
-});
-
-adminRoute.post("/deploy-trigger", async (c) => {
-  const actor = c.get("principal").email;
-  let body;
+// Is the bot check configured so that it can work? Asks Cloudflare to verify a deliberately fake token: the answer
+// tells whether TURNSTILE_SECRET_KEY is a real secret ("invalid-input-response" = the secret is accepted; "invalid-input-secret"
+// = wrong or missing secret) and whether the Worker can reach Cloudflare at all. Reveals no key.
+adminRoute.get("/turnstile-check", async (c) => {
+  const out: Record<string, unknown> = {
+    siteKeyOnWorker: Boolean((c.env.TURNSTILE_SITE_KEY ?? "").trim()),
+    secretOnWorker: Boolean(c.env.TURNSTILE_SECRET_KEY),
+  };
   try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: "Invalid JSON body" }, 400);
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      signal: AbortSignal.timeout(8000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: c.env.TURNSTILE_SECRET_KEY ?? "", response: "diagnostic-token" }),
+    });
+    const data = await res.json<{ "error-codes"?: string[] }>();
+    const codes = data["error-codes"] ?? [];
+    out.cloudflareReachable = true;
+    out.errorCodes = codes;
+    out.secretAccepted = codes.includes("invalid-input-response") && !codes.includes("invalid-input-secret");
+  } catch (err) {
+    out.cloudflareReachable = false;
+    out.error = err instanceof Error ? err.name : "unknown";
   }
-  const parsed = deployTriggerSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: "Invalid request", fields: parsed.error.flatten().fieldErrors }, 400);
-  }
-
-  const db = createDb(c.env.DATABASE_URL);
-  const record = await siteBuildsRepo.record(db, {
-    buildId: parsed.data.buildId,
-    intendedPublications: parsed.data.intendedPublications,
-    triggeredBy: actor,
-  });
-
-  // Never echo back the deploy secret or any other secret in logs or responses.
-  console.log(JSON.stringify({
-    event: "deploy_triggered",
-    buildId: record.buildId,
-    publicationCount: parsed.data.intendedPublications.length,
-    by: actor,
-  }));
-
-  return c.json({
-    buildId: record.buildId,
-    status: record.status,
-    intendedPublications: record.intendedPublications,
-    triggeredAt: record.triggeredAt,
-  }, 201);
-});
-
-// ---------------------------------------------------------------------------
-// Build-status mutation endpoints (CI-authenticated via DEPLOY_TRIGGER_SECRET).
-//
-// These are the only ways a build's status changes after it is recorded. Every
-// mutation is idempotent, keyed by buildId, and can never overwrite a newer
-// build's status. Verification is backed by public-marker checks, not by the
-// mere fact that CI called the endpoint.
-// ---------------------------------------------------------------------------
-
-/** Requires the CI deploy secret. Access-principal callers are refused here. */
-function requireBuildSecret(c: Context): void {
-  if (c.get("authType") !== "build-secret") {
-    throw new UnauthorizedError("build_secret_required");
-  }
-}
-
-/** Fetch each intended publication page and verify both markers match the build. */
-async function verifyPublicMarkers(
-  env: Env,
-  intendedPublications: { slug: string; publishId: number }[],
-  buildId: string,
-): Promise<{ ok: boolean; failures: string[] }> {
-  const base = (env.SITE_URL ?? "").trim().replace(/\/+$/, "");
-  const failures: string[] = [];
-
-  if (!base) {
-    return { ok: false, failures: ["SITE_URL is not configured"] };
-  }
-
-  for (const { slug, publishId } of intendedPublications) {
-    const url = `${base}/${slug}/`;
-    let html: string;
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(8_000),
-        headers: { "User-Agent": "dodumodu-deploy-verifier" },
-      });
-      if (!res.ok) {
-        failures.push(`/${slug}/: HTTP ${res.status}`);
-        continue;
-      }
-      html = await res.text();
-    } catch (e) {
-      logError("publish_verify_fetch_failed", e, { slug });
-      failures.push(`/${slug}/: fetch failed`);
-      continue;
-    }
-
-    const liveVersion = readPublishVersion(html);
-    const liveBuild = readBuildId(html);
-    const expectedVersion = `pub_${publishId}`;
-    if (liveVersion !== expectedVersion) {
-      failures.push(`/${slug}/: live ${liveVersion ?? "(no marker)"} != expected ${expectedVersion}`);
-    }
-    if (liveBuild !== buildId) {
-      failures.push(`/${slug}/: build ${liveBuild ?? "(no marker)"} != expected ${buildId}`);
-    }
-  }
-
-  return { ok: failures.length === 0, failures };
-}
-
-const buildIdParamSchema = z.object({
-  buildId: z.string().min(1).max(120),
-});
-
-// Mark a build as deployed (wrangler deploy completed).
-adminRoute.post("/builds/:buildId/mark-deployed", async (c) => {
-  requireBuildSecret(c);
-  const { buildId } = buildIdParamSchema.parse({ buildId: c.req.param("buildId") });
-
-  const db = createDb(c.env.DATABASE_URL);
-  const existing = await siteBuildsRepo.getByBuildId(db, buildId);
-  if (!existing) return c.json({ error: "Build not found" }, 404);
-
-  // Idempotent: terminal or already-deployed builds return their current state.
-  if (existing.status === "verified" || existing.status === "failed") {
-    return c.json({ buildId, status: existing.status }, 200);
-  }
-  if (existing.status === "deployed") {
-    return c.json({ buildId, status: "deployed" }, 200);
-  }
-  if (existing.status !== "triggered") {
-    return c.json({ error: `Cannot deploy build in status ${existing.status}` }, 409);
-  }
-
-  await siteBuildsRepo.markDeployed(db, buildId);
-  return c.json({ buildId, status: "deployed" }, 200);
-});
-
-// Mark a build as verified only after public-marker checks succeed.
-adminRoute.post("/builds/:buildId/mark-verified", async (c) => {
-  requireBuildSecret(c);
-  const { buildId } = buildIdParamSchema.parse({ buildId: c.req.param("buildId") });
-
-  const db = createDb(c.env.DATABASE_URL);
-  const existing = await siteBuildsRepo.getByBuildId(db, buildId);
-  if (!existing) return c.json({ error: "Build not found" }, 404);
-
-  // Idempotent: verified or failed builds return their current state.
-  if (existing.status === "verified") {
-    return c.json({ buildId, status: "verified" }, 200);
-  }
-  if (existing.status === "failed") {
-    return c.json({ buildId, status: "failed" }, 200);
-  }
-  if (existing.status !== "triggered" && existing.status !== "deployed") {
-    return c.json({ error: `Cannot verify build in status ${existing.status}` }, 409);
-  }
-
-  // Stale-build guard: a newer build in progress means this one must not verify.
-  const latest = await siteBuildsRepo.getLatest(db, 1);
-  if (latest.length > 0 && latest[0].buildId !== buildId) {
-    return c.json(
-      {
-        error: "Stale build",
-        message: `A newer build (${latest[0].buildId}) is in progress; refusing to verify ${buildId}`,
-      },
-      409,
-    );
-  }
-
-  // Real public-marker verification: CI calling this endpoint is not evidence.
-  const verification = await verifyPublicMarkers(
-    c.env,
-    existing.intendedPublications as { slug: string; publishId: number }[],
-    existing.buildId,
-  );
-
-  if (!verification.ok) {
-    await siteBuildsRepo.markFailed(db, buildId, verification.failures.join("; "));
-    return c.json(
-      { buildId, status: "failed", failures: verification.failures },
-      200,
-    );
-  }
-
-  await siteBuildsRepo.markVerified(db, buildId);
-  return c.json({ buildId, status: "verified" }, 200);
-});
-
-// Mark a build as failed (render, pre-deploy, deploy, or verification failure).
-adminRoute.post("/builds/:buildId/mark-failed", async (c) => {
-  requireBuildSecret(c);
-  const { buildId } = buildIdParamSchema.parse({ buildId: c.req.param("buildId") });
-
-  const db = createDb(c.env.DATABASE_URL);
-  const existing = await siteBuildsRepo.getByBuildId(db, buildId);
-  if (!existing) return c.json({ error: "Build not found" }, 404);
-
-  // Idempotent: verified builds cannot be failed (terminal state).
-  if (existing.status === "verified") {
-    return c.json({ buildId, status: "verified" }, 200);
-  }
-  if (existing.status === "failed") {
-    return c.json({ buildId, status: "failed" }, 200);
-  }
-  if (existing.status !== "triggered" && existing.status !== "deployed") {
-    return c.json({ error: `Cannot fail build in status ${existing.status}` }, 409);
-  }
-
-  let body: { error?: string; message?: string };
-  try {
-    body = await c.req.json();
-  } catch {
-    body = {};
-  }
-
-  await siteBuildsRepo.markFailed(db, buildId, body?.error ?? null);
-  return c.json({ buildId, status: "failed" }, 200);
-});
-
-// Pre-deploy validation: CI calls this before `wrangler deploy` to confirm
-// this build is still the most recent one and may safely overwrite the edge.
-// Returns 409 when a newer build has since been triggered, so the stale build
-// aborts before deployment instead of racing a newer publication.
-adminRoute.post("/builds/:buildId/pre-deploy", async (c) => {
-  requireBuildSecret(c);
-  const { buildId } = buildIdParamSchema.parse({ buildId: c.req.param("buildId") });
-
-  const db = createDb(c.env.DATABASE_URL);
-  const existing = await siteBuildsRepo.getByBuildId(db, buildId);
-  if (!existing) return c.json({ error: "Build not found" }, 404);
-
-  // A build that already reached a terminal state must not deploy again.
-  if (existing.status === "verified" || existing.status === "failed") {
-    return c.json(
-      { error: `Cannot deploy build in terminal status ${existing.status}` },
-      409,
-    );
-  }
-
-  // Stale-build guard: if a newer build has been triggered since this one,
-  // this build must not deploy. getLatest is ordered by triggeredAt desc.
-  const latest = await siteBuildsRepo.getLatest(db, 1);
-  if (latest.length > 0 && latest[0].buildId !== buildId) {
-    return c.json(
-      {
-        error: "Stale build",
-        message: `A newer build (${latest[0].buildId}) has been triggered; refusing to pre-deploy ${buildId}`,
-      },
-      409,
-    );
-  }
-
-  return c.json({ buildId, status: existing.status, eligible: true }, 200);
+  return c.json(out);
 });

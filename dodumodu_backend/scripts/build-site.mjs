@@ -8,15 +8,11 @@
 //
 // No database read happens at request time: every product page is pre-rendered
 // at build time and served from memory.
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
-import { Pool } from 'pg'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { eq } from 'drizzle-orm'
-import * as schema from '../src/schema'
-import { renderProduct } from '../build/render-product.mjs'
+import { renderProduct, productTemplate } from '../build/render-product.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -34,7 +30,7 @@ const lit = (k, v) => `export const ${k} = ${JSON.stringify(v)}\n`
 // A build id derived from the current time plus random bytes so each deploy
 // is distinguishable even when two builds start in the same millisecond.
 // Stored in site_builds and revalidated before deploy (safeguard 1).
-const BUILD_ID = `build_${Date.now()}_${randomBytes(4).toString('hex')}`
+const BUILD_ID = (process.env.BUILD_ID ?? '').trim() || `build_${Date.now()}_${randomBytes(4).toString('hex')}`
 
 // ---------------------------------------------------------------------------
 // Facts the published pages must reproduce EXACTLY, taken from the built page
@@ -63,6 +59,7 @@ export function extractPageParts(html) {
     turnstileSiteKey: html.match(/data-sitekey="([^"]*)"/)?.[1] ?? '',
     apiBase: cfg('API_BASE'),
     imageDeliveryBase: cfg('IMAGE_DELIVERY_BASE'),
+    imageMode: cfg('IMAGE_MODE') || 'transform',
   }
 }
 
@@ -153,56 +150,80 @@ const scriptHashes = inline('script')
 const styleHashes = inline('style')
 
 // ---------------------------------------------------------------------------
-// 2) Fetch the latest published snapshot for every product from the database.
+// 2) Fetch the latest published snapshot of every product from the Worker.
+//
+// The build holds NO database credential. The Worker (which already owns the database) serves the
+// snapshots at GET /ci/snapshots, guarded by DEPLOY_TRIGGER_SECRET, so a leaked CI secret can read
+// published page content and nothing else - it cannot open a connection to the database.
 // ---------------------------------------------------------------------------
-const databaseUrl = process.env.DATABASE_URL
-if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required for build-site.mjs — set it before running')
+const workerUrl = (process.env.WORKER_URL ?? '').replace(/\/+$/, '')
+const ciSecret = (process.env.DEPLOY_TRIGGER_SECRET ?? '').trim()
+
+async function ci(path, init = {}) {
+  const res = await fetch(`${workerUrl}/ci${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(20_000),
+    headers: { Authorization: `Bearer ${ciSecret}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+  })
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 300)
+    const err = new Error(`Worker ${init.method ?? 'GET'} /ci${path} returned HTTP ${res.status}${text ? `: ${text}` : ''}`)
+    err.status = res.status
+    throw err
+  }
+  return res.json()
 }
 
-const pool = new Pool({ connectionString: databaseUrl, max: 5 })
-const db = drizzle(pool, { schema })
-
-let products = []
-try {
-  const { productPublishes, products: productsTable } = schema
-  // Every product with its newest publish (by id, which cannot tie)
-  const all = await db
-    .select({
-      productId: productsTable.id,
-      slug: productsTable.slug,
-      name: productsTable.name,
-      description: productsTable.description,
-      price: productsTable.price,
-      publishId: productPublishes.id,
-      payload: productPublishes.payload,
-      buildStatus: productPublishes.buildStatus,
-      publishProductId: productPublishes.productId,
-    })
-    .from(productsTable)
-    .leftJoin(productPublishes, eq(productPublishes.productId, productsTable.id))
-
-  // Reduce to the newest publish per product (highest id wins)
-  const latestByProduct = new Map()
-  for (const row of all) {
-    const pid = row.productId
-    const existing = latestByProduct.get(pid)
-    if (!existing || (row.publishId && row.publishId > existing.publishId)) {
-      latestByProduct.set(pid, {
-        id: row.productId,
-        slug: row.slug,
-        name: row.name,
-        description: row.description,
-        price: row.price,
-        publishId: row.publishId,
-        snapshot: row.payload,
-        buildStatus: row.buildStatus,
-      })
-    }
+// Two separate jobs, deliberately not one:
+//
+//   APPLICATION BUILD  (npm run build:site, and every Cloudflare/git build)
+//       Builds the app. Publishes nothing, fetches nothing, needs no credentials: it renders the empty catalog
+//       and always succeeds on its own merits. Products are not its business.
+//   PUBLISH BUILD      (npm run build:site:snapshots, run only by the deploy-storefront workflow)
+//       Renders every published product from the snapshots the Worker serves. It is strict: missing credentials or
+//       an unreachable Worker FAIL it, because a publish that silently rendered nothing would be worse than none.
+//
+// A failed publish build deploys nothing, so the storefront that is live keeps serving.
+const wantSnapshots = process.argv.includes('--snapshots')
+let snapshots = []
+let bootstrap = null
+if (!wantSnapshots) {
+  bootstrap = 'this is the application build, which does not publish products'
+} else {
+  if (!workerUrl || !ciSecret) {
+    throw new Error('the publish build needs WORKER_URL and DEPLOY_TRIGGER_SECRET (GitHub Actions secrets) to fetch the published snapshots from the Worker')
   }
-  products = [...latestByProduct.values()].filter((p) => p.publishId != null)
-} finally {
-  await pool.end()
+  snapshots = (await ci('/snapshots')).snapshots
+}
+if (bootstrap) {
+  console.warn(
+    `\nbuild-site: ${bootstrap}. Rendering the empty catalog; no credentials are used.\n` +
+    '  Products are published only from the admin (Publish). Already-published products keep being served from their saved snapshots, so this build never removes them.\n',
+  )
+}
+
+const REF = /^pub_[0-9a-f]{20}$/
+const products = snapshots
+  .filter((r) => r.payload)
+  .map((r) => {
+    if (!REF.test(r.publishRef ?? '')) throw new Error(`snapshot for ${r.slug} has no valid publish ref (${r.publishRef})`)
+    return { id: r.productId, slug: r.slug, name: r.name, description: r.description, price: r.price,
+      publishId: r.publishId, publishRef: r.publishRef, snapshot: r.payload }
+  })
+
+// A run the Worker dispatched (BUILD_ID given) reports what it will build BEFORE rendering, so a failure from here
+// on is attached to a build the admin can see. A build nobody queued has no row to report to and records nothing:
+// the admin still sees it go LIVE, because that is decided by the page's own publish marker.
+const intendedPublications = products.map((p) => ({ slug: p.slug, publishId: p.publishId, publishRef: p.publishRef }))
+if (process.env.BUILD_ID && !bootstrap) {
+  await ci(`/builds/${encodeURIComponent(BUILD_ID)}/start`, {
+    method: 'POST',
+    body: JSON.stringify({
+      intendedPublications,
+      ...(process.env.RUN_URL ? { runUrl: process.env.RUN_URL } : {}),
+    }),
+  })
+  console.log(`build-site: build ${BUILD_ID} recorded with ${intendedPublications.length} publication(s)`)
 }
 
 // ---------------------------------------------------------------------------
@@ -234,49 +255,6 @@ const CSP = buildCsp({
 })
 
 // ---------------------------------------------------------------------------
-// 2a) Record the build as triggered in site_builds before rendering.
-//    This must happen before any render/deploy step so that a failure
-//    can be associated with a build record. Uses the Worker's own
-//    authenticated /admin/deploy-trigger endpoint.
-// ---------------------------------------------------------------------------
-async function recordBuildTriggered(buildId, intendedPublications) {
-  const workerUrl = (process.env.WORKER_URL ?? "").replace(/\/+$/, "")
-  const secret = (process.env.DEPLOY_TRIGGER_SECRET ?? "").trim()
-  if (!workerUrl || !secret) {
-    console.log("build-site: WORKER_URL or DEPLOY_TRIGGER_SECRET not set — skipping build record (first deploy or local build)")
-    return
-  }
-  const body = JSON.stringify({ buildId, intendedPublications })
-  try {
-    const res = await fetch(`${workerUrl}/admin/deploy-trigger`, {
-      method: "POST",
-      signal: AbortSignal.timeout(10_000),
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        "Content-Type": "application/json",
-      },
-      body,
-    })
-    if (!res.ok) {
-      const text = await res.text().catch(() => "")
-      console.warn(`build-site: deploy-trigger returned HTTP ${res.status}: ${text}`)
-      return
-    }
-    const result = await res.json().catch(() => null)
-    console.log(`build-site: build recorded as triggered — buildId=${buildId} publications=${intendedPublications.length}`, result ?? "")
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err)
-    console.warn(`build-site: deploy-trigger call failed: ${reason}`)
-  }
-}
-
-const intendedPublications = products
-  .filter((p) => p.publishId != null)
-  .map((p) => ({ slug: p.slug, publishId: p.publishId }))
-
-await recordBuildTriggered(BUILD_ID, intendedPublications)
-
-// ---------------------------------------------------------------------------
 // 3) Render every product page from its snapshot.
 //    The flagship / is glow-serum.
 // ---------------------------------------------------------------------------
@@ -285,12 +263,10 @@ const PRODUCTS = {}
 let flagshipHtml = null
 
 for (const row of products) {
-  const { slug, snapshot, publishId } = row
+  const { slug, snapshot, publishId, publishRef } = row
   if (!slug || !snapshot) continue
 
-  // The payload does not carry its own publish id (it is the row's id); the page's
-  // storefront-publish-id marker is what verify-deploy.mjs and the admin LIVE check compare.
-  const html = renderProduct({ ...snapshot, publishId }, {
+  const html = renderProduct({ ...snapshot, publishRef }, {
     css,
     jsPath,
     csp: CSP,
@@ -298,6 +274,7 @@ for (const row of products) {
     maxOrderQuantity: process.env.MAX_ORDER_QUANTITY ?? '20',
     siteUrl,
     deliveryBase: parts.imageDeliveryBase,
+    imageMode: parts.imageMode,
     sprite: parts.sprite,
     runtimeConfig: parts.runtimeConfig,
     inlineScripts: parts.inlineScripts,
@@ -307,6 +284,7 @@ for (const row of products) {
   PRODUCTS[slug] = {
     html,
     publishId,
+    publishRef,
     etag: etag(html),
   }
 
@@ -333,20 +311,26 @@ const out =
   lit('INDEX_ETAG', etag(flagshipHtml)) +
   lit('PRODUCTS', JSON.stringify(PRODUCTS)) +
   lit('THANK_YOU_HTML', read('thank-you.html')) +
+  // Everything the Worker needs to render a stored snapshot at request time, with THIS build's hashed JS/CSS and CSP.
+  // This is what keeps published products alive across any rebuild, including one that never saw the database.
+  lit('PRODUCT_TEMPLATE', productTemplate()) +
+  lit('PAGE_PARTS', JSON.stringify({
+    css, jsPath, csp: CSP, buildId: BUILD_ID, siteUrl,
+    deliveryBase: parts.imageDeliveryBase, imageMode: parts.imageMode, sprite: parts.sprite,
+    runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: parts.turnstileSiteKey,
+    maxOrderQuantity: process.env.MAX_ORDER_QUANTITY ?? '20',
+  })) +
   lit('APP_JS', js) +
   lit('APP_JS_PATH', jsPath) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
 writeFileSync(OUT, out)
-
-// Hand the build id and the intended publications to the workflow. The workflow used to scrape these
-// out of the generated file with a regex that could not match (PRODUCTS is a JSON *string* literal),
-// which left EXPECTED empty and made verify-deploy refuse every build.
-if (process.env.GITHUB_OUTPUT) {
-  const expected = Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.publishId]))
-  appendFileSync(process.env.GITHUB_OUTPUT, `build_id=${BUILD_ID}\nexpected=${JSON.stringify(expected)}\n`)
-}
+// What the verifier must find on the live pages once this build is deployed.
+writeFileSync(
+  join(dirname(OUT), 'build-meta.json'),
+  JSON.stringify({ buildId: BUILD_ID, expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+)
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'
 console.log(

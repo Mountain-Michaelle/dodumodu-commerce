@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { renderProduct, escapeHtml, escapeHtmlAttr, escapeJsonString, escapeUrl, validateSlug, formatPrice, mediaUrl, absoluteUrl } from './render-product.mjs'
 
 const baseSnapshot = {
-  publishId: 7,
+  publishRef: 'pub_0123456789abcdef0123',
   slug: 'glow-serum',
   product: {
     id: 1,
@@ -77,10 +77,10 @@ test('formatPrice converts minor units to naira display', () => {
 test('renderProduct fills all slots and leaves no unreplaced placeholders', () => {
   const html = renderProduct(baseSnapshot, { css: 'body{}', jsPath: '/site.abcd.js', csp: "default-src 'self'", buildId: 'build_123' })
   assert.ok(html.includes('<title>Radiance Glow Serum - DODUMODU</title>'))
-  assert.ok(html.includes('pub_7'))
+  assert.ok(html.includes('pub_0123456789abcdef0123'))
   assert.ok(html.includes('build_123'))
   assert.ok(html.includes('/glow-serum/'))
-  assert.ok(html.includes('<meta name="storefront-publish-id" content="pub_7">'))
+  assert.ok(html.includes('<meta name="storefront-publish-id" content="pub_0123456789abcdef0123">'))
   assert.ok(html.includes('<meta name="storefront-build-id" content="build_123">'))
   assert.ok(!html.match(/\{\{[A-Z_]+\}\}/), 'no unreplaced slots')
   assert.ok(html.includes('<body data-slug="glow-serum" data-product-id="1">'))
@@ -143,16 +143,40 @@ test('the OG tags come before the inline CSS so a crawler that reads only the st
   assert.ok(html.indexOf('og:title') < 3000)
 })
 
-test('the static hero is the real image (same URL the carousel will use), preloaded, with its origin preconnected', () => {
+test('the static hero is the optimised image the carousel requests first, preloaded with the same srcset', () => {
   const html = rich()
-  assert.ok(html.includes('class="hero-fallback" src="https://media.example.com/uploads/hero.jpg"'))
+  const o = 'https://media.example.com/cdn-cgi/image/'
+  assert.ok(html.includes(`class="hero-fallback" src="${o}width=640,quality=75,format=auto,fit=scale-down/uploads/hero.jpg"`))
+  assert.ok(html.includes(`${o}width=320,quality=75,format=auto,fit=scale-down/uploads/hero.jpg 320w`))
   assert.ok(html.includes('alt="Serum bottle with dropper"'))
-  assert.ok(html.includes('<link rel="preload" as="image" href="https://media.example.com/uploads/hero.jpg" fetchpriority="high">'))
+  assert.match(html, /<link rel="preload" as="image" href="[^"]*width=640[^"]*" imagesrcset="[^"]*320w[^"]*960w" imagesizes="[^"]+" fetchpriority="high">/)
   assert.ok(html.includes('<link rel="preconnect" href="https://media.example.com">'))
   assert.ok(!html.includes('picsum.photos'), 'no placeholder host baked into a real page')
   assert.ok(!html.includes('image/webp'), 'the preload no longer claims a type the file does not have')
   // same origin as the site: nothing to preconnect to
   assert.ok(!rich({ deliveryBase: '/media' }).includes('rel="preconnect"'))
+  // derivative mode points at the pre-sized files instead of the edge resizer
+  assert.ok(rich({ imageMode: 'derivative' }).includes('uploads/hero.w640.jpg'))
+})
+
+test('without a custom domain (same-origin /media or workers.dev) photos are the plain file, never a /cdn-cgi URL that 404s', () => {
+  for (const deliveryBase of ['/media', 'https://dodumodu.example.workers.dev/media']) {
+    const html = rich({ deliveryBase })
+    assert.ok(!html.includes('cdn-cgi'), deliveryBase)
+    assert.ok(html.includes(`uploads/hero.jpg"`), deliveryBase)
+    assert.ok(!html.includes('hero-fallback" src="" '), deliveryBase)
+    assert.ok(!/class="hero-fallback"[^>]* srcset=/.test(html), 'no srcset of identical URLs')
+  }
+})
+
+test('the whole gallery is printed into the page so the carousel needs no API call', () => {
+  const html = rich()
+  const m = html.match(/<div id="carousel" data-gallery="([^"]*)">/)
+  assert.ok(m, 'carousel carries data-gallery')
+  const gallery = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+  assert.equal(gallery[0].key, 'uploads/hero.jpg')
+  assert.ok(gallery.length >= 1)
+  assert.ok(!renderProduct({ ...baseSnapshot, images: [] }, { siteUrl: SITE }).includes('data-gallery'))
 })
 
 test('an empty hero alt falls back to the product name (an empty string used to win)', () => {
@@ -239,9 +263,9 @@ test('a published page has every id, data-* hook and layout class the hand-writt
   }
 })
 
-test('a snapshot with no publish id is refused, not rendered as pub_0 (which fails every deploy verification)', () => {
-  const { publishId, ...noId } = baseSnapshot
-  assert.throws(() => renderProduct(noId, {}), /without its publish id/)
-  assert.throws(() => renderProduct({ ...baseSnapshot, publishId: 0 }, {}), /without its publish id/)
-  assert.ok(renderProduct({ ...baseSnapshot, publishId: 12 }, {}).includes('content="pub_12"'))
+test('a snapshot with no valid publish ref is refused, not rendered as pub_0 (which fails every deploy verification)', () => {
+  const { publishRef, ...noRef } = baseSnapshot
+  assert.throws(() => renderProduct(noRef, {}), /publishRef/)
+  assert.throws(() => renderProduct({ ...baseSnapshot, publishRef: 'pub_12' }, {}), /publishRef/)
+  assert.ok(renderProduct({ ...baseSnapshot, publishRef: 'pub_abcdef0123456789abcd' }, {}).includes('content="pub_abcdef0123456789abcd"'))
 })

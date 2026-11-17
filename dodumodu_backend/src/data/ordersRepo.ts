@@ -67,6 +67,20 @@ export const ordersRepo = {
    * the UNIQUE constraint on idempotency_key rejects the loser — the caller
    * (orderService) catches that and re-fetches the winner's row.
    */
+  /** A flagged order whose bot check later succeeded (same idempotency key): upgrade it. Never downgrades. */
+  async setBotCheck(db: Db, id: number, status: "verified"): Promise<void> {
+    await db.update(orders).set({ botCheck: status }).where(eq(orders.id, id));
+  },
+
+  /** Orders from this address in the last hour that went through without a verified bot check. */
+  async unverifiedFromIpInLastHour(db: Db, ip: string): Promise<number> {
+    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(orders)
+      .where(and(eq(orders.createdFromIp, ip), inArray(orders.botCheck, ["missing", "unverified"]),
+        // In SQL, so the window and created_at (defaultNow) are measured by the same clock.
+        sql`${orders.createdAt} >= now() - interval '1 hour'`));
+    return row?.n ?? 0;
+  },
+
   async insert(db: Db, input: typeof orders.$inferInsert): Promise<OrderRow> {
     const [row] = await db.insert(orders).values(input).returning();
     return row;
@@ -563,6 +577,8 @@ export type OrderListFilters = {
   // list; true shows ONLY deleted orders (the "Deleted" filter). Never both in
   // one result - the WHERE enforces whichever is set.
   deleted: boolean;
+  /** "rpf_suspect" shows only orders tagged by a rotating-phone-flood alert. Absent/null = no filter. */
+  abuseTag?: "rpf_suspect" | null;
 };
 
 /**
@@ -587,6 +603,7 @@ export function filtersFromQuery(input: {
   assignedTo?: string;
   unassigned?: "true" | "false";
   deleted?: "true" | "false";
+  abuseTag?: "rpf_suspect";
 }): OrderListFilters {
   return {
     status: input.status ?? null,
@@ -600,6 +617,7 @@ export function filtersFromQuery(input: {
     assignedTo: input.assignedTo ?? null,
     unassigned: input.unassigned === "true",
     deleted: input.deleted === "true",
+    abuseTag: input.abuseTag ?? null,
   };
 }
 
@@ -700,7 +718,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
     // Three ways a person finds one order among thousands: they have the reference, they have
     // the phone number, or they remember the name. Each is a substring match, so a fragment from
     // anywhere in a reference or a number (the last four digits) finds it. A leading-wildcard LIKE
-    // cannot use a btree, so each field has a trigram index (migration 0030) and Postgres answers
+    // cannot use a btree, so each field has a trigram index (migration 0035) and Postgres answers
     // the OR with a bitmap union. Terms under three characters cannot use a trigram index and
     // scan, as they always did. Status is resolved to the matching enum values here, so it is
     // `status IN (...)` and not a text comparison on every row.
@@ -722,6 +740,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
     conditions.push(lt(orders.createdAt, to));
   }
   if (filters.paymentMethod) conditions.push(eq(orders.paymentMethod, filters.paymentMethod));
+  if (filters.abuseTag) conditions.push(eq(orders.abuseTag, filters.abuseTag));
   if (filters.phone) conditions.push(like(orders.phone, filters.phone + "%"));
   if (filters.from) conditions.push(gte(orders.createdAt, filters.from));
   if (filters.to) conditions.push(lte(orders.createdAt, filters.to));
@@ -734,7 +753,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
   // still actionable - delivered and spam-flagged orders are finished or toxic,
   // so they never appear there and cannot be pulled back in by assignment.
   // Both are direct equality/IS NULL on an indexed column - never a function
-  // on the column - so idx_orders_assigned_to serves them.
+  // on the column - so idx_orders_scope (assigned_to, status, created_at) serves them.
   if (filters.assignedTo) conditions.push(eq(orders.assignedTo, filters.assignedTo));
   if (filters.unassigned) conditions.push(and(
     sql`${orders.assignedTo} IS NULL`,

@@ -99,17 +99,14 @@ h2{line-height:1.3}
 #carousel {
   width: 100%;
   max-width: 480px;
-  aspect-ratio: 1 / 1;
-  border-radius: 20px;
-  overflow: hidden;
-  background: var(--color-border);
   margin: 0 auto;
 }
+#carousel .carousel-slide { background: var(--color-border); border-radius: 20px; }
 
 /* First LCP candidate: painted from the static HTML before any JS runs. */
 .hero-fallback {
   width: 100%;
-  height: 100%;
+  height: auto;
   aspect-ratio: 1 / 1;
   object-fit: cover;
   border-radius: 20px;
@@ -242,19 +239,12 @@ details.faq-item p { margin: 10px 0 0; font-size: 0.85rem; color: var(--color-te
   flex-wrap: wrap;
 }
 
-/* Turnstile's iframe is fixed-width; let it shrink instead of overflowing.
-   display:none keeps the container out of the layout until Cloudflare has
-   actually rendered the widget (it sets data-ready), so an unconfigured build -
-   where turnstile.js never loads anything - cannot ship a visible empty box,
-   and a configured one cannot reserve a hole it may never fill. These two
-   rules used to live only in the page's inline copy; they are here so the
-   preview and the built site agree. */
-.cf-turnstile {
-  display: none;
-  max-width: 100%;
-  overflow: hidden;
-}
-.cf-turnstile[data-ready="true"] { display: block; }
+/* The bot check runs invisibly (appearance: interaction-only): Cloudflare itself keeps the widget hidden and shows it
+   only in the rare case it needs a tap. This container is NOT display:none or clipped - a hidden or zero-size frame
+   can stall the challenge. data-ready (set when a tap is needed) only adds breathing room. Turnstile's iframe is
+   fixed-width; let it shrink instead of overflowing. */
+.cf-turnstile { max-width: 100%; }
+.cf-turnstile[data-ready="true"] { min-height: 65px; margin: 0 0 12px; }
 
 /* ---- Payment method hint (COD availability, driven by codRules.js) ---- */
 .cod-hint { font-size: 0.78rem; color: var(--color-text-muted); line-height: 1.4; min-height: 1em; }
