@@ -1,7 +1,10 @@
 // DOM building only. No fetch() here — orchestrate.js hands this file data,
 // this file turns it into elements. pricing.js supplies the numbers; this
 // file only lays them out.
-import { computePriceBreakdown, formatNaira, formatTierSummary, getNextTierNudge, resolveDiscountTier } from "./pricing.js";
+import {
+  computePriceBreakdown, computePackageBreakdown, bundleQuantity, formatNaira, formatTierSummary, getNextTierNudge,
+  resolveDiscountTier, unitsToNextTier,
+} from "./pricing.js";
 import { srcsetFor, imageUrl, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS, intrinsicWidthFor } from "./imageUrls.js";
 
 /**
@@ -180,15 +183,96 @@ export function renderDeliveryOptions(selectEl, options) {
   selectEl.innerHTML = options.map((opt) => `<option value="${opt}">${labels[opt]}</option>`).join("");
 }
 
-export function renderPackageSelector(selectEl, fieldEl, packageOptions) {
-  if (!packageOptions || packageOptions.length < 2) {
-    fieldEl.style.display = "none";
-    return;
+// ---- Package list -----------------------------------------------------------
+// One row per package: a check box, the name, what is in it, and the price LAST. Ticking a row reveals
+// a small -/+ for how many of that package. The list is built once; syncPackageList() then updates it
+// in place from the selection, so a tap never rebuilds the DOM (no flicker, focus stays where it is).
+// Text is escaped on the way in and wraps instead of overflowing: names are free text from the admin.
+export function renderPackageList(container, packages, fallbackPrice = 0) {
+  container.innerHTML = packages.map((pkg) => {
+    const units = bundleQuantity(pkg);
+    const meta = units === 1 ? "1 item" : `${units} items in this package`;
+    return `
+      <div class="package-option" data-package-id="${escapeHtml(pkg.id)}" data-selected="false">
+        <label class="package-main">
+          <input class="package-check" type="checkbox" value="${escapeHtml(pkg.id)}">
+          <span class="package-box" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+          <span class="package-text">
+            <span class="package-name">${escapeHtml(pkg.label)}</span>
+            <span class="package-meta">${meta}</span>
+          </span>
+          <span class="package-price">${formatNaira(pkg.price ?? fallbackPrice)}</span>
+        </label>
+        <div class="package-count" hidden>
+          <span class="package-count-label">How many?</span>
+          <span class="package-stepper">
+            <button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Fewer of ${escapeHtml(pkg.label)}">&minus;</button>
+            <output class="package-count-value" aria-live="polite">1</output>
+            <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="More of ${escapeHtml(pkg.label)}">+</button>
+          </span>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+// Paints the selection onto the existing rows. `canAdd(id)` says whether one more of that package would
+// still fit under the order ceiling, so + and unticked rows are disabled rather than silently refused.
+export function syncPackageList(container, selection, canAdd) {
+  for (const row of container.querySelectorAll(".package-option")) {
+    const id = row.dataset.packageId;
+    const count = selection.get(id) || 0;
+    const selected = count > 0;
+    row.dataset.selected = selected ? "true" : "false";
+    const check = row.querySelector(".package-check");
+    check.checked = selected;
+    check.disabled = !selected && !canAdd(id);
+    const counter = row.querySelector(".package-count");
+    counter.hidden = !selected;
+    row.querySelector(".package-count-value").textContent = String(count || 1);
+    row.querySelector("[data-action='decrement']").disabled = count <= 1;
+    row.querySelector("[data-action='increment']").disabled = !canAdd(id);
   }
-  fieldEl.style.display = "";
-  selectEl.innerHTML = packageOptions
-    .map((opt) => `<option value="${opt.id}">${escapeHtml(opt.label)}</option>`)
-    .join("");
+}
+
+// What the customer is about to pay, line by line. Everything comes from computePackageBreakdown, the
+// mirror of the server's formula; the server still recomputes every figure when the order is placed.
+export function renderPackageBreakdown(container, lines, tiers) {
+  if (!lines.length) {
+    container.innerHTML = '<div class="price-breakdown-empty">Choose a package to see your price.</div>';
+    return null;
+  }
+  const breakdown = computePackageBreakdown(lines, tiers);
+  const rows = lines.map((line) => `
+    <div class="price-breakdown-row package-line">
+      <span class="package-line-name">${escapeHtml(line.label)}${line.count > 1 ? ` &times; ${line.count}` : ""}</span>
+      <span class="package-line-amount">${formatNaira(line.price * line.count)}</span>
+    </div>`);
+
+  rows.push(`<div class="price-breakdown-row"><span>Items</span><span>${breakdown.units}</span></div>`);
+  if (breakdown.discountPercent > 0) {
+    rows.push(`<div class="price-breakdown-row"><span>Subtotal</span><span>${formatNaira(breakdown.subtotal)}</span></div>`);
+    rows.push(`
+      <div class="price-breakdown-row price-breakdown-discount">
+        <span>Discount (${breakdown.discountPercent}%)</span>
+        <span>&minus;${formatNaira(breakdown.discountAmount)}</span>
+      </div>`);
+  }
+  rows.push(`
+    <div class="price-breakdown-row" data-emphasis="true">
+      <span>Total</span><span>${formatNaira(breakdown.amount)}</span>
+    </div>`);
+  if (breakdown.discountAmount > 0) {
+    rows.push(`<div class="price-breakdown-saved">You saved ${formatNaira(breakdown.discountAmount)}</div>`);
+  }
+  const next = unitsToNextTier(breakdown.units, tiers);
+  if (next) {
+    rows.push(`<div class="tier-nudge"><svg class="icon"><use href="#icon-check"></use></svg> Add ${next.needed} more item${next.needed === 1 ? "" : "s"} to unlock ${next.percent}% off</div>`);
+  }
+  const tierSummary = formatTierSummary(tiers);
+  if (tierSummary) rows.push(`<div class="tier-summary">${escapeHtml(tierSummary)}</div>`);
+
+  container.innerHTML = rows.join("");
+  return breakdown;
 }
 
 export function renderQuantityStepper(container, quantity, maxOrderQuantity, onChange) {

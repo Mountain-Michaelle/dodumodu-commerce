@@ -10,6 +10,35 @@ import {
 import { markAsSpam, revertSpamFlag } from "./spam.js";
 import { orderBadges, orderEvidenceSection } from "./evidence.js";
 
+// Orders placed with packages carry what was chosen (orders.package_items). These two helpers are the only
+// places the admin reads it; an order without it (everything placed before packages) renders as it always did.
+const lineCount = (line) => (line.count > 1 ? ` ×${line.count}` : "");
+const packageItemsOf = (order) => (Array.isArray(order.packageItems) && order.packageItems.length ? order.packageItems : null);
+
+// List cell: product, then the package names (two at most, the rest as "+N more"), then the total items.
+function orderItemCell(row) {
+  const items = packageItemsOf(row);
+  if (!items) {
+    return el("div", { class: "stack" },
+      el("span", { text: row.productName || "—" }),
+      el("span", { class: "muted", text: `×${row.quantity}` }));
+  }
+  return el("div", { class: "stack order-items" },
+    el("span", { text: row.productName || "—" }),
+    ...items.slice(0, 2).map((line) => el("span", { class: "muted order-item-line", text: `${line.label}${lineCount(line)}` })),
+    items.length > 2 ? el("span", { class: "muted", text: `+${items.length - 2} more` }) : null,
+    el("span", { class: "muted", text: `${row.quantity} item${row.quantity === 1 ? "" : "s"} in total` }));
+}
+
+// Detail block: one line per package with its bundle size and what it cost, then the totals.
+function orderPackagesList(items) {
+  return el("ul", { class: "order-packages" }, items.map((line) => el("li", {},
+    el("span", { class: "order-package-name" },
+      el("strong", { text: `${line.label}${lineCount(line)}` }),
+      el("span", { class: "muted", text: ` · ${line.quantity} item${line.quantity === 1 ? "" : "s"} each` })),
+    el("span", { class: "order-package-price", text: formatNaira(line.price * line.count) }))));
+}
+
 // The delivery window the customer picked (today / tomorrow / next_tomorrow).
 // Full labels live in the modal; the LIST badge uses the short forms ("Day
 // after…") so the Delivery column never dominates the row.
@@ -498,9 +527,7 @@ export function ordersView({ shell, identity }) {
             el("span", { text: shortAddress(row.address), title: row.address }),
             el("span", { class: "muted", text: row.state }),
             el("span", { class: "tag tag-delivery", text: DELIVERY_SHORT[row.deliveryDate] || row.deliveryDate, title: DELIVERY_LABELS[row.deliveryDate] || row.deliveryDate })) },
-          { label: "Item", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { text: row.productName || "—" }),
-            el("span", { class: "muted", text: `×${row.quantity}` })) },
+          { label: "Item", render: ({ row }) => orderItemCell(row) },
           { label: "Evidence", className: "col-evidence", render: ({ row }) => orderBadges(row) },
           { label: "Total", className: "col-num", render: ({ row }) => el("span", { class: "strong", text: formatNaira(row.amount) }) },
           { label: "Payment", render: ({ row }) => el("span", { class: "muted", text: row.paymentMethod === "cod" ? "COD" : "Prepaid" }) },
@@ -748,7 +775,12 @@ export function ordersView({ shell, identity }) {
     { header: "Name", value: (row) => row.customerName },
     { header: "Phone", value: (row) => row.phone },
     { header: "WhatsApp", value: (row) => row.whatsapp || row.phone || "" },
-    { header: "Product / Qty", value: (row) => `${row.productName || "—"} ×${row.quantity ?? ""}` },
+    { header: "Product / Qty", value: (row) => {
+      const items = packageItemsOf(row);
+      return items
+        ? `${row.productName || "—"}: ${items.map((line) => `${line.label}${lineCount(line)}`).join("; ")} (${row.quantity} items)`
+        : `${row.productName || "—"} ×${row.quantity ?? ""}`;
+    } },
     { header: "Address", value: (row) => row.address ?? "" },
     { header: "Status", value: (row) => humanStatus(row.status) },
   ];
@@ -818,8 +850,16 @@ export function ordersView({ shell, identity }) {
         el("h3", { class: "detail-heading", text: "What was ordered" }),
         definitionList([
           ["Product", `${order.productName} (${order.productSlug})`],
-          ["Quantity", String(order.quantity)],
-          ["Unit price", formatNaira(order.unitPrice)],
+          ...(packageItemsOf(order)
+            ? [
+              ["Packages", orderPackagesList(packageItemsOf(order))],
+              ["Items in total", String(order.quantity)],
+              ["Subtotal", formatNaira(order.subtotal)],
+            ]
+            : [
+              ["Quantity", String(order.quantity)],
+              ["Unit price", formatNaira(order.unitPrice)],
+            ]),
           ["Discount", order.discountPercent > 0
             ? `${order.discountPercent}% (−${formatNaira(order.discountAmount)})`
             : "—"],

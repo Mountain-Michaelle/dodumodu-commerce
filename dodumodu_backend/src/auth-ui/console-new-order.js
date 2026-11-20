@@ -71,7 +71,7 @@
     function syncPackages() {
       var p = o.products.filter(function (x) { return String(x.id) === product.value; })[0];
       pack.textContent = "";
-      ((p && p.packageOptions) || []).forEach(function (x) { pack.append(h("option", { value: x.id, text: x.label + (x.price ? " — " + naira(x.price) : "") })); });
+      ((p && p.packageOptions) || []).forEach(function (x) { pack.append(h("option", { value: x.id, text: x.label + (x.quantity > 1 ? " (" + x.quantity + " items)" : "") + (x.price ? " — " + naira(x.price) : "") })); });
       packWrap.style.display = p && p.packageOptions && p.packageOptions.length ? "" : "none";
     }
     product.addEventListener("change", syncPackages); syncPackages();

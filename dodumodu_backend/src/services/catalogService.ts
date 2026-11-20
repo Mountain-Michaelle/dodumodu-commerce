@@ -32,7 +32,7 @@ export const catalogService = {
     const images = await productsRepo.imagesForProduct(db, product.id);
     const testimonials = await testimonialsRepo.listActiveForProduct(db, product.id);
     const page = await productPagesRepo.forProduct(db, product.id);
-    const discountTiers = await discountTiersRepo.findActive(db);
+    const discountTiers = await discountTiersRepo.findActive(db, product.id);
     // The exact COD gate this order would be held to, published to the page so
     // the form can present the choice honestly before a round trip.
     const paymentRules = await paymentRulesRepo.get(db);

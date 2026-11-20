@@ -18,12 +18,6 @@
   margin: var(--space-2) 0 var(--space-4);
 }
 
-.price {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--color-primary-dark);
-}
-
 .badge {
   display: inline-flex;
   align-items: center;

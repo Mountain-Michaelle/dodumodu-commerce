@@ -1,4 +1,4 @@
-import { el, mount, formatNaira, formatDateTime, toWireTimestamp } from "../dom.js";
+import { el, mount, clear, formatNaira, formatDateTime, toWireTimestamp } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, adminField,
@@ -8,6 +8,94 @@ import {
   adminImagePicker,
 } from "../ui.js";
 import { mountDeploymentStatus, mountStatusUnavailable } from "../deployStatus.js";
+import { tierEditor } from "./settings.js";
+
+// Packages.
+//
+// A package is a bundle: a name, how many units are in it, and ONE price for the whole bundle (kobo). Once a
+// product has any, customers choose from them and the single price above is not used: the form shows it
+// read-only as the cheapest package, which is also what the server saves, so the two can never disagree.
+// Adding the same package twice is harmless (the server collapses an identical repeat); the same name with
+// different numbers is refused and named, never silently resolved.
+const PLUS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const CLOSE_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const newPackageId = () => `pk-${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, "").slice(0, 10)}`;
+
+function packageEditor(product, form) {
+  // Packages saved before bundles existed have no quantity (a bundle of one) and may have no price of their
+  // own, in which case they cost the product price: show that number so saving never leaves a blank.
+  const rows = (product.packageOptions || []).map((p) => ({
+    id: p.id, label: p.label, quantity: p.quantity ?? 1, price: p.price ?? product.price ?? "",
+  }));
+  const list = el("div", { class: "package-editor-list" });
+  const addButton = el("button", { class: "button", type: "button", "aria-label": "Add a package" },
+    el("span", { html: PLUS_SVG }), el("span", { text: "Add package" }));
+
+  // The single price follows the cheapest package while any exist, and is editable again when none do.
+  function syncPrice() {
+    const priceInput = form()?.elements?.price;
+    if (!priceInput) return;
+    const prices = rows.map((r) => Number(r.price)).filter((n) => Number.isInteger(n) && n > 0);
+    priceInput.readOnly = rows.length > 0;
+    if (rows.length > 0 && prices.length) priceInput.value = String(Math.min(...prices));
+  }
+
+  function renderRows() {
+    clear(list);
+    if (!rows.length) {
+      list.append(el("p", { class: "form-note", text: "No packages: customers order this product at the single price above." }));
+    }
+    rows.forEach((row, index) => {
+      const naira = el("span", { class: "package-editor-naira" });
+      const showNaira = () => { naira.textContent = Number(row.price) > 0 ? formatNaira(Number(row.price)) : ""; };
+      const field = (label, attrs, key, narrow) => el("label", { class: `package-editor-field${narrow ? " is-narrow" : ""}` },
+        el("span", { text: label }),
+        el("input", {
+          ...attrs, value: row[key],
+          oninput: (e) => { row[key] = e.target.value; if (key === "price") showNaira(); syncPrice(); },
+        }));
+      const remove = el("button", { class: "icon-button", type: "button", "aria-label": `Remove ${row.label || "package"}`,
+        onclick: () => { rows.splice(index, 1); renderRows(); syncPrice(); } }, el("span", { html: CLOSE_SVG }));
+      showNaira();
+      list.append(el("div", { class: "package-editor-row", "data-package-id": row.id },
+        field("Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" }, "label"),
+        field("Quantity", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" }, "quantity", true),
+        el("div", { class: "package-editor-field is-narrow" },
+          field("Price (kobo)", { type: "number", min: 1, step: 1, inputmode: "numeric" }, "price", true), naira),
+        remove));
+    });
+  }
+
+  addButton.addEventListener("click", () => {
+    rows.push({ id: newPackageId(), label: "", quantity: 1, price: "" });
+    renderRows();
+    syncPrice();
+    list.querySelector(".package-editor-row:last-child input")?.focus();
+  });
+
+  renderRows();
+  const node = el("div", { class: "form-section package-editor" },
+    el("h3", { class: "detail-heading", text: "Packages" }),
+    el("p", { class: "form-note", text: "Each package is a bundle sold for one price, for example “3 bottles” for ₦40,000. Customers can tick several. Once you add one, the single price above is no longer used." }),
+    list, addButton);
+
+  return {
+    node,
+    syncPrice,
+    // What gets saved, or the first problem found (so the admin is told before the server has to say it).
+    read() {
+      for (const r of rows) {
+        const label = String(r.label).trim();
+        const quantity = Number(r.quantity);
+        const price = Number(r.price);
+        if (!label) return { error: "Every package needs a name." };
+        if (!Number.isInteger(quantity) || quantity < 1) return { error: `“${label}” needs a quantity of 1 or more.` };
+        if (!Number.isInteger(price) || price < 1) return { error: `“${label}” needs a price greater than zero (in kobo).` };
+      }
+      return { packages: rows.map((r) => ({ id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: Number(r.price) })) };
+    },
+  };
+}
 
 // Products.
 //
@@ -196,7 +284,7 @@ export function productsView({ shell, identity, onNavigate }) {
           ["Category", category ? category.name : el("span", { class: "muted", text: "Uncategorised" })],
           ["Price", formatNaira(product.price)],
           ["Packages", (product.packageOptions || []).length
-            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${formatNaira(p.price ?? product.price)}` })))
+            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}` })))
             : el("span", { class: "muted", text: "None" })],
           ["Description", product.description],
           ["Orders", String(orderCount)],
@@ -252,7 +340,9 @@ export function productsView({ shell, identity, onNavigate }) {
     const body = el("div");
     const modal = openModal({ title: isNew ? "Add product" : `Edit ${product.name}`, render: () => body });
 
-    const form = el("form", { class: "form", onsubmit: (e) => e.preventDefault() },
+    let form;
+    const packages = packageEditor(product, () => form);
+    form = el("form", { class: "form", onsubmit: (e) => e.preventDefault() },
       fieldset({ legend: "Product", fields: [
         adminField({ name: "name", label: "Name", value: product.name }),
         adminField({ name: "slug", label: "URL slug", value: product.slug, hint: "Lowercase letters, numbers and single dashes." }),
@@ -261,7 +351,7 @@ export function productsView({ shell, identity, onNavigate }) {
       fieldset({ legend: "Pricing and placement", columns: 2, fields: [
         // Kobo, not naira: the server stores integers, and a decimal in this box
         // would be a rounding rule invented in the browser.
-        adminField({ name: "price", label: "Price (kobo)", type: "number", value: product.price, min: 1, step: 1, hint: "₦15,000 is 1500000." }),
+        adminField({ name: "price", label: "Price (kobo)", type: "number", value: product.price, min: 1, step: 1, hint: "₦15,000 is 1500000. Not used once the product has packages: it then shows the cheapest package." }),
         adminField({
           name: "categoryId", label: "Category", type: "select", value: product.categoryId ?? "",
           options: [{ value: "", label: "— none —" }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
@@ -276,6 +366,14 @@ export function productsView({ shell, identity, onNavigate }) {
         adminField({ name: "seoTitle", label: "SEO title", value: product.seoTitle || "" }),
         adminField({ name: "seoDescription", label: "SEO description", value: product.seoDescription || "", type: "textarea" }),
       ] }),
+      packages.node,
+      isNew ? null : el("div", { class: "form-section" },
+        el("h3", { class: "detail-heading", text: "Quantity discounts" }),
+        el("p", { class: "form-note", text: "Discounts follow the total number of items in an order. This product uses the global discounts unless you set its own here. Saved separately from the product." }),
+        el("button", {
+          class: "button", type: "button", text: "Set this product’s discounts",
+          onclick: () => openTiers(product),
+        })),
       el("div", { class: "form-section" },
         el("h3", { class: "detail-heading", text: "Carousel images" }),
         isNew
@@ -292,13 +390,15 @@ export function productsView({ shell, identity, onNavigate }) {
         onCancel: () => modal.close(),
         onSave: async () => {
           const values = readForm(form);
+          const picked = packages.read();
+          if (picked.error) { toast(picked.error, "error", 6000); return; }
           const payload = {
             name: values.name,
             slug: values.slug,
             description: values.description,
             price: Number(values.price),
             categoryId: values.categoryId ? Number(values.categoryId) : null,
-            packageOptions: product.packageOptions || [],
+            packageOptions: picked.packages,
             seoTitle: values.seoTitle || null,
             seoDescription: values.seoDescription || null,
             active: values.active,
@@ -334,7 +434,21 @@ export function productsView({ shell, identity, onNavigate }) {
       }));
 
     mount(body, form);
+    packages.syncPrice();
     return modal;
+  }
+
+  // This product's own discount tiers, in the same editor the global page uses. Open it, change it, save: it
+  // is a separate request from the product itself, so it never waits on (or is lost with) the product form.
+  async function openTiers(product) {
+    const body = el("div");
+    const modal = openModal({ title: `Discounts for ${product.name}`, render: () => body });
+    try {
+      const { discountTiers } = await api.get(`/discount-tiers?productId=${product.id}`);
+      mount(body, tierEditor({ tiers: discountTiers || [], productId: product.id, onSaved: () => modal.close() }));
+    } catch (err) {
+      mount(body, errorState(err, () => { modal.close(); openTiers(product); }));
+    }
   }
 
   async function archive(row) {

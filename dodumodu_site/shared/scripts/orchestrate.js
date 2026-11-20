@@ -1,8 +1,10 @@
 import { getPageData, createOrder } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
-  renderPackageSelector, renderQuantityStepper, renderPriceBreakdown, renderLivePrice, setFieldError,
+  renderPackageList, syncPackageList, renderPackageBreakdown,
+  renderQuantityStepper, renderPriceBreakdown, renderLivePrice, setFieldError,
 } from "./render.js";
+import { bundleQuantity, packageLines } from "./pricing.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
@@ -35,14 +37,8 @@ function clearIdempotencyKey() {
   sessionStorage.removeItem(IDEMPOTENCY_KEY_STORAGE);
 }
 
-// Mirrors orderService.ts's computeUnitPrice — a display convenience only,
-// the server always recomputes for real. §8.8's "must agree" rule is about
-// the discount formula; this part is just "which price the discount applies to".
-function computeUnitPrice(product, packageOptions, packageId) {
-  if (!packageOptions.length) return product.price;
-  const chosen = packageOptions.find((o) => o.id === packageId) || packageOptions[0];
-  return chosen.price ?? product.price;
-}
+// Without packages a product is priced unit price x quantity, as it always was. With packages the price comes
+// from the ticked packages (see rerenderPricing) and the product's own price is not used.
 
 export function initProductPage({ slug, productId }) {
   try{
@@ -61,7 +57,8 @@ export function initProductPage({ slug, productId }) {
   const carouselContainer = document.getElementById("carousel");
   const testimonialsContainer = document.getElementById("testimonials");
   const packageField = document.getElementById("package-field");
-  const packageSelect = form.elements["packageId"];
+  const packageList = document.getElementById("package-list");
+  const quantityField = form.querySelector('[data-field="quantity"]');
   const quantityStepper = document.getElementById("quantity-stepper");
   const quantityPriceEl = document.getElementById("quantity-price");
   const priceBreakdownEl = document.getElementById("price-breakdown");
@@ -85,24 +82,89 @@ export function initProductPage({ slug, productId }) {
     packageOptions: [],
     discountTiers: [],
     maxOrderQuantity: 20, // safe default until page-data arrives
-    quantity: 1,
-    packageId: null,
+    quantity: 1, // total units: the quantity box without packages, the sum over the ticked packages with them
+    // package id -> how many of it. The ONE source of truth for a product with packages: the list, the
+    // price, the pay-on-delivery gate and the order payload are all read from it, never from each other.
+    selection: new Map(),
   };
 
+  const hasPackages = () => pricing.packageOptions.length > 0;
+  const packageById = (id) => pricing.packageOptions.find((p) => p.id === id);
+  const selectedUnits = () => packageLines(pricing.packageOptions, pricing.selection, pricing.product?.price ?? 0)
+    .reduce((sum, line) => sum + line.quantity * line.count, 0);
+  // Would one more of this package still fit under the order ceiling?
+  const canAddPackage = (id) => {
+    const pkg = packageById(id);
+    return Boolean(pkg) && selectedUnits() + bundleQuantity(pkg) <= pricing.maxOrderQuantity;
+  };
+  const firstPackageSelection = () => new Map(hasPackages() ? [[pricing.packageOptions[0].id, 1]] : []);
+
   function rerenderPricing() {
-    const unitPrice = computeUnitPrice(pricing.product, pricing.packageOptions, pricing.packageId);
-    // The number beside the stepper first — that's what the customer is
-    // watching while they tap +/- — then the itemised breakdown below it.
-    renderLivePrice(quantityPriceEl, unitPrice, pricing.quantity, pricing.discountTiers);
-    renderPriceBreakdown(priceBreakdownEl, unitPrice, pricing.quantity, pricing.discountTiers);
-    renderQuantityStepper(quantityStepper, pricing.quantity, pricing.maxOrderQuantity, (newQuantity) => {
-      pricing.quantity = newQuantity;
-      rerenderPricing();
-    });
+    if (hasPackages()) {
+      // One synchronous pass from the selection: the same numbers the server will compute, painted at once.
+      const lines = packageLines(pricing.packageOptions, pricing.selection, pricing.product.price);
+      pricing.quantity = Math.max(1, lines.reduce((sum, line) => sum + line.quantity * line.count, 0));
+      syncPackageList(packageList, pricing.selection, canAddPackage);
+      renderPackageBreakdown(priceBreakdownEl, lines, pricing.discountTiers);
+    } else {
+      const unitPrice = pricing.product.price;
+      // The number beside the stepper first — that's what the customer is
+      // watching while they tap +/- — then the itemised breakdown below it.
+      renderLivePrice(quantityPriceEl, unitPrice, pricing.quantity, pricing.discountTiers);
+      renderPriceBreakdown(priceBreakdownEl, unitPrice, pricing.quantity, pricing.discountTiers);
+      renderQuantityStepper(quantityStepper, pricing.quantity, pricing.maxOrderQuantity, (newQuantity) => {
+        pricing.quantity = newQuantity;
+        rerenderPricing();
+      });
+    }
     // Pay-on-delivery has a quantity ceiling as well as a state list, so every
     // quantity change re-runs that gate.
     refreshPaymentOptions();
   }
+
+  // A different selection is a different intent. The idempotency key of an earlier attempt must not travel
+  // with it: replayed, it would hand back the OLD order (the first one wins) while the screen shows the new
+  // selection, and the customer would believe they had ordered something they had not.
+  function selectionChanged() {
+    clearIdempotencyKey();
+    cancelLate?.();
+    cancelLate = null;
+    const field = form.querySelector('[data-field="packages"]');
+    if (field) setFieldError(field, "");
+    rerenderPricing();
+  }
+
+  packageList?.addEventListener("change", (event) => {
+    const check = event.target.closest?.(".package-check");
+    if (!check) return;
+    if (!check.checked) {
+      pricing.selection.delete(check.value);
+    } else if (canAddPackage(check.value)) {
+      pricing.selection.set(check.value, 1);
+    } else {
+      const field = form.querySelector('[data-field="packages"]');
+      if (field) setFieldError(field, `You can order up to ${pricing.maxOrderQuantity} items at a time.`);
+      rerenderPricing(); // puts the box back as it was
+      return;
+    }
+    selectionChanged();
+  });
+
+  packageList?.addEventListener("click", (event) => {
+    const button = event.target.closest?.(".quantity-stepper-btn");
+    if (!button) return;
+    const id = button.closest(".package-option")?.dataset.packageId;
+    const count = pricing.selection.get(id);
+    if (!id || !count) return;
+    if (button.dataset.action === "increment") {
+      if (!canAddPackage(id)) return;
+      pricing.selection.set(id, count + 1);
+    } else {
+      if (count <= 1) return;
+      pricing.selection.set(id, count - 1);
+    }
+    selectionChanged();
+  });
 
   // Start the anti-spam challenge once the page itself has finished loading (and sooner if the customer heads for the
   // form), so a fresh token is already waiting at "Place order". It is invisible unless Cloudflare needs a tap, and it
@@ -133,10 +195,16 @@ export function initProductPage({ slug, productId }) {
       pricing.packageOptions = data.product.packageOptions || [];
       pricing.discountTiers = data.discountTiers;
       pricing.maxOrderQuantity = data.maxOrderQuantity;
-      pricing.packageId = pricing.packageOptions[0]?.id ?? null;
       paymentRules = parsePaymentRules(data.paymentRules);
 
-      renderPackageSelector(packageSelect, packageField, pricing.packageOptions);
+      // A product with packages is ordered by package: the list comes first in the form and replaces the
+      // quantity box. The first package starts ticked so there is always a price on screen to react to.
+      if (hasPackages()) {
+        pricing.selection = firstPackageSelection();
+        renderPackageList(packageList, pricing.packageOptions, pricing.product.price);
+        packageField.classList.remove("field--hidden");
+        quantityField?.classList.add("field--hidden");
+      }
       rerenderPricing();
 
       // A published page already drew its gallery from data-gallery (below). Only a page without one
@@ -154,11 +222,6 @@ export function initProductPage({ slug, productId }) {
     }
   };
   if ("requestIdleCallback" in window) window.requestIdleCallback(__r); else setTimeout(__r, 1);
-
-  packageSelect.addEventListener("change", () => {
-    pricing.packageId = packageSelect.value;
-    rerenderPricing();
-  });
 
   deliverySelect.addEventListener("change", () => {
     const options = offeredDeliveryChoices().map((o) => o.value);
@@ -282,11 +345,7 @@ export function initProductPage({ slug, productId }) {
     // reset cannot reach. Left alone, the stepper would read 1 next to a total
     // still priced for the quantity that was just ordered.
     pricing.quantity = 1;
-    pricing.packageId = pricing.packageOptions[0]?.id ?? null;
-    // Only when there is a package to select — pointing a <select> at a value
-    // it does not offer leaves nothing selected, which would then fail the
-    // required-field check on the customer's next submit.
-    if (pricing.packageId) packageSelect.value = pricing.packageId;
+    pricing.selection = firstPackageSelection();
     for (const field of form.querySelectorAll(".field")) setFieldError(field, "");
     if (retryBanner) retryBanner.dataset.visible = "false";
     if (lateWarning) lateWarning.dataset.visible = "false";
@@ -306,9 +365,9 @@ export function initProductPage({ slug, productId }) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const requirePackage = pricing.packageOptions.length >= 2;
     const { valid, errors } = validateOrderForm(form, {
-      maxOrderQuantity: pricing.maxOrderQuantity, requirePackage,
+      maxOrderQuantity: pricing.maxOrderQuantity,
+      packages: hasPackages() ? { selected: pricing.selection.size } : null,
     });
     for (const field of form.querySelectorAll(".field")) {
       const name = field.dataset.field;
@@ -344,7 +403,7 @@ export function initProductPage({ slug, productId }) {
     // records it as unconfirmed. The page then keeps the check going and completes the SAME order when it arrives.
     statusEl.textContent = "Placing your order...";
     const idempotencyKey = getOrCreateIdempotencyKey();
-    const payload = collectOrderPayload(form, productId);
+    const payload = collectOrderPayload(form, productId, hasPackages() ? pricing.selection : null, pricing.quantity);
     payload.turnstileToken = await quickToken(2500);
     lastAttemptPayload = payload;
 
@@ -462,11 +521,14 @@ export function initProductPage({ slug, productId }) {
           if (err.fields) {
             for (const field of form.querySelectorAll(".field")) {
               const name = field.dataset.field;
-              const message = err.fields[name]?.[0];
+              // With packages the quantity box is not on screen, so a quantity complaint belongs to the list.
+              const message = err.fields[name]?.[0] || (name === "packages" ? err.fields.quantity?.[0] : undefined);
               if (message) setFieldError(field, message);
             }
           }
-          ui.statusEl.textContent = (err.message || "Something went wrong.") + (err.code === "turnstile_failed" && err.detail ? ` (${err.detail})` : "");
+          ui.statusEl.textContent = err.message === "Invalid package selected"
+            ? "A package on this page has changed. Please refresh the page to see the current packages."
+            : (err.message || "Something went wrong.") + (err.code === "turnstile_failed" && err.detail ? ` (${err.detail})` : "");
           ui.submitButton.disabled = false;
           ui.submitButton.dataset.loading = "false";
           return;

@@ -3,7 +3,9 @@
 // an error before a round trip.
 const PHONE_RE = /^\+?[0-9]{10,14}$/;
 
-export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) {
+// `packages`, when given, is the product's package mode: { selected } is how many packages are ticked. The
+// quantity box does not exist then (units come from the packages), so it is not checked.
+export function validateOrderForm(formEl, { maxOrderQuantity, packages = null }) {
   const errors = {};
   const get = (name) => formEl.elements[name]?.value?.trim() || "";
 
@@ -13,24 +15,28 @@ export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) 
   if (get("address").length < 5) errors.address = "Enter your full delivery address";
   if (get("state").length < 2) errors.state = "Select your state";
   if (!get("deliveryDate")) errors.deliveryDate = "Choose a delivery date";
-  if (requirePackage && !get("packageId")) errors.packageId = "Choose a package";
+  if (packages && packages.selected < 1) errors.packages = "Choose at least one package";
   if (!get("paymentMethod")) errors.paymentMethod = "Choose a payment method";
 
-  const quantity = parseInt(get("quantity"), 10);
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxOrderQuantity) {
-    errors.quantity = `Enter a quantity between 1 and ${maxOrderQuantity}`;
+  if (!packages) {
+    const quantity = parseInt(get("quantity"), 10);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxOrderQuantity) {
+      errors.quantity = `Enter a quantity between 1 and ${maxOrderQuantity}`;
+    }
   }
 
   return { valid: Object.keys(errors).length === 0, errors };
 }
 
-export function collectOrderPayload(formEl, productId) {
+// `selection` (a Map of package id -> count) is how a product with packages is ordered. The server works the
+// units and prices out from it itself; `quantity` is sent only so an older server still understands the order.
+export function collectOrderPayload(formEl, productId, selection = null, units = null) {
   const get = (name) => formEl.elements[name]?.value?.trim();
-  const packageId = get("packageId");
+  const items = selection ? [...selection].map(([packageId, count]) => ({ packageId, count })) : null;
   return {
     productId,
-    packageId: packageId || undefined,
-    quantity: parseInt(get("quantity"), 10),
+    items: items || undefined,
+    quantity: items ? units : parseInt(get("quantity"), 10),
     customerName: get("customerName"),
     phone: get("phone"),
     whatsapp: get("whatsapp"),

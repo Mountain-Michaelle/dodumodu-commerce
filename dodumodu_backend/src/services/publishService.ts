@@ -49,7 +49,7 @@ export const publishService = {
     const [images, testimonials, discountTiers, paymentRules] = await Promise.all([
       productsRepo.imagesForProduct(db, product.id),
       testimonialsRepo.listActiveForProduct(db, product.id),
-      discountTiersRepo.findActive(db),
+      discountTiersRepo.findActive(db, product.id),
       paymentRulesRepo.get(db),
     ]);
 

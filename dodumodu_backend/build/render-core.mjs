@@ -278,7 +278,6 @@ export function renderProductWith(template, snapshot, opts = {}) {
     BODY_DATA_PRODUCT_ID: String(p.id ?? 0),
     BREADCRUMB_NAME: escapeHtml(p.name),
     PRODUCT_NAME: escapeHtml(p.name),
-    PRICE_DISPLAY: formatPrice(p.price),
     RATING_VALUE: escapeHtml(page.ratingValue ?? '4.9'),
     RATING_COUNT: escapeHtml(page.ratingCount ?? '0'),
     DELIVERY_BADGE: escapeHtml(page.deliveryBadge || 'Free delivery in Lagos & Ogun'),

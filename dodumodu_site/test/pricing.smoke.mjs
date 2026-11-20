@@ -195,4 +195,15 @@ assert.equal(deliverySelect.value, "", "no date is pre-selected for the customer
 assert.ok(offered().length > 0, "the date list was populated from page-data");
 console.log(`PASS: delivery dates rendered from page-data (${offered().join(", ")}), nothing pre-selected`);
 
+// Money is owed in exact kobo, so a total with kobo must be shown with them (packages make this common:
+// ₦9,999 at 25% off is ₦7,499.25). Whole naira keep their familiar look.
+{
+  const { formatNaira } = await import("../shared/scripts/pricing.js");
+  assert.equal(formatNaira(1500000), "₦15,000");
+  assert.equal(formatNaira(749925), "₦7,499.25");
+  assert.equal(formatNaira(750050), "₦7,500.50", "one decimal place would read as ₦7,500.5");
+  assert.equal(formatNaira(0), "₦0");
+  console.log("PASS: kobo are shown whenever the amount is not whole naira");
+}
+
 console.log("\nAll frontend pricing + payment-gate smoke tests passed.");

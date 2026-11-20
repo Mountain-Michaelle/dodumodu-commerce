@@ -138,7 +138,8 @@
   // so it always exactly matches what was actually charged.
   (function () {
     function formatNaira(kobo) {
-      return "\u20A6" + Math.round(kobo / 100).toLocaleString("en-NG");
+      var k = Math.round(kobo);
+      return "\u20A6" + (k / 100).toLocaleString("en-NG", k % 100 === 0 ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     // Values below are interpolated into markup, so they are escaped even though
@@ -183,10 +184,24 @@
         // format are still uppercase in the database, and the customer should not
         // be able to tell which era their order came from.
         '<div class="price-breakdown-row"><span>Reference</span><span class="confirm-reference">' + esc(String(order.reference || "").toLowerCase()) + "</span></div>",
-        '<div class="price-breakdown-row"><span>Unit price</span><span>' + formatNaira(order.unitPrice) + "</span></div>",
-        '<div class="price-breakdown-row"><span>Quantity</span><span>' + esc(order.quantity) + "</span></div>",
-        '<div class="price-breakdown-row"><span>Subtotal</span><span>' + formatNaira(order.subtotal) + "</span></div>",
       ];
+      // A package order lists what was bought, one line per package; any other order is unit price x quantity.
+      if (Array.isArray(order.packageItems) && order.packageItems.length) {
+        order.packageItems.forEach(function (line) {
+          rows.push(
+            '<div class="price-breakdown-row"><span class="package-line-name">' + esc(line.label) +
+            (line.count > 1 ? " \u00d7 " + esc(line.count) : "") + '</span><span class="package-line-amount">' +
+            formatNaira(line.price * line.count) + "</span></div>"
+          );
+        });
+        rows.push('<div class="price-breakdown-row"><span>Items</span><span>' + esc(order.quantity) + "</span></div>");
+      } else {
+        rows.push(
+          '<div class="price-breakdown-row"><span>Unit price</span><span>' + formatNaira(order.unitPrice) + "</span></div>",
+          '<div class="price-breakdown-row"><span>Quantity</span><span>' + esc(order.quantity) + "</span></div>"
+        );
+      }
+      rows.push('<div class="price-breakdown-row"><span>Subtotal</span><span>' + formatNaira(order.subtotal) + "</span></div>");
       if (order.discountPercent > 0) {
         rows.push(
           '<div class="price-breakdown-row price-breakdown-discount"><span>Discount (' + esc(order.discountPercent) +

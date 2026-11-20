@@ -61,7 +61,9 @@ export const $$ = (selector, root = document) => [...root.querySelectorAll(selec
 
 export function formatNaira(kobo) {
   if (kobo === null || kobo === undefined || Number.isNaN(Number(kobo))) return "-";
-  return `₦${Math.round(Number(kobo) / 100).toLocaleString()}`;
+  // Kobo are shown when there are any: an order total is exact, and an admin must see the real amount owed.
+  const k = Math.round(Number(kobo));
+  return `₦${(k / 100).toLocaleString(undefined, k % 100 === 0 ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function formatBytes(bytes) {
