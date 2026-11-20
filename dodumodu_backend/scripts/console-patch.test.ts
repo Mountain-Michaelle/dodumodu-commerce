@@ -71,3 +71,33 @@ test("the injected gating can never block a screen: a lookup failure means 'show
   assert.match(out, /catch\{return!1\}/);
   assert.match(out, /function __aaAllowed\(i,f\)\{try\{/);
 });
+
+// The names esbuild gives the sidebar's helper, group, item and titleFor parameters change whenever the site's source
+// changes (an unrelated edit to the orders view moved the group letter from h to g, the literal anchor stopped
+// matching, and since the gate is all-or-nothing a restricted user saw every section). gateNav reads them.
+const navFixture = ({ el, grp, item, title }: { el: string; grp: string; item: string; title: string }) =>
+  `var Zt=[{group:"Catalogue",items:[{id:"products",label:"Products"},{id:"media",label:"Media"}]},{group:"Settings",items:[{id:"blocks",label:"Blocked"},{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}]}];` +
+  `function Xy({root:r,identity:t}){let n=${el}("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(${grp}=>${el}("div",{class:"nav-group"},${el}("h2",{class:"nav-group-title",text:${grp}.group}),${el}("ul",{class:"nav-list"},${grp}.items.map(${item}=>{return ${item}.id})))));return{content:c,toolbar:u,titleFor(${title}){return ${title}}}}`;
+
+test("sidebar gating applies whatever letters the site build chose, and keeps them", () => {
+  for (const letters of [
+    { el: "e", grp: "h", item: "f", title: "h" }, // the build the literal anchors were written against
+    { el: "e", grp: "g", item: "h", title: "g" }, // the build after the orders view changed
+    { el: "q", grp: "z", item: "w", title: "k" }, // anything else
+  ]) {
+    const out = gateNav(navFixture(letters));
+    const tag = JSON.stringify(letters);
+    assert.ok(out, `${tag}: applied`);
+    // the rewritten chain still hands the ORIGINAL group letter to the unchanged tail of the expression
+    assert.ok(out.includes(`.filter(${letters.grp}=>${letters.grp}.items.length).map(${letters.grp}=>${letters.el}("div",{class:"nav-group"}`), `${tag}: group letter kept`);
+    assert.ok(out.includes("__aaAllowed(t,__aaI)") && out.includes("perm:\"media.view\""), `${tag}: items filtered by permission`);
+    assert.ok(out.includes(`titleFor(${letters.title}){`), `${tag}: shell keeps its parameter`);
+    assert.equal(gateNav(out), out, `${tag}: applying again changes nothing`);
+  }
+});
+
+test("sidebar gating still refuses, and applies nothing, when the sidebar is not the expected shape", () => {
+  const fixture = navFixture({ el: "e", grp: "g", item: "h", title: "g" });
+  assert.equal(gateNav(fixture.replace('"aria-label":"Sections"', '"aria-label":"Menu"')), null);
+  assert.equal(gateNav(fixture.replace("titleFor(g){", "other(g){")), null);
+});
