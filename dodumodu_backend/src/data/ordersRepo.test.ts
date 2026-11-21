@@ -113,7 +113,7 @@ test("quickDateRange resolves half-open Lagos-calendar ranges", () => {
 /* The orders search. Every branch is a substring match (a fragment from anywhere in a reference, a phone
    number or a name finds the order), the term is escaped, and status is resolved to enum values. The
    plan - one trigram index per field, answered as a bitmap union - is verified against the database by
-   hand (migration 0035); what is pinned here is the condition the repo builds. */
+   hand (migration 0038); what is pinned here is the condition the repo builds. */
 
 /** Stand-in for matchingIds' chain: select().from().innerJoin().leftJoin().where().orderBy().limit(). */
 function stubListDb(captured: Captured): Db {

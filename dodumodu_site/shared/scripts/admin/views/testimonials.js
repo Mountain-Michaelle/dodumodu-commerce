@@ -12,7 +12,7 @@ import {
 // The `kind` distinction is the rule with teeth: a WhatsApp screenshot without an
 // image renders a broken frame on a live product page, so the server refuses it.
 // A written review takes an OPTIONAL photo: text-only cards stay cheap on weak
-// networks, and a supplied photo renders as the 64px avatar on the storefront.
+// networks, and a supplied photo renders as a large picture card on the storefront.
 //
 // Paging is SERVER-side (page/pageSize on /admin/testimonials) through the same
 // scaffold and paginator every other list uses: a testimonial table that grows
@@ -23,6 +23,8 @@ export function testimonialsView({ shell, identity }) {
   let products = [];
   let ui;
   const state = { page: 1, pageSize: 20 };
+  let shotCounts = {}; // visible WhatsApp screenshots per product, from the server
+  let maxShots = 5;
 
   const can = (permission) => (identity?.permissions || []).includes(permission);
 
@@ -32,6 +34,8 @@ export function testimonialsView({ shell, identity }) {
         page: state.page, pageSize: state.pageSize,
       })}`, signal), { pending: "Loading testimonials…" });
       if (!data) return;
+      shotCounts = data.screenshotCounts || {};
+      maxShots = data.maxScreenshots || 5;
       render(data);
     } catch (err) {
       ui.results(errorState(err, load));
@@ -76,64 +80,92 @@ export function testimonialsView({ shell, identity }) {
     const body = el("div");
     const modal = openModal({ title: isNew ? "Add testimonial" : `Edit “${item.title}”`, render: () => body });
 
-    // The image row exists only for a screenshot - the one kind that needs one. The
-    // server enforces that regardless, so this is clarity, not the control.
+    // WhatsApp screenshots: one row per image. A NEW screenshot testimonial takes up to MAX_SHOTS images at once (the product page
+    // shows at most 5 of them in its WhatsApp section; the server enforces that too); editing one row changes that one image.
+    // How many images this form may hold = the product's 5, minus the screenshots it already shows from OTHER rows. So with
+    // one screenshot saved you can add up to four more; with five you can only change them.
+    const productKey = () => String(item.productId || (products.length === 1 ? products[0].id : ""));
+    const ownsVisibleShot = () => Boolean(existing && existing.kind === "whatsapp" && existing.active && String(existing.productId) === productKey());
+    const shotLimit = () => Math.max(1, maxShots - ((shotCounts[productKey()] || 0) - (ownsVisibleShot() ? 1 : 0)));
+    const shots = existing && existing.r2Key && existing.kind === "whatsapp"
+      ? [{ r2Key: existing.r2Key, width: existing.width || null, height: existing.height || null }] : [];
     const imageField = el("div", { class: "field-row" });
     function paintImageRow() {
-      // One uploader for both kinds: required for a WhatsApp screenshot (the
-      // server refuses a screenshot without one — a broken frame on a live
-      // product page), OPTIONAL for a written review, where the photo becomes
-      // the small avatar beside the quote. A text-only review renders its
-      // initial-letter tile instead, so it stays cheap on weak networks.
       const isScreenshot = item.kind === "whatsapp";
+      if (isScreenshot) {
+        const room = shotLimit() - shots.length;
+        const toShot = (media, dims) => ({ r2Key: media.r2Key, width: dims?.width || media.width || null, height: dims?.height || media.height || null });
+        mount(imageField,
+          el("div", { class: "field" },
+            el("span", { class: "field-label", text: `Screenshot images (${shots.length} of up to ${shotLimit()} for this product)` }),
+            el("div", { class: "shot-list" }, ...shots.map((shot, i) => el("div", { class: "uploader-row" },
+              el("div", { class: "image-preview" }, el("img", { class: "picker-thumb", src: `${imageBase()}/${shot.r2Key}`, alt: "", loading: "lazy" })),
+              // Change: replace THIS image with another upload.
+              adminImageUploader({ label: "Change image", onUploaded: (media, dims) => { shots[i] = toShot(media, dims); paintImageRow(); } }),
+              (isNew || i > 0) ? el("button", { class: "button button-small", type: "button", text: "Remove", onclick: () => { shots.splice(i, 1); paintImageRow(); } }) : null))),
+            room > 0
+              ? el("div", { class: "uploader-row" },
+                adminImageUploader({
+                  max: room,
+                  label: shots.length ? "Upload more images…" : (shotLimit() > 1 ? "Choose images…" : "Choose image…"),
+                  onUploaded: (media, dims) => { if (shots.length < shotLimit()) { shots.push(toShot(media, dims)); paintImageRow(); } },
+                }),
+                adminImagePicker({
+                  label: "Reuse uploaded images", title: "Choose the testimonial screenshots", max: room,
+                  onSelect: (picked) => { for (const m of picked || []) if (m && shots.length < shotLimit()) shots.push(toShot(m)); paintImageRow(); },
+                }))
+              : null,
+            el("p", { class: "field-error", dataset: { errorFor: "r2Key" } }),
+            el("span", {
+              class: "hint",
+              text: "Required. Each image is its own screenshot in the “Real WhatsApp messages” section after the written reviews, no quote needed; the title is only a label (and the screen-reader description).",
+            })));
+        return;
+      }
+      // A written review takes an OPTIONAL photo (shown large beside / above the text). A text-only review renders its
+      // initial-letter tile instead, so it stays cheap on weak networks.
       mount(imageField,
         el("div", { class: "field" },
-          el("span", { class: "field-label", text: isScreenshot ? "Screenshot image" : "Review photo (optional)" }),
+          el("span", { class: "field-label", text: "Review photo (optional)" }),
           el("div", { class: "uploader-row" },
-            // Showing the storage key told an operator an image was set and gave them
-            // no way to change it except uploading a duplicate. Now the current
-            // image is visible, and both routes to a new one - upload a file, or
-            // reuse one already uploaded.
             item.r2Key
               ? el("div", { class: "image-preview" },
                 el("img", { class: "picker-thumb", src: `${imageBase()}/${item.r2Key}`, alt: "", loading: "lazy" }))
               : el("span", { class: "muted", text: "No image chosen" }),
             adminImageUploader({
+              label: item.r2Key ? "Change image" : "Choose image…",
               onUploaded: (media) => { item.r2Key = media.r2Key; paintImageRow(); },
             }),
-            // max 1: a screenshot testimonial has exactly one image, so choosing
-            // replaces rather than adds.
             adminImagePicker({
               label: "Reuse an uploaded image",
-              title: "Choose the testimonial screenshot",
+              title: "Choose the review photo",
               max: 1,
               onSelect: ([media]) => { if (media) { item.r2Key = media.r2Key; paintImageRow(); } },
             }),
             item.r2Key ? el("button", { class: "button button-small", type: "button", text: "Remove", onclick: () => { item.r2Key = ""; paintImageRow(); } }) : null),
           el("p", { class: "field-error", dataset: { errorFor: "r2Key" } }),
-          el("span", {
-            class: "hint",
-            text: isScreenshot
-              ? "A screenshot testimonial must have an image, or the product page renders a broken frame."
-              : "Optional. Leave empty for a text-only review — nothing breaks, and the card stays light on slow networks.",
-          })));
+          el("span", { class: "hint", text: "Optional. Shown large beside (desktop) or above (phone) the text. Leave empty for a text-only review." })));
     }
     paintImageRow();
 
+    // A screenshot carries no written text, so its quote box is hidden (and sent empty).
+    const quote = adminField({ name: "description", label: "Quote", value: item.description, type: "textarea", rows: 4 });
+    quote.hidden = item.kind === "whatsapp";
     const form = el("form", { class: "form", onsubmit: (e) => e.preventDefault() },
       fieldset({ legend: "Testimonial", fields: [
         adminField({ name: "title", label: "Title", value: item.title }),
-        adminField({ name: "description", label: "Quote", value: item.description, type: "textarea", rows: 4 }),
+        quote,
       ] }),
       fieldset({ legend: "Placement", columns: 2, fields: [
         adminField({
           name: "kind", label: "Kind", type: "select", value: item.kind,
           options: [{ value: "review", label: "Written review" }, { value: "whatsapp", label: "WhatsApp screenshot" }],
-          onInput: (e) => { item.kind = e.target.value; paintImageRow(); },
+          onInput: (e) => { item.kind = e.target.value; quote.hidden = item.kind === "whatsapp"; paintImageRow(); },
         }),
         adminField({
           name: "productId", label: "Product", type: "select", value: item.productId ?? "",
           options: [{ value: "", label: "— none —" }, ...products.map((p) => ({ value: p.id, label: p.name }))],
+          onInput: (e) => { item.productId = e.target.value; if (item.kind === "whatsapp") paintImageRow(); },
         }),
         adminField({ name: "displayOrder", label: "Order", type: "number", value: item.displayOrder ?? 0, min: 0, step: 1 }),
         adminField({ name: "active", label: "Visible", type: "checkbox", value: item.active !== false }),
@@ -144,22 +176,37 @@ export function testimonialsView({ shell, identity }) {
         onCancel: () => modal.close(),
         onSave: async () => {
           const values = readForm(form);
-          const payload = {
+          const base = {
             title: values.title,
-            description: values.description,
             kind: values.kind,
-            r2Key: item.r2Key,
-            productId: values.productId ? Number(values.productId) : null,
+            // Left out (not null) when no product is chosen: the server then uses the only product, or says which is needed.
+            ...(values.productId ? { productId: Number(values.productId) } : {}),
             displayOrder: Number(values.displayOrder) || 0,
             active: values.active,
           };
+          const isShot = values.kind === "whatsapp";
+          if (isShot && !shots.length) { applyFieldErrors(form, { r2Key: ["A WhatsApp screenshot needs an uploaded image"] }); return; }
+          const payloads = isShot
+            ? shots.map((shot) => ({ ...base, description: "", r2Key: shot.r2Key, ...(shot.width && shot.height ? { width: shot.width, height: shot.height } : {}) }))
+            : [{ ...base, description: values.description, r2Key: item.r2Key }];
+          let saved = 0;
           try {
-            if (isNew) await api.post("/testimonials", payload);
-            else await api.put(`/testimonials/${item.id}`, payload);
-            toast("Testimonial saved", "success");
+            for (const [i, payload] of payloads.entries()) {
+              // Editing: the first image updates this row; any ADDED images become new screenshot rows.
+              if (isNew || i > 0) await api.post("/testimonials", payload);
+              else await api.put(`/testimonials/${item.id}`, payload);
+              saved += 1;
+            }
+            toast(saved > 1 ? `${saved} screenshots saved` : "Testimonial saved", "success");
             modal.close();
             load();
           } catch (err) {
+            if (saved) {
+              // Some images are already saved: close and reload so pressing save again cannot create duplicates.
+              modal.close(); load();
+              toast(`${saved} saved, the rest were not: ${err?.message || err}`, "error", 8000);
+              return;
+            }
             if (err instanceof ApiError && err.isValidation && err.fields) {
               applyFieldErrors(form, err.fields);
               return;

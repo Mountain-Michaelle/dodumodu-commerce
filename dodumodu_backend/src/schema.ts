@@ -143,8 +143,11 @@ export const orders = pgTable("orders", {
   // only asks "in-app or not", and retaining a full UA on every order would be
   // personal data kept for no benefit.
   clientKind: text("client_kind"),
-  // verified | missing | unverified | off. See migrations/0033. NULL: placed before this existed, or by hand.
+  // verified | missing | unverified | failed | off. See migrations/0033. NULL: placed before this existed, or by hand.
   botCheck: text("bot_check"),
+  // Internal review flags and the earlier orders a probable duplicate resembles. See migrations/0035. Never sent to customers.
+  riskFlags: text("risk_flags").array().notNull().default([]),
+  duplicateRefs: jsonb("duplicate_refs").$type<Array<{ id: number; reference: string; reason: string; minutesApart: number }> | null>(),
   whatsapp: text("whatsapp").notNull(),
   address: text("address").notNull(),
   state: text("state").notNull(),
@@ -369,6 +372,22 @@ export const productPages = pgTable("product_pages", {
   faq: jsonb("faq").notNull().default([]), // [{ q, a }]
   whyLoveTitle: text("why_love_title").notNull().default("Why Nigerian Women Love This Serum"),
   howToUseTitle: text("how_to_use_title").notNull().default("How To Use For Best Results"),
+  // One JSONB object: the admin-managed headings for all eight product-page H2
+  // sections, keyed by stable identifier (benefits, testimonials, whatsapp,
+  // howToUse, faq, middleCta, order, finalCta). Replaces the two individually
+  // configured title columns and the headings once hardcoded in the renderer
+  // and template. The legacy columns stay so existing data is never destroyed;
+  // sectionTitles is the single source of truth the code path reads.
+  sectionTitles: jsonb("section_titles").notNull().default({
+    benefits: "Why Nigerian Women Love This Serum",
+    testimonials: "What customers say",
+    whatsapp: "Real WhatsApp messages from customers",
+    howToUse: "How To Use For Best Results",
+    faq: "Frequently Asked Questions",
+    middleCta: "Ready to place your order?",
+    order: "Place your order now",
+    finalCta: "Still thinking it over?",
+  }),
   ratingValue: text("rating_value").notNull().default("4.9"),
   ratingCount: text("rating_count").notNull().default("1,048"),
   trustBadges: jsonb("trust_badges").notNull().default([]), // [{ icon, text }]

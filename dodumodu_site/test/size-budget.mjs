@@ -25,14 +25,21 @@ if (!existsSync(distDir)) {
 // Wire-byte ceilings, with roughly 15% headroom for the next small feature.
 const BUDGETS = {
   page: 10.5 * 1024,   // HTML document, preview script included (CSS is linked)
-  css: 5.1 * 1024,     // the whole stylesheet (includes brand-motion.css keyframes)
-  // 8.9 (was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
+  css: 5.3 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
-  js: 8.9 * 1024,      // the whole customer bundle
+  // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
+  // into generator helpers, and the order-received flow (finish the SAME order when the check completes) replaced the old tap-again flow.
+  // Removed in the same change: the IntersectionObserver / scroll / timer / anchor triggers for the bot check.
+  // +0.4 more: the bot check now waits for a pause in typing and hands focus back to the field if Cloudflare's frame steals it (measured on
+  // real phones as lost keystrokes / lag). Both are needed to keep typing uninterrupted.
+  // +0.2 more: a refused submit now takes the customer to the first field that needs fixing (focusFirstInvalid), and a field's red mark clears as it is corrected.
+  // 10.2 (was 10.6): a second build-time terser pass (bundle.mjs, squeeze) recovered ~4%; the ceiling comes down with it so the gain is kept.
+  js: 10.2 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 23.6 * 1024,  // 22.8 + the same 0.6 KB of bot-check logic
+  criticalPath: 25.2 * 1024,  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -214,7 +221,8 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // reproduces 300e2222 exactly, so that one line is the whole difference. css is unchanged.
 // Carousel rework: controls moved out of the scrolling track into a fixed bar (grey chevrons), photos built from the
 // gallery printed in the page through the image delivery base (resized at the edge), no placeholder fallback photos.
-const EXPECTED_CUSTOMER = { js: "site.76c1cbb5.min.js", css: "site.664e2e14.min.css" };
+// Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
+const EXPECTED_CUSTOMER = { js: "site.e11c5337.min.js", css: "site.1579e840.min.css" }; // screenshots as their own section; desktop photo card from the top
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

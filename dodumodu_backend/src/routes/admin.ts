@@ -1,3 +1,4 @@
+import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE } from "../shared/schemaDrift";
 import { abuseRoutes } from "./admin/abuse";
 import { isNonProduction } from "../config/environment";
 import { isUsableSecret, secureEqual } from "../shared/secureEqual";
@@ -7,7 +8,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { ordersRepo } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
-import { testimonialsRepo } from "../data/testimonialsRepo";
+import { testimonialsRepo, MAX_WHATSAPP_SCREENSHOTS } from "../data/testimonialsRepo";
 import { productPagesRepo } from "../data/productPagesRepo";
 import { publishesRepo } from "../data/publishesRepo";
 import { deployProgress } from "../services/deployProgress";
@@ -38,7 +39,7 @@ import {
   rewriteAdminJs,
 } from "../config/adminBase";
 import { parseListQuery, pageMeta } from "../shared/listQuery";
-import { requirePermissionOf } from "./admin/helpers";
+import { requirePermissionOf, type AdminContext } from "./admin/helpers";
 import { mayCall, legacyFromGrants } from "../auth/route-access";
 import { categoryRoutes } from "./admin/categories";
 import { productRoutes } from "./admin/products";
@@ -336,6 +337,11 @@ function adminError(err: unknown) {
     return Response.json({ error: { code: "FORBIDDEN", message: "You do not have permission to do that" } }, { status: 403 });
   }
 
+  if (isSchemaBehind(err)) {
+    logError("admin_schema_behind", err);
+    return Response.json({ error: { code: "DATABASE_OUT_OF_DATE", message: SCHEMA_BEHIND_MESSAGE } }, { status: 503 });
+  }
+
   logError("admin_unhandled_error", err);
   return Response.json(
     { error: { code: "INTERNAL_ERROR", message: "Something went wrong on our side. Nothing was changed." } },
@@ -461,10 +467,12 @@ adminRoute.get("/testimonials", async (c) => {
   }
   const db = createDb(c.env.DATABASE_URL);
   const { rows, total } = await testimonialsRepo.listPaged(db, query.limit, query.offset);
-  return c.json({ testimonials: rows, page: pageMeta(query, total) });
+  return c.json({ testimonials: rows, page: pageMeta(query, total), screenshotCounts: await testimonialsRepo.screenshotCounts(db), maxScreenshots: MAX_WHATSAPP_SCREENSHOTS });
 });
 
-adminRoute.put("/testimonials/:id?", async (c) => {
+// Create is PUT (the contract the route table and the panel were written against), and POST is accepted as the same
+// create: a panel that sent POST got a bare 404 and could not save a new testimonial at all.
+const saveTestimonial = async (c: AdminContext) => {
   const body = await c.req.json().catch(() => null);
   const parsed = testimonialUpsertSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "Invalid testimonial", fields: parsed.error.flatten().fieldErrors }, 400);
@@ -484,13 +492,25 @@ adminRoute.put("/testimonials/:id?", async (c) => {
     }
     productId = all[0].id;
   }
+  // One product's WhatsApp section shows at most MAX_WHATSAPP_SCREENSHOTS screenshots (a wall of chat images defeats the point
+  // and the page would carry all of them). Only a VISIBLE screenshot counts, and a row being edited does not count against itself.
+  if (parsed.data.kind === "whatsapp" && parsed.data.active !== false) {
+    const others = await testimonialsRepo.countActiveWhatsapp(db, productId, idParam ? Number(idParam) : undefined);
+    if (others >= MAX_WHATSAPP_SCREENSHOTS) {
+      return c.json({ error: `A product can show at most ${MAX_WHATSAPP_SCREENSHOTS} WhatsApp screenshots. Hide or delete one first.`, fields: { r2Key: [`Limit of ${MAX_WHATSAPP_SCREENSHOTS} screenshots reached`] } }, 400);
+    }
+  }
   const testimonial = await testimonialsRepo.upsert(db, {
     ...parsed.data,
     productId,
     id: idParam ? Number(idParam) : undefined,
   });
-  return c.json({ testimonial });
-});
+  // The page prints its testimonials from its snapshot, so the edit is only visible once that product's page is regenerated.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, { productId });
+  return c.json({ testimonial, republished });
+};
+adminRoute.put("/testimonials/:id?", saveTestimonial);
+adminRoute.post("/testimonials", saveTestimonial);
 
 // §5.12 — a small, flat, admin-editable table: the "global variable" for
 // quantity discounts. GET returns everything (active and inactive) so the
@@ -516,7 +536,9 @@ adminRoute.put("/discount-tiers", async (c) => {
   })));
 
   console.log(JSON.stringify({ event: "admin_discount_tiers_updated", by: c.get("principal").email, tierCount: tiers.length }));
-  return c.json({ discountTiers: tiers });
+  // Every published page prints these tiers: regenerate them all, or customers would see one price and be charged another.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email);
+  return c.json({ discountTiers: tiers, republished });
 });
 
 // §5.13 — pay-on-delivery eligibility: which states may choose it, and the
@@ -546,7 +568,9 @@ adminRoute.put("/payment-rules", async (c) => {
     event: "admin_payment_rules_updated", by: c.get("principal").email,
     codStateCount: saved.codStates.length, codBulkThreshold: saved.codBulkThreshold,
   }));
-  return c.json({ paymentRules: codPolicyService.publicRules(saved) });
+  // Pay-on-delivery eligibility is printed into every published page, so they are all regenerated.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email);
+  return c.json({ paymentRules: codPolicyService.publicRules(saved), republished });
 });
 
 

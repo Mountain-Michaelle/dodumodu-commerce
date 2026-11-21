@@ -32,11 +32,13 @@ export const productUpsertSchema = z.object({
 // frame. That rule spans two fields, which is why it is a refine rather than a
 // field rule.
 export const testimonialUpsertSchema = z.object({
-  productId: z.number().int().positive().optional(),
+  // null = "no product chosen" (the panel's empty dropdown); it means the same as leaving the field out.
+  productId: z.number().int().positive().nullish().transform((v) => v ?? undefined),
   kind: z.enum(["review", "whatsapp"]).default("review"),
   r2Key: z.string().trim().max(300).default(""),
   title: z.string().trim().min(1).max(200),
-  description: z.string().trim().min(1),
+  // A screenshot has no written text; a written review needs its quote (checked below).
+  description: z.string().trim().default(""),
   displayOrder: z.number().int().default(0),
   width: z.number().int().min(0).max(20000).optional().nullable(),
   height: z.number().int().min(0).max(20000).optional().nullable(),
@@ -48,6 +50,9 @@ export const testimonialUpsertSchema = z.object({
 }).refine((t) => t.kind !== "whatsapp" || t.r2Key.length > 0, {
   message: "A WhatsApp screenshot needs an uploaded image",
   path: ["r2Key"],
+}).refine((t) => t.kind === "whatsapp" || t.description.length > 0, {
+  message: "A written review needs its quote",
+  path: ["description"],
 });
 
 // Order list FILTERS only. The page size, the page number, the search term and
@@ -240,8 +245,23 @@ export const productPageUpsertSchema = z.object({
   benefits: z.array(benefitSchema).max(12).optional(),
   howToUse: z.array(stepSchema).max(12).optional(),
   faq: z.array(faqSchema).max(20).optional(),
-  whyLoveTitle: z.string().trim().min(1).max(160).optional(),
-  howToUseTitle: z.string().trim().min(1).max(160).optional(),
+  // One object: the headings for all eight product-page H2 sections. Stable keys
+  // (not display text). Optional for partial saves — an omitted key leaves the
+  // previously saved value untouched. Unexpected keys are rejected rather than
+  // silently stored.
+  sectionTitles: z
+    .object({
+      benefits: z.string().trim().min(1).max(160),
+      testimonials: z.string().trim().min(1).max(160),
+      whatsapp: z.string().trim().min(1).max(160),
+      howToUse: z.string().trim().min(1).max(160),
+      faq: z.string().trim().min(1).max(160),
+      middleCta: z.string().trim().min(1).max(160),
+      order: z.string().trim().min(1).max(160),
+      finalCta: z.string().trim().min(1).max(160),
+    })
+    .strict()
+    .optional(),
   ratingValue: z.string().trim().min(1).max(10).optional(),
   ratingCount: z.string().trim().min(1).max(20).optional(),
   trustBadges: z.array(badgeSchema).max(8).optional(),
