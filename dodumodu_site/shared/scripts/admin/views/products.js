@@ -1,6 +1,6 @@
 import { el, mount, formatNaira, formatDateTime, toWireTimestamp } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
-import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../sectionTitles.js";
+import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, adminField,
   fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge, toast,
@@ -392,6 +392,7 @@ export function productsView({ shell, identity, onNavigate }) {
         fieldset({ legend: "Copy", fields: [
           adminField({ name: "ratingValue", label: "Rating", value: content.ratingValue || "" }),
           adminField({ name: "ratingCount", label: "Review count", value: content.ratingCount || "" }),
+        ] }),
         fieldset({ legend: "Copy", fields: [
           // The server sanitises this to a short allowlist of inline tags, so
           // formatting survives and everything else is dropped. The hint says so,
