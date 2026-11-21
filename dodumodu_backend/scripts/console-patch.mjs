@@ -32,8 +32,16 @@ export const PATCHES = [
   },
   {
     id: "identity-permissions",
-    from: 'role:s.role,permissions:s.perms||[]}',
-    to: 'role:s.role,permissions:Array.isArray(s.permissions)?s.permissions:s.perms||[]}',
+    // Structural: the local variable that holds the /auth/me session is named by esbuild, and the letter
+    // changes whenever the site's api.js changes shape (a literal 's' stopped matching, the patch silently
+    // did not apply, and every control gated on a permission disappeared from the console). Read the name
+    // from the bundle instead, like the patches below, and require it on both sides of the rewrite.
+    applied: (js) => /permissions:Array\.isArray\((\w+)\.permissions\)\?\1\.permissions:\1\.perms\|\|\[\]\}/.test(js),
+    find(js) {
+      const m = /role:(\w+)\.role,permissions:\1\.perms\|\|\[\]\}/.exec(js);
+      if (!m) return null;
+      return { from: m[0], to: `role:${m[1]}.role,permissions:Array.isArray(${m[1]}.permissions)?${m[1]}.permissions:${m[1]}.perms||[]}` };
+    },
   },
   // The next two patches are STRUCTURAL: the site build minifies identifiers differently every time its source changes
   // (He -> je, Yt -> Gt ...), so they read the names from the bundle instead of assuming them. `find` returns the exact
@@ -89,20 +97,31 @@ export function gateNav(js) {
   const list = /var (\w+)=\[\{group:"Catalogue",items:\[/.exec(js)?.[1];
   const ident = /function \w+\(\{[^}]*identity:(\w+)\}\)\{/.exec(js)?.[1];
   if (!list || !ident) return null;
-  const sidebarFrom = `e("nav",{class:"sidebar-nav","aria-label":"Sections"},${list}.map(h=>e("div",{class:"nav-group"},e("h2",{class:"nav-group-title",text:h.group}),e("ul",{class:"nav-list"},h.items.map(f=>{`;
-  // The shell object the console returns; its two element names change with every site build, so read them.
-  // On a bundle that already carries this step the object is `{isHidden:...,content:X,toolbar:Y,titleFor(h){`.
-  const shell = /\{content:(\w+),toolbar:(\w+),titleFor\(h\)\{/.exec(js)
-    ?? /firstVisible:\(\)=>\{.*?\},content:(\w+),toolbar:(\w+),titleFor\(h\)\{/.exec(js);
+  // The sidebar: every name in it (the element helper, the group and item parameters) is whatever esbuild chose
+  // for this build, and it chooses differently whenever the site's source changes. A literal `h`/`f` here stopped
+  // matching after an unrelated change to the orders view, and because this gate is all-or-nothing a restricted
+  // user then saw every section. So read the names from the bundle, as the shell object below already does.
+  const sidebar = new RegExp(
+    `(\\w+)\\("nav",\\{class:"sidebar-nav","aria-label":"Sections"\\},${list}\\.map\\((\\w+)=>\\1\\("div",\\{class:"nav-group"\\},\\1\\("h2",\\{class:"nav-group-title",text:\\2\\.group\\}\\),\\1\\("ul",\\{class:"nav-list"\\},\\2\\.items\\.map\\((\\w+)=>\\{`,
+  ).exec(js);
+  const sidebarDone = new RegExp(
+    `${list}\\.map\\((\\w+)=>\\(\\{\\.\\.\\.\\1,items:\\1\\.items\\.filter\\(__aaI=>__aaAllowed\\(${ident},__aaI\\)\\)\\}\\)\\)\\.filter\\(\\1=>\\1\\.items\\.length\\)\\.map\\(`,
+  ).test(js);
+  if (!sidebar && !sidebarDone) return null;
+  // The shell object the console returns; its element names and the titleFor parameter change with every site
+  // build, so read them. On a bundle that already carries this step the object is
+  // `{isHidden:...,content:X,toolbar:Y,titleFor(h){`.
+  const shell = /\{content:(\w+),toolbar:(\w+),titleFor\((\w+)\)\{/.exec(js)
+    ?? /firstVisible:\(\)=>\{.*?\},content:(\w+),toolbar:(\w+),titleFor\((\w+)\)\{/.exec(js);
   if (!shell) return null;
-  const [, content, toolbar] = shell;
-  const routeFrom = `{content:${content},toolbar:${toolbar},titleFor(h){`;
+  const [, content, toolbar, titleArg] = shell;
+  const routeFrom = `{content:${content},toolbar:${toolbar},titleFor(${titleArg}){`;
   const steps = [
     ['{id:"media",label:"Media"}', '{id:"media",label:"Media",perm:"media.view"}'],
     ['{id:"blocks",label:"Blocked"}', '{id:"blocks",label:"Blocked",perm:"blocks.manage"}'],
     ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"}'],
-    [sidebarFrom, sidebarFrom.replace(`${list}.map(h=>e(`, `${list}.map(h=>({...h,items:h.items.filter(f=>__aaAllowed(${ident},f))})).filter(h=>h.items.length).map(h=>e(`)],
-    [routeFrom, `{isHidden:h=>{try{let f=${list}.flatMap(g=>g.items).find(g=>g.id===h);return!!f&&!__aaAllowed(${ident},f)}catch{return!1}},firstVisible:()=>{try{let f=${list}.flatMap(g=>g.items).find(g=>__aaAllowed(${ident},g));return f&&f.id}catch{return void 0}},content:${content},toolbar:${toolbar},titleFor(h){`],
+    ...(sidebar ? [[sidebar[0], sidebar[0].replace(`${list}.map(${sidebar[2]}=>${sidebar[1]}(`, `${list}.map(${sidebar[2]}=>({...${sidebar[2]},items:${sidebar[2]}.items.filter(__aaI=>__aaAllowed(${ident},__aaI))})).filter(${sidebar[2]}=>${sidebar[2]}.items.length).map(${sidebar[2]}=>${sidebar[1]}(`)]] : []),
+    [routeFrom, `{isHidden:h=>{try{let f=${list}.flatMap(g=>g.items).find(g=>g.id===h);return!!f&&!__aaAllowed(${ident},f)}catch{return!1}},firstVisible:()=>{try{let f=${list}.flatMap(g=>g.items).find(g=>__aaAllowed(${ident},g));return f&&f.id}catch{return void 0}},content:${content},toolbar:${toolbar},titleFor(${titleArg}){`],
     [`var ${list}=[{group:"Catalogue"`, `function __aaAllowed(i,f){try{return!f.perm||!i||i.role==="admin"||!Array.isArray(i.v2perms)||i.v2perms.includes(f.perm)}catch{return!0}}var ${list}=[{group:"Catalogue"`],
   ];
   let out = js;

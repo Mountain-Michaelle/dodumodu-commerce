@@ -19,6 +19,23 @@ import { ConflictError, NotFoundError, ValidationError } from "../shared/httpErr
 
 // The statuses an order can be delivered FROM. Both are states in which the
 // goods have been paid for (or are collectable) and are in a courier's hands.
+/**
+ * Rows handled at once by a bulk action. Each row still runs its own statements in order (guarded write,
+ * then its history row); only DIFFERENT rows overlap. On the production driver (neon-http) every
+ * statement is an HTTPS request, so 50 rows done one after another is 100+ round trips in a row. Kept
+ * below the local pg pool's default of 10 connections so one bulk call cannot starve other requests.
+ */
+const BULK_CONCURRENCY = 8;
+
+/** Map in fixed-size batches, results in input order (so the report lists rows in the order they were sent). */
+async function inBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    for (const r of await Promise.all(items.slice(i, i + size).map(fn))) out.push(r);
+  }
+  return out;
+}
+
 const DELIVERABLE_FROM = new Set(["paid", "confirmed_cod"]);
 
 // Where a delivery reverts TO, decided by how the order was paid rather than by
@@ -290,6 +307,11 @@ export const orderCrmService = {
    * through leaves the earlier rows applied. The result object reports exactly
    * which ones, so the operator sees the truth instead of a single success flag
    * that hides a partial run.
+   *
+   * Rows are handled BULK_CONCURRENCY at a time rather than one by one. That changes how
+   * long it takes, not what happens: each row runs the same statements in the same order,
+   * a failing row is reported and does not stop the others, and the report lists rows in
+   * the order they were sent.
    */
   async bulkAction(
     db: Db,
@@ -310,11 +332,12 @@ export const orderCrmService = {
     const rows = await ordersRepo.findByIds(db, ids, scope);
     const byId = new Map(rows.map((row) => [row.id, row]));
 
-    for (const id of ids) {
+    const outcomes = await inBatches(ids, BULK_CONCURRENCY, async (id) => {
+      const out: BulkResult = { updated: [], skipped: [], errors: [] };
       const current = byId.get(id);
       if (!current) {
-        result.errors.push({ id, reason: "No such order" });
-        continue;
+        out.errors.push({ id, reason: "No such order" });
+        return out;
       }
       try {
         // No expectedUpdatedAt: a bulk action has no per-row version to check
@@ -323,50 +346,50 @@ export const orderCrmService = {
         // than forced.
         if (action === "deliver") {
           if (!DELIVERABLE_FROM.has(current.status)) {
-            result.skipped.push({ id, reference: current.reference, reason: `Cannot deliver from ${current.status}` });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: `Cannot deliver from ${current.status}` });
+            return out;
           }
           const updated = await ordersRepo.markDelivered(db, id, current.status, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(db, id, current.status, "delivered", actor, "bulk action");
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         } else if (action === "revert") {
           if (current.status !== "delivered") {
-            result.skipped.push({ id, reference: current.reference, reason: "Not marked delivered" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Not marked delivered" });
+            return out;
           }
           const toStatus = PRE_DELIVERY_STATUS[current.paymentMethod];
           const updated = await ordersRepo.revertDelivery(db, id, toStatus, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(db, id, "delivered", toStatus, actor, "bulk action");
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         } else if (action === "cancel") {
           if (current.status === "delivered" || current.status === "cancelled" || current.status === "not_picking") {
-            result.skipped.push({ id, reference: current.reference, reason: `Cannot cancel from ${current.status}` });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: `Cannot cancel from ${current.status}` });
+            return out;
           }
           const updated = await ordersRepo.cancel(db, id, current.status, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(db, id, current.status, "cancelled", actor, "bulk action");
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         } else if (action === "revert-cancel") {
           if (current.status !== "cancelled" || !current.preCancellationStatus) {
-            result.skipped.push({ id, reference: current.reference, reason: "Not a revertible cancellation" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Not a revertible cancellation" });
+            return out;
           }
           const updated = await ordersRepo.revertCancellation(db, id, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(
             db,
@@ -376,41 +399,47 @@ export const orderCrmService = {
             actor,
             "bulk action",
           );
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         } else if (action === "mark-not-picking") {
           if (!DELIVERABLE_FROM.has(current.status)) {
-            result.skipped.push({ id, reference: current.reference, reason: `Cannot mark as not picking from ${current.status}` });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: `Cannot mark as not picking from ${current.status}` });
+            return out;
           }
           const updated = await ordersRepo.markNotPicking(db, id, current.status, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(db, id, current.status, "not_picking", actor, "bulk action");
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         } else {
           const outcome = action === "mark-paid" ? "paid" : "failed";
           if (current.paymentMethod !== "pay_now" || current.status !== "awaiting_payment") {
-            result.skipped.push({ id, reference: current.reference, reason: "Not an unpaid pay-now order" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Not an unpaid pay-now order" });
+            return out;
           }
           const updated = await ordersRepo.guardedStatusUpdate(db, id, "awaiting_payment", outcome, {}, null);
           if (!updated) {
-            result.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
-            continue;
+            out.skipped.push({ id, reference: current.reference, reason: "Changed while running" });
+            return out;
           }
           await ordersRepo.writeStatusHistory(
             db, id, "awaiting_payment", outcome, `admin-override:${actor}`, "bulk action",
           );
-          result.updated.push({ id, reference: updated.reference, action });
+          out.updated.push({ id, reference: updated.reference, action });
         }
       } catch (err) {
         // One row failing must not abandon the rest: an operator clearing 200
         // orders does not want to be told "it broke" on number 37 with no idea
         // what happened to 1-36.
-        result.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
+        out.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
       }
+      return out;
+    });
+    for (const out of outcomes) {
+      for (const row of out.updated) result.updated.push(row);
+      for (const row of out.skipped) result.skipped.push(row);
+      for (const row of out.errors) result.errors.push(row);
     }
 
     console.log(JSON.stringify({
@@ -670,25 +699,32 @@ export const orderCrmService = {
 
     const rows = await ordersRepo.findByIds(db, ids);
     const byId = new Map(rows.map((r) => [r.id, r]));
-    for (const id of ids) {
+    const outcomes = await inBatches(ids, BULK_CONCURRENCY, async (id) => {
+      const out: typeof result = { updated: [], skipped: [], errors: [] };
       const current = byId.get(id);
-      if (!current) { result.errors.push({ id, reason: "No such order" }); continue; }
+      if (!current) { out.errors.push({ id, reason: "No such order" }); return out; }
       try {
         const outcome = await assignmentRepo.assignOrder(db, id, targetEmail);
-        if (outcome === "not_found") { result.errors.push({ id, reason: "No such order" }); continue; }
+        if (outcome === "not_found") { out.errors.push({ id, reason: "No such order" }); return out; }
         if (outcome === "conflict") {
-          result.skipped.push({ id, reference: current.reference, reason: "A duplicate of this order is assigned to another staff member" });
-          continue;
+          out.skipped.push({ id, reference: current.reference, reason: "A duplicate of this order is assigned to another staff member" });
+          return out;
         }
         if (!outcome.changed) {
-          result.skipped.push({ id, reference: current.reference, reason: "Already assigned to this staff member" });
-          continue;
+          out.skipped.push({ id, reference: current.reference, reason: "Already assigned to this staff member" });
+          return out;
         }
         await assignmentRepo.writeHistory(db, id, targetEmail, actor, "assign", reason);
-        result.updated.push({ id, reference: current.reference });
+        out.updated.push({ id, reference: current.reference });
       } catch (err) {
-        result.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
+        out.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
       }
+      return out;
+    });
+    for (const out of outcomes) {
+      for (const row of out.updated) result.updated.push(row);
+      for (const row of out.skipped) result.skipped.push(row);
+      for (const row of out.errors) result.errors.push(row);
     }
     return result;
   },
@@ -704,21 +740,28 @@ export const orderCrmService = {
 
     const rows = await ordersRepo.findByIds(db, ids);
     const byId = new Map(rows.map((r) => [r.id, r]));
-    for (const id of ids) {
+    const outcomes = await inBatches(ids, BULK_CONCURRENCY, async (id) => {
+      const out: typeof result = { updated: [], skipped: [], errors: [] };
       const current = byId.get(id);
-      if (!current) { result.errors.push({ id, reason: "No such order" }); continue; }
+      if (!current) { out.errors.push({ id, reason: "No such order" }); return out; }
       try {
         const outcome = await assignmentRepo.unassignOrder(db, id);
-        if (outcome === "not_found") { result.errors.push({ id, reason: "No such order" }); continue; }
+        if (outcome === "not_found") { out.errors.push({ id, reason: "No such order" }); return out; }
         if (outcome === "unchanged") {
-          result.skipped.push({ id, reference: current.reference, reason: "Not currently assigned" });
-          continue;
+          out.skipped.push({ id, reference: current.reference, reason: "Not currently assigned" });
+          return out;
         }
         await assignmentRepo.writeHistory(db, id, current.assignedTo ?? "", actor, "unassign", reason);
-        result.updated.push({ id, reference: current.reference });
+        out.updated.push({ id, reference: current.reference });
       } catch (err) {
-        result.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
+        out.errors.push({ id, reason: err instanceof Error ? err.message : "Unexpected error" });
       }
+      return out;
+    });
+    for (const out of outcomes) {
+      for (const row of out.updated) result.updated.push(row);
+      for (const row of out.skipped) result.skipped.push(row);
+      for (const row of out.errors) result.errors.push(row);
     }
     return result;
   },

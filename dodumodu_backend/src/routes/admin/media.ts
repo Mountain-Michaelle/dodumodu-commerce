@@ -45,11 +45,12 @@ export function mediaRoutes() {
       offset: query.offset,
     });
 
-    // The reference inventory is ONE query for the whole page, not one per row -
-    // which is the difference between opening the library and it being slow. It is
-    // also the same query the delete guard reads, so this column and that refusal
-    // cannot tell an operator different stories about the same image.
-    const byKey = await mediaRepo.referencesByKey(db);
+    // The references are ONE query for the whole page, not one per row - which is the
+    // difference between opening the library and it being slow - and for THIS page's keys
+    // only, not the whole library's. It is also the same query the delete guard reads, so
+    // this column and that refusal cannot tell an operator different stories about the
+    // same image.
+    const byKey = await mediaRepo.referencesByKey(db, rows.map((row) => row.r2Key));
     return c.json({
       media: rows.map((row) => {
         const references = byKey.get(row.r2Key) ?? [];

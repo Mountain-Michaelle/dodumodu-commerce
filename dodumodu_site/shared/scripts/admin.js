@@ -111,12 +111,18 @@ function render() {
  */
 async function boot() {
   const root = $("#app");
+  let v2Pending = null;
   // Reveal the logo splash immediately (200 ms anti-flicker delay inside dm.show).
   // It stays outside #app so buildShell() can never wipe it.
   show();
   try {
     // Every admin request moves the top-bar logo while pending (§4d) —
     // loadIdentity() already routes through track() inside api.js.
+    //
+    // Both identities come from the same GET /auth/me, so they are asked for together and share one
+    // request (api.js). Asking one after the other made the console wait for the same answer twice
+    // before it could request its first page of orders.
+    v2Pending = loadV2Identity();
     identity = await loadIdentity();
   } catch (err) {
     const unauthorized = err instanceof ApiError && (err.isUnauthorized || err.isForbidden);
@@ -136,7 +142,7 @@ async function boot() {
 
   // v2 session identity (role, perms, stepup, perms version). Absent when the
   // flag is off or no v2 session exists — the v1 shape keeps working alone.
-  v2identity = await loadV2Identity();
+  v2identity = await v2Pending;
   if (v2identity) {
     identity = {
       ...identity,

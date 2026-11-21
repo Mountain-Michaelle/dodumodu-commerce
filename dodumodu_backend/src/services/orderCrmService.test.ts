@@ -2,6 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { Db } from "../db";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
+import { assignmentRepo } from "../data/assignmentRepo";
 import { orderCrmService, availableActions } from "./orderCrmService";
 import { ConflictError, NotFoundError, ValidationError } from "../shared/httpError";
 
@@ -343,6 +344,99 @@ test("a bulk action reports what it skipped, rather than failing the whole batch
 test("a bulk action over no ids does nothing rather than erroring", async () => {
   const result = await orderCrmService.bulkAction(db, [], "deliver", "admin@x.test");
   assert.deepEqual(result, { updated: [], skipped: [], errors: [] });
+});
+
+/* ---- bulk actions run rows concurrently; none of what an operator relies on may change ---- */
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const paidRows = (count: number) => Array.from({ length: count }, (_, i) => order({ id: i + 1, reference: `R${i + 1}`, status: "paid" }));
+
+test("a bulk action lists rows in the order they were sent, even when later rows finish first", async () => {
+  const rows = paidRows(20);
+  ordersRepo.findByIds = async () => rows;
+  // row 1 is the slowest, row 20 the fastest: finishing order is the reverse of sending order
+  ordersRepo.markDelivered = async (_db, id) => { await delay((21 - id) * 2); return { ...rows[id - 1], status: "delivered" } as OrderRow; };
+
+  const result = await orderCrmService.bulkAction(db, rows.map((r) => r.id), "deliver", "admin@x.test");
+  assert.deepEqual(result.updated.map((r) => r.id), rows.map((r) => r.id));
+  assert.equal(history.length, 20, "every updated row has its history row");
+});
+
+test("a bulk action overlaps rows, but never more than the cap at once", async () => {
+  const rows = paidRows(30);
+  let inFlight = 0;
+  let peak = 0;
+  ordersRepo.findByIds = async () => rows;
+  ordersRepo.markDelivered = async (_db, id) => {
+    inFlight += 1; peak = Math.max(peak, inFlight);
+    await delay(5);
+    inFlight -= 1;
+    return { ...rows[id - 1], status: "delivered" } as OrderRow;
+  };
+
+  await orderCrmService.bulkAction(db, rows.map((r) => r.id), "deliver", "admin@x.test");
+  assert.ok(peak > 1, "rows are handled concurrently (one at a time is 2 round trips per row on the production driver)");
+  assert.ok(peak <= 8, `at most 8 rows in flight, saw ${peak}: one bulk call must not take every pooled connection`);
+});
+
+test("a row that throws is reported by id and does not stop the rows around it", async () => {
+  const rows = paidRows(12);
+  ordersRepo.findByIds = async () => rows;
+  ordersRepo.markDelivered = async (_db, id) => {
+    if (id === 5) throw new Error("connection reset");
+    return { ...rows[id - 1], status: "delivered" } as OrderRow;
+  };
+
+  const result = await orderCrmService.bulkAction(db, rows.map((r) => r.id), "deliver", "admin@x.test");
+  assert.deepEqual(result.errors, [{ id: 5, reason: "connection reset" }]);
+  assert.equal(result.updated.length, 11, "the other eleven are delivered, including the ones after it");
+  assert.ok(result.updated.some((r) => r.id === 6) && result.updated.some((r) => r.id === 12));
+});
+
+test("unknown and ineligible ids are reported per id, in the order sent", async () => {
+  const rows = [order({ id: 1, status: "paid" }), order({ id: 2, status: "failed" }), order({ id: 4, status: "paid" })];
+  ordersRepo.findByIds = async () => rows;
+  ordersRepo.markDelivered = async (_db, id) => ({ ...rows.find((r) => r.id === id)!, status: "delivered" } as OrderRow);
+
+  const result = await orderCrmService.bulkAction(db, [1, 2, 3, 4], "deliver", "admin@x.test");
+  assert.deepEqual(result.updated.map((r) => r.id), [1, 4]);
+  assert.deepEqual(result.skipped.map((r) => r.id), [2]);
+  assert.deepEqual(result.errors, [{ id: 3, reason: "No such order" }]);
+});
+
+test("assign and unassign keep their per-row outcomes and order under concurrency", async () => {
+  const rows = [order({ id: 1 }), order({ id: 2, assignedTo: "ops@x.test" }), order({ id: 3 }), order({ id: 4 })];
+  ordersRepo.findByIds = async () => rows;
+  const written: number[] = [];
+  const realAssign = assignmentRepo.assignOrder;
+  const realUnassign = assignmentRepo.unassignOrder;
+  const realWrite = assignmentRepo.writeHistory;
+  try {
+    assignmentRepo.assignOrder = async (_db, id, target) => {
+      await delay((5 - id) * 3);
+      if (id === 3) return "conflict";
+      return { assignedTo: target, changed: id !== 2 };
+    };
+    assignmentRepo.unassignOrder = async (_db, id) => { await delay((5 - id) * 3); return id === 2 ? "cleared" : "unchanged"; };
+    assignmentRepo.writeHistory = async (_db, id) => { written.push(id); };
+
+    const assigned = await orderCrmService.assign(db, [1, 2, 3, 4, 9], "ops@x.test", "admin@x.test");
+    assert.deepEqual(assigned.updated.map((r) => r.id), [1, 4]);
+    assert.deepEqual(assigned.skipped.map((r) => r.id), [2, 3]);
+    assert.match(assigned.skipped[0].reason, /Already assigned/);
+    assert.match(assigned.skipped[1].reason, /duplicate/);
+    assert.deepEqual(assigned.errors, [{ id: 9, reason: "No such order" }]);
+
+    written.length = 0;
+    const unassigned = await orderCrmService.unassign(db, [1, 2, 3], "admin@x.test");
+    assert.deepEqual(unassigned.updated.map((r) => r.id), [2]);
+    assert.deepEqual(unassigned.skipped.map((r) => r.id), [1, 3]);
+    assert.deepEqual(written, [2], "history is written only for rows that changed");
+  } finally {
+    assignmentRepo.assignOrder = realAssign;
+    assignmentRepo.unassignOrder = realUnassign;
+    assignmentRepo.writeHistory = realWrite;
+  }
 });
 
 /* ---- cancellation reason is the service's own contract ---- */

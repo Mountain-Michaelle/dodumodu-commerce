@@ -451,10 +451,10 @@ export const monthlyKpiSnapshots = pgTable("monthly_kpi_snapshots", {
   // Group A: real, non-spam order cohort and delivery metrics.
   totalValidOrders: integer("total_valid_orders").notNull().default(0),
   deliveredOrders: integer("delivered_orders").notNull().default(0), // non-spam delivered orders
-  deliveredRevenue: integer("delivered_revenue").notNull().default(0), // kobo, order value, not collected cash
+  deliveredRevenue: bigint("delivered_revenue", { mode: "number" }).notNull().default(0), // kobo, order value, not collected cash. bigint: a month of orders passes 2^31 kobo (about N21M)
   // Group B: timing-based metrics
   deliveredInMonth: integer("delivered_in_month").notNull().default(0), // delivered during the month, regardless of creation month
-  collectedAmount: integer("collected_amount"), // kobo; NULL until an authoritative collection source exists
+  collectedAmount: bigint("collected_amount", { mode: "number" }), // kobo; NULL until an authoritative collection source exists. bigint for the same reason
   // Other metrics
   totalOrders: integer("total_orders").notNull().default(0),
   awaitingPaymentOrders: integer("awaiting_payment_orders").notNull().default(0),
