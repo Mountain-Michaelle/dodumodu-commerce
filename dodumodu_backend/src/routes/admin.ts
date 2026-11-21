@@ -470,7 +470,9 @@ adminRoute.get("/testimonials", async (c) => {
   return c.json({ testimonials: rows, page: pageMeta(query, total) });
 });
 
-adminRoute.put("/testimonials/:id?", async (c) => {
+// Create is PUT (the contract the route table and the panel were written against), and POST is accepted as the same
+// create: a panel that sent POST got a bare 404 and could not save a new testimonial at all.
+const saveTestimonial = async (c: Context<{ Bindings: Env }>) => {
   const body = await c.req.json().catch(() => null);
   const parsed = testimonialUpsertSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "Invalid testimonial", fields: parsed.error.flatten().fieldErrors }, 400);
@@ -495,8 +497,12 @@ adminRoute.put("/testimonials/:id?", async (c) => {
     productId,
     id: idParam ? Number(idParam) : undefined,
   });
-  return c.json({ testimonial });
-});
+  // The page prints its testimonials from its snapshot, so the edit is only visible once that product's page is regenerated.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, { productId });
+  return c.json({ testimonial, republished });
+};
+adminRoute.put("/testimonials/:id?", saveTestimonial);
+adminRoute.post("/testimonials", saveTestimonial);
 
 // §5.12 — a small, flat, admin-editable table: the "global variable" for
 // quantity discounts. GET returns everything (active and inactive) so the
@@ -528,7 +534,9 @@ adminRoute.put("/discount-tiers", async (c) => {
     if (!(await productsRepo.findById(db, scope))) return c.json({ error: "Product not found" }, 404);
     await discountTiersRepo.replaceAll(db, [], scope);
     console.log(JSON.stringify({ event: "admin_discount_tiers_cleared", by: c.get("principal").email, productId: scope }));
-    return c.json({ discountTiers: [] });
+    // The product's page printed its own tiers; with them gone it must print the global ones.
+    const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, { productId: scope });
+    return c.json({ discountTiers: [], republished });
   }
   const parsed = discountTiersReplaceSchema.safeParse(body);
   if (!parsed.success) {
@@ -545,7 +553,11 @@ adminRoute.put("/discount-tiers", async (c) => {
   })), scope);
 
   console.log(JSON.stringify({ event: "admin_discount_tiers_updated", by: c.get("principal").email, tierCount: tiers.length, productId: scope }));
-  return c.json({ discountTiers: tiers });
+  // Every published page prints its tiers, so a changed set must be republished or customers would see one price and be
+  // charged another. The global set reaches every page (a product with no tiers of its own prints the global ones);
+  // a product's own set reaches only that product's page.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, scope === null ? undefined : { productId: scope });
+  return c.json({ discountTiers: tiers, republished });
 });
 
 // §5.13 — pay-on-delivery eligibility: which states may choose it, and the
@@ -575,7 +587,9 @@ adminRoute.put("/payment-rules", async (c) => {
     event: "admin_payment_rules_updated", by: c.get("principal").email,
     codStateCount: saved.codStates.length, codBulkThreshold: saved.codBulkThreshold,
   }));
-  return c.json({ paymentRules: codPolicyService.publicRules(saved) });
+  // Pay-on-delivery eligibility is printed into every published page, so they are all regenerated.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email);
+  return c.json({ paymentRules: codPolicyService.publicRules(saved), republished });
 });
 
 

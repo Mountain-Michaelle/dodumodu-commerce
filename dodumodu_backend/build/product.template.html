@@ -29,6 +29,7 @@
 {{HERO_PRELOAD}}
 {{CSP_META}}
 {{RUNTIME_CONFIG}}
+{{PAGE_DATA}}
 {{JSON_LD}}
 <style>{{CSS_INLINE}}</style>
 </head>
@@ -66,7 +67,7 @@
 </div>
 </section>
 <section class="section product-summary section--summary" aria-labelledby="product-title">
-<div class="rating-badge" aria-label="Rated {{RATING_VALUE}} out of 5 stars from {{RATING_COUNT}} reviews"><span class="rating-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span> <strong>{{RATING_VALUE}}/5</strong> ({{RATING_COUNT}}+ verified reviews)</div>
+<div class="rating-badge" role="img" aria-label="Rated {{RATING_VALUE}} out of 5 stars from {{RATING_COUNT}} reviews"><span class="rating-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span> <strong>{{RATING_VALUE}}/5</strong> ({{RATING_COUNT}}+ verified reviews)</div>
 <h1 id="product-title">{{PRODUCT_NAME}}</h1>
 <div class="price-row">
 <span class="badge"><svg class="icon" aria-hidden="true"><use href="#icon-truck"></use></svg> {{DELIVERY_BADGE}}</span>
@@ -102,9 +103,9 @@
 <label for="quantity-input">Quantity</label>
 <div class="quantity-row">
 <div class="quantity-stepper" id="quantity-stepper">
-<button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Decrease quantity">&minus;</button>
+<button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Decrease quantity"><span aria-hidden="true">&minus;</span></button>
 <input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required aria-label="Item quantity">
-<button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity">+</button>
+<button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity"><span aria-hidden="true">+</span></button>
 </div>
 <div class="quantity-price" id="quantity-price" role="group" aria-label="Price for the selected quantity"></div>
 </div>
@@ -185,8 +186,9 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 </div>
 <div class="visually-hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <input type="hidden" name="turnstileToken" value="">
-<div class="cf-turnstile" id="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}" data-callback="onTurnstileToken"></div>
 <p class="submit-note">Choosing Pay on delivery? You pay only after you open and check your package.</p>
+<div class="cf-turnstile" id="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}" data-callback="onTurnstileToken"></div>
+<p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>
 <button type="submit" class="submit-button">Place order</button>
 <div class="form-status" role="status" aria-live="polite"></div>
 <div id="retry-banner" class="retry-banner" role="alert">

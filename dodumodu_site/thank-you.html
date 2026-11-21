@@ -138,8 +138,7 @@
   // so it always exactly matches what was actually charged.
   (function () {
     function formatNaira(kobo) {
-      var k = Math.round(kobo);
-      return "\u20A6" + (k / 100).toLocaleString("en-NG", k % 100 === 0 ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return "\u20A6" + String(Math.round(kobo / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     }
 
     // Values below are interpolated into markup, so they are escaped even though
