@@ -1,0 +1,50 @@
+# Storefront console errors and the reported reload: what is proven, what is not
+
+Evidence base: the console text Mike pasted on 2026-11-21, the storefront source, and the real-Chromium spec
+`dodumodu_backend/src/storefront-ui/storefront.browser.spec.mjs` (`npm run test:storefront:browser`).
+The Cloudflare challenge itself could not be reached from the build sandbox, so everything about its internals is inferred from the
+console text, not observed.
+
+## Classification
+
+| Console text | Owner | Evidence | Action |
+|---|---|---|---|
+| `Connecting to 'data:,' violates … connect-src 'self' <URL> ×9` and `Fetch API cannot load data:,` | Cloudflare's challenge frame (its own page and policy) | The lines are prefixed with the challenge frame's URL (`…/turnstile/f/…/normal?lang=auto`). The policy quoted lists nine origins and two different orders; this storefront's `connect-src` is `'self'` plus at most one media origin (asserted in the spec). It is not our policy. | None. Our policy cannot affect a frame we do not own; do not widen `connect-src`. |
+| `No available adapters.` | Cloudflare challenge frame script | Same frame prefix. The storefront has no code with this message. | None. |
+| `Blocked script execution in 'about:blank' because the document's frame is sandboxed and 'allow-scripts' is not set` | A sandboxed child frame created inside Cloudflare's challenge | The storefront creates no iframes and sets no `sandbox` (grep of `shared/scripts`, template, source page; the spec confirms the only frame is the Turnstile one and its sandbox attribute is Cloudflare's). The log line carries no frame URL, so the exact owner is not proven. | None. Frame owner must be confirmed on the device with `storefront-diagnose.js` (iframe-added records). Do not add sandbox permissions. |
+| `The Content-Security-Policy directive 'form-action' contains 'child-src' as a source expression` | Not this page's policy | Our `form-action` is `'self'` and the page has no `child-src` (asserted in the spec). The message is attributed to `api.js`, Cloudflare's script. | None. |
+| `OTS parsing error: Size of decompressed WOFF 2.0 is less than compressed size` | Not the storefront | The page has no `@font-face`, requests no font file (`document.fonts.size === 0`, zero font requests, asserted in the spec). A font is loaded by a frame or an extension. The font URL is not in the pasted text. | None until the URL is known. Use `storefront-diagnose.js` (resource records) or DevTools Network, filter "font". Do not replace storefront fonts: there are none. |
+| Kaspersky script blocked by `script-src` | Browser extension / antivirus injecting a script | Not in the log pasted on 2026-11-21. In general: an injected foreign script is blocked by our `script-src` (asserted in the spec). That is the policy working. | Do not whitelist. A clean-profile vs protected-profile comparison needs your devices; see below. |
+
+## Verified in a real browser (Chromium, mobile 360x640 @2x touch, 4x and 6x CPU slowdown; desktop 1280x800)
+
+- The generated production CSP: no `unsafe-inline`/`unsafe-eval` in `script-src`, no `unsafe-inline` in `style-src`, no antivirus origin, `frame-src` Turnstile only, `frame-ancestors` in the header.
+- Enforcement is real here: an injected inline script, a foreign script and a `style` attribute are all blocked.
+- Zero CSP violations and zero console errors or warnings from the storefront across load, scrolling, typing, a Turnstile solve and a placed order.
+- Dynamic styles written through the CSSOM (`style.display`, `--stick-h`) apply under the hash-only `style-src`.
+- Images decode; no font requests.
+- Sticky bar on a mobile viewport: pins, height equals `--stick-h`, one `#benefits` read per animation frame during a fast flick, unpins on return, re-pins after a `pageshow`.
+- Turnstile: a genuine cross-origin iframe is allowed by `frame-src`, is removed after the token, the order carries the token, one challenge frame per visit.
+- Order button: an unexpected exception restores the button and keeps the details; the next tap sends one order.
+
+## The reload
+
+Not reproduced. In the browser spec the main frame navigates exactly once (the initial load) through a full mobile session at 6x CPU slowdown; no renderer crash event; a deliberately injected `location.reload()` is detected, so the check can fail.
+Static audit: the storefront never calls `location.reload`, has no meta refresh, no service worker, no `postMessage`; its only navigation is to `/thank-you.html` after an order (`admin.js` reloads are not in the customer bundle).
+What the pasted log shows: repeated challenge-frame runs and errors on a phone that then reloaded. A reload after a hang on Android Chrome is typically the browser restoring a tab whose renderer was killed or discarded under memory pressure. That is a hypothesis, not a finding: it is what `document.wasDiscarded`, `navType` and the heap readings below would confirm or refute.
+
+## What I could not do
+
+- Compare a clean profile, a Kaspersky profile and a real Android browser. Needs your devices.
+- Observe real Cloudflare Turnstile (unreachable from the sandbox).
+- Check headers on the live Worker response (unreachable from the sandbox).
+
+## To settle the open items on the phone (Chrome → `chrome://inspect` from a PC, or desktop Chrome)
+
+1. Open the live product page, paste `docs/storefront-diagnose.js` into the console, then use the page until it hangs/reloads.
+2. After the reload paste it again and run `dmDiag.print()`. Read:
+   - `document-start` repeated, `navType: "reload"` with `wasDiscarded: true` = the browser discarded the tab (memory), not a page-initiated reload.
+   - `pagehide`/`beforeunload` right before it, and the `long-task` and `heartbeat` (`heapMB`, `iframes`) just before.
+   - `csp-violation` records: `ourPolicy: true` is this page's policy; `false` is somebody else's.
+   - `iframe-added` (`sandbox`, `parent`) and `resource` records for the font URL and challenge frames.
+3. Repeat in a Guest/Incognito window with extensions off. If the problem disappears, an extension is involved.

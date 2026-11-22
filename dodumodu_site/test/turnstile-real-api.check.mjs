@@ -271,6 +271,19 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
     t.type(); // a later interaction restarts the load; not urgent now, so it waits for a pause
     assert.equal(scripts.length, before, "after a failure and the end of the submission the next load waits for a pause in typing"); }
 
+  // Repeated submissions in one visit (refused order, then a corrected one): each is urgent while it runs and normal in between.
+  { const t = await fresh("repeat"); let cycles = 0;
+    for (let i = 0; i < 3; i++) {
+      const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
+      assert.equal(t.drawsAtOnce(), true, `submission ${i + 1} is urgent while it runs`);
+      t.c.opts.callback(`tok-r${i}`); await wait(20);
+      release();
+      assert.equal(t.drawsAtOnce(), false, `and normal again after it (submission ${i + 1})`);
+      await wait(900); t.c.opts.callback(`tok-r${i}b`); await wait(20); // let the deferred draw happen, then free the widget
+      cycles += 1;
+    }
+    assert.equal(cycles, 3); }
+
   // Timeout: nobody holds, the waiter gives up -> back to normal. Then a later attempt is urgent again.
   { const t = await fresh("timeout"); await t.mod.ensureToken(30).catch(() => {});
     assert.equal(t.drawsAtOnce(), false, "a timed-out wait ends urgency");
