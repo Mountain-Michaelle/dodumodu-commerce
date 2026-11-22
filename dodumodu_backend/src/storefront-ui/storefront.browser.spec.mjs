@@ -1,0 +1,288 @@
+// Real-browser verification of the PUBLISHED storefront page (Chromium via Playwright, mobile viewport), under the production CSP.
+// jsdom cannot enforce a CSP, measure layout, scroll, load fonts/images or host a cross-origin iframe; this can. What is exercised:
+//   * the page is built by the real pipeline (extractPageParts -> buildCsp -> renderProduct) from the built site bundle, and served the way
+//     the Worker serves it: the page's own <meta> CSP plus the frame-ancestors header securityHeaders.ts adds for self-policed pages
+//   * zero CSP violations and zero console errors/warnings from this origin across load, scroll, typing, a Turnstile solve and an order
+//   * the CSP is really enforced here (an injected script / style attribute IS blocked), so "no violations" is not vacuous
+//   * dynamic styles (CSSOM) work under it; fonts (there are none) and images; sticky-bar scrolling with measured layout
+//   * Turnstile in a genuine cross-origin iframe allowed by frame-src; the order button recovers from an unexpected exception
+//   * the main frame navigates exactly once for the whole session (no reload), and the renderer never crashes, even at 6x CPU slowdown
+// The Cloudflare script/iframe is a local stand-in (the sandbox cannot reach challenges.cloudflare.com), routed by URL, so the page's own
+// CSP and frame-src are what is tested, not Cloudflare's. Run: npm run test:storefront:browser   (needs `npm run build` in dodumodu_site first)
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { extractPageParts, buildCsp, inlineScriptHashes, assertScriptsCovered } from "../../scripts/build-site.mjs";
+import { renderProduct } from "../../build/render-product.mjs";
+
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require("playwright")); }
+catch { throw new Error("playwright is required for test:storefront:browser (npm i -D playwright && npx playwright install chromium)"); }
+
+const here = dirname(fileURLToPath(import.meta.url));
+const DIST = join(here, "../../../dodumodu_site/dist");
+if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
+const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
+const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
+const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const CF_ORIGIN = "https://challenges.cloudflare.com";
+const SITEKEY = "0x4AAAAAAAtest123";
+
+const parts = extractPageParts(SOURCE);
+const snapshot = {
+  publishRef: "pub_0123456789abcdef0123", slug: "serum-two",
+  product: { id: 7, slug: "serum-two", name: "Serum Two", description: "d", price: 1500000, packageOptions: [{ id: 1, label: "One bottle" }, { id: 2, label: "Two bottles" }] },
+  page: { benefits: [{ icon: "shield", title: "B1", body: "x" }, { icon: "shield", title: "B2", body: "y" }], faq: [{ q: "q?", a: "a" }], howToUse: [{ title: "t", body: "b" }] },
+  images: [{ r2Key: "uploads/p0.png", altText: "hero", width: 640, height: 640 }],
+  testimonials: Array.from({ length: 6 }, (_, i) => ({ r2Key: i % 2 ? `uploads/t${i}.png` : null, title: `Customer ${i}`, description: `Said ${i}`, kind: "review" })),
+  deliveryOptions: [], discountTiers: [], maxOrderQuantity: 20, paymentRules: {}, freeDeliveryStates: [],
+};
+const csp = buildCsp({ scriptHashes: inlineScriptHashes(parts.runtimeConfig + parts.inlineScripts), styleHashes: inlineStyleHashes(), turnstile: true });
+function inlineStyleHashes() {
+  const probe = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp: "", buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+  return [...probe.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].filter((m) => m[1].trim()).map((m) => `'sha256-${require("node:crypto").createHash("sha256").update(m[1]).digest("base64")}'`);
+}
+const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+
+let server, base, browser;
+before(async () => {
+  server = http.createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
+    else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
+    else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
+    else res.writeHead(404).end();
+  }).listen(0);
+  base = `http://localhost:${server.address().port}`;
+  browser = await chromium.launch();
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+// The stand-in for api.js / the challenge frame: a real cross-origin iframe (https://challenges.cloudflare.com/frame) that the page's
+// frame-src must allow; solving posts nothing to the page (Turnstile hands the token to its callback).
+const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);setTimeout(function(){c.callback('tok-'+Math.random())},${delay});return 'w1'},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
+
+async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, tweak } = {}) {
+  const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
+  const page = await ctx.newPage();
+  const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
+  page.on("console", (m) => log.console.push({ type: m.type(), text: m.text(), url: m.location().url }));
+  page.on("pageerror", (e) => log.console.push({ type: "pageerror", text: e.message }));
+  page.on("crash", () => { log.crashed = true; });
+  page.on("framenavigated", (f) => { if (f === page.mainFrame()) log.navigations += 1; });
+  page.on("request", (r) => log.requests.push({ url: r.url(), type: r.resourceType() }));
+  page.on("requestfailed", (r) => log.failed.push(r.url()));
+  await page.addInitScript(() => {
+    window.__v = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__v.push({ directive: e.violatedDirective, blocked: e.blockedURI, source: e.sourceFile || "", sample: e.sample || "" }));
+    window.__rects = 0; window.__frames = 0;
+    const orig = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () { if (this.id === "benefits") window.__rects += 1; return orig.call(this); };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf((t) => { window.__frames += 1; cb(t); });
+  });
+  await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
+    ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
+    : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
+  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : { error: "Busy" }) }); });
+  if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
+  if (tweak) await tweak(page);
+  await page.goto(`${base}/serum-two`);
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  const violations = () => page.evaluate(() => window.__v);
+  return { ctx, page, log, violations };
+}
+const fillForm = async (p) => {
+  await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
+  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.selectOption("[name=state]", { index: 1 });
+  await p.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) d.value = o.value; const r = document.querySelector("[name=paymentMethod]"); if (r) r.checked = true; });
+};
+const ownErrors = (log) => log.console.filter((m) => /error|warning|pageerror/.test(m.type) && !/favicon/.test(m.text));
+
+test("the generated page and its CSP are what the Worker will serve", () => {
+  assert.doesNotThrow(() => assertScriptsCovered(HTML, csp, "product page"));
+  const scriptSrc = csp.match(/script-src[^;]*/)[0];
+  assert.ok(!/unsafe-inline|unsafe-eval|\*/.test(scriptSrc), "script-src has no blanket allowance");
+  assert.ok(!/style-src[^;]*unsafe-inline/.test(csp), "style-src has no unsafe-inline");
+  assert.ok(!/kaspersky/i.test(csp), "no antivirus origin is allowed");
+  assert.ok(!/child-src/.test(csp), "the policy has no child-src source expression (a console warning about one is not about this page's policy)");
+  assert.ok(csp.match(/connect-src[^;]*/)[0].split(" ").length <= 3, "connect-src is 'self' plus at most the media origin: the nine-origin connect-src in the reported console text is not this page's policy");
+  assert.ok(/frame-src https:\/\/challenges\.cloudflare\.com/.test(csp) && !/frame-ancestors/.test(csp), "frames: only Turnstile; frame-ancestors lives in the header, not the ignored meta");
+});
+
+test("CSP is enforced in this browser, and the storefront itself raises no violation or console noise", async () => {
+  const { ctx, page, log, violations } = await open();
+  // enforcement is real: these must be blocked
+  await page.evaluate(() => {
+    const s = document.createElement("script"); s.textContent = "window.__injected = 1"; document.head.appendChild(s);
+    const x = document.createElement("script"); x.src = "https://gc.kis.example/injected.js"; document.head.appendChild(x);
+    document.body.setAttribute("style", "color:red");
+  });
+  await page.waitForTimeout(300);
+  const injected = await violations();
+  assert.ok(injected.some((v) => /script-src/.test(v.directive) && v.blocked === "inline"), "an injected inline script is blocked");
+  assert.ok(injected.some((v) => /script-src/.test(v.directive) && /gc\.kis\.example/.test(v.blocked)), "an injected foreign script is blocked");
+  assert.ok(injected.some((v) => /style-src/.test(v.directive)), "a style ATTRIBUTE is blocked by the page policy (the application sets none)");
+  assert.equal(await page.evaluate(() => window.__injected), undefined);
+  await ctx.close();
+
+  // ...and a normal visit produces none of them: scroll, type, solve a challenge, place an order
+  const t = await open();
+  const p = t.page;
+  for (let y = 0; y < 8; y++) { await p.mouse.wheel(0, 450); await p.waitForTimeout(60); }
+  await p.locator("#order-form").scrollIntoViewIfNeeded();
+  await fillForm(p);
+  await p.waitForFunction(() => document.querySelector("#cf-turnstile iframe") !== null || document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(900);
+  assert.deepEqual(await t.violations(), [], "no CSP violation from the storefront on the form page (read before leaving it)");
+  await p.click("button[type=submit]");
+  await p.waitForURL("**/thank-you.html", { timeout: 8000 });
+  assert.deepEqual(ownErrors(t.log), [], "no console error or warning from the storefront");
+  await t.ctx.close();
+});
+
+test("dynamic styles (CSSOM) apply under the policy; images load; the page uses no web fonts", async () => {
+  const { ctx, page, log, violations } = await open();
+  // render.js hides/shows the package field through style.display: this product has two packages -> visible
+  assert.notEqual(await page.$eval("[data-field='packageId']", (e) => getComputedStyle(e).display), "none", "package field is shown for two packages");
+  await page.evaluate(() => { document.querySelector("[data-field='packageId']").style.display = "none"; });
+  assert.equal(await page.$eval("[data-field='packageId']", (e) => getComputedStyle(e).display), "none", "a CSSOM write takes effect under a hash-only style-src");
+  assert.deepEqual(await violations(), []);
+  // images (hero + testimonial photos) decoded
+  await page.evaluate(() => document.querySelectorAll("img").forEach((i) => (i.loading = "eager")));
+  await page.waitForFunction(() => [...document.images].filter((i) => i.currentSrc).every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 8000 });
+  assert.ok(log.failed.every((u) => !/\/media\//.test(u)), "no image request failed");
+  // fonts: the page declares none, asks for none, and the CSP has no font-src to violate
+  assert.equal(await page.evaluate(() => document.fonts.size), 0, "no @font-face in the page");
+  assert.equal(log.requests.filter((r) => r.type === "font" || /\.woff2?($|\?)/.test(r.url)).length, 0, "no font file is requested by the storefront");
+  await ctx.close();
+});
+
+test("mobile sticky bar: pins after the benefits anchor, height matches, one rAF read per frame, unpins on the way back", async () => {
+  const { ctx, page, violations } = await open({ cpu: 4 });
+  const bar = "[data-stick]";
+  assert.equal(await page.$eval(bar, (e) => e.classList.contains("is-on")), false, "not pinned at the top");
+  const reads0 = await page.evaluate(() => ({ r: window.__rects, f: window.__frames }));
+  for (let i = 0; i < 40; i++) { await page.mouse.wheel(0, 60); }  // a fast flick: many scroll events
+  await page.waitForFunction((s) => document.querySelector(s).classList.contains("is-on"), bar, { timeout: 5000 });
+  const m = await page.evaluate(() => ({ r: window.__rects, f: window.__frames, h: document.querySelector("[data-stick]").offsetHeight, v: getComputedStyle(document.documentElement).getPropertyValue("--stick-h"), top: document.querySelector("[data-stick]").getBoundingClientRect().top, on: document.body.classList.contains("stick-on") }));
+  assert.ok(m.r - reads0.r <= m.f - reads0.f, `the anchor is read at most once per animation frame (${m.r - reads0.r} reads, ${m.f - reads0.f} frames)`);
+  assert.equal(m.v, `${m.h}px`, "--stick-h equals the bar's real height");
+  assert.ok(m.on && m.top >= 0 && m.top <= 1, "the bar is pinned to the top of the mobile viewport");
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForFunction((s) => !document.querySelector(s).classList.contains("is-on"), bar, { timeout: 5000 });
+  // back/forward cache style restore: pageshow re-evaluates through the same path
+  await page.evaluate(() => scrollTo(0, 1400)); await page.waitForTimeout(250);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))); await page.waitForTimeout(250);
+  assert.equal(await page.$eval(bar, (e) => e.classList.contains("is-on")), true);
+  assert.deepEqual(await violations(), []);
+  await ctx.close();
+});
+
+test("Turnstile: a real cross-origin iframe is allowed by frame-src, freed after the token, and the order carries it", async () => {
+  const { ctx, page, log, violations } = await open();
+  await page.locator("#order-form").scrollIntoViewIfNeeded();
+  await page.fill("[name=customerName]", "Ada");
+  await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 8000 });
+  const frame = page.frames().find((f) => f.url().startsWith(CF_ORIGIN));
+  assert.ok(frame, "the challenge frame loaded from the Turnstile origin");
+  assert.equal(await page.$eval("#cf-turnstile iframe", (f) => f.getAttribute("sandbox")), "allow-scripts allow-same-origin", "the sandbox attribute is Cloudflare's, set from outside the application's code");
+  await page.waitForFunction(() => !document.querySelector("#cf-turnstile iframe") && document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
+  await fillForm(page);
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  assert.match(log.posts[0].turnstileToken, /^tok-/, "the order carries the token");
+  assert.equal(log.requests.filter((r) => /\/frame/.test(r.url)).length, 1, "one challenge frame for the whole visit");
+  assert.deepEqual(await violations().catch(() => []), []);
+  await ctx.close();
+});
+
+test("order button: an unexpected exception restores it in a real browser, and the retry is the same order", async () => {
+  const { ctx, page, log } = await open();
+  await fillForm(page);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const form = document.getElementById("order-form"); const real = form.elements;
+    window.__boom = true;
+    Object.defineProperty(form, "elements", { configurable: true, get: () => new Proxy(real, { get: (t, k) => { if (window.__boom && k === "website") throw new Error("payload boom"); const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; } }) });
+  });
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => { const b = document.querySelector(".submit-button"); return !b.disabled && b.dataset.loading === "false" && /tap Place order again/.test(document.querySelector(".form-status").textContent); }, null, { timeout: 5000 });
+  assert.equal(log.posts.length, 0, "nothing was sent");
+  assert.equal(await page.inputValue("[name=customerName]"), "Ada Obi", "details kept");
+  assert.ok(log.console.filter((m) => /critical submit/.test(m.text)).length === 1, "reported once, without customer data");
+  assert.ok(!log.console.some((m) => /Ada|0801/.test(m.text)));
+  await page.evaluate(() => { window.__boom = false; });
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  assert.ok(log.posts.length >= 1 && log.posts.length <= 2, "one send, or a quiet send plus the token send");
+  assert.equal(log.orders.size, 1, "the retry is the same order");
+  await ctx.close();
+});
+
+test("a whole mobile session at 6x CPU slowdown: one document navigation (no reload), no renderer crash, no stray errors", async () => {
+  const { ctx, page, log, violations } = await open({ cpu: 6 });
+  for (let y = 0; y < 10; y++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(80); }
+  await page.locator("#order-form").scrollIntoViewIfNeeded();
+  for (const sel of ["[name=customerName]", "[name=phone]", "[name=address]"]) { await page.click(sel); await page.keyboard.type("0801234567 Ada Obi", { delay: 15 }); }
+  await page.waitForTimeout(3000);
+  assert.equal(log.navigations, 1, "the main frame navigated once (the initial load): no reload happened");
+  assert.equal(log.crashed, false, "the renderer did not crash");
+  assert.deepEqual(await violations(), []);
+  assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("desktop viewport: the same page is violation-free and the sticky bar behaves", async () => {
+  const { ctx, page, log, violations } = await open({ viewport: { width: 1280, height: 800 }, mobile: false });
+  await page.evaluate(() => scrollTo(0, 1600));
+  await page.waitForFunction(() => document.querySelector("[data-stick]").classList.contains("is-on"), null, { timeout: 5000 });
+  assert.deepEqual(await violations(), []);
+  assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("early tap: stored quietly under the key while the human check runs, same order sent with the token, then the thank-you page", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 2500 });
+  await fillForm(page);
+  await page.click("button[type=submit]"); // tapped long before the check can have finished
+  await page.waitForFunction(() => /completing the human verification/i.test(document.querySelector(".form-status").textContent), null, { timeout: 4000 });
+  assert.equal(await page.$eval(".submit-button", (b) => b.disabled), true, "the button shows it is working");
+  await page.waitForTimeout(1500);
+  assert.equal(log.posts.length, 1, "the order is stored quietly while the check runs");
+  assert.equal(log.posts[0].turnstileToken, "", "without a token");
+  assert.doesNotMatch(await page.textContent(".form-status"), /recorded|received|thank/i, "the customer is not told it is stored");
+  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  assert.equal(log.posts.length, 2, "then the token send");
+  assert.match(log.posts[1].turnstileToken, /^tok-/, "sent with the verified token");
+  assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "for the SAME order");
+  assert.equal(log.orders.size, 1, "the server holds one order");
+  await ctx.close();
+});
+
+test("a reload while the order is in flight cannot create a second order: the same key is reused", async () => {
+  const { ctx, page, log } = await open({ orderDelay: 1500 });
+  await fillForm(page);
+  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => document.querySelector(".form-status").textContent.includes("Placing"), null, { timeout: 4000 });
+  await page.waitForTimeout(200);
+  assert.equal(log.posts.length, 1, "the order reached the server (recorded)");
+  await page.reload(); // the customer reloads before any answer came back
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await fillForm(page);
+  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  assert.equal(log.posts.length, 2, "the page did send again after the reload...");
+  assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
+  assert.equal(log.orders.size, 1, "so the server holds exactly one order");
+  await ctx.close();
+});

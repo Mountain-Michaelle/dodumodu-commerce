@@ -547,8 +547,11 @@
      Keeps +/- quantity, textarea auto-grow, inline validation and the submit
      loading state working even before/without the bundled orchestrator.
      Hand-off is guarded by form[data-enhanced="true"].
+     PREVIEW ONLY (data-role="preview"): the build never copies this into a published
+     page. Published pages get the bundled app (+/-, price, validation, drafts keyed
+     by the product's own slug) and the small production guard in section 12.
      ===================================================================== -->
-<script>
+<script data-role="preview">
 (function () {
   var form = document.getElementById('order-form');
   if (!form) return;
@@ -835,8 +838,10 @@
      same .is-on class, then stands down the moment the bundle owns the bar
      (data-stick-ready set by stick.js, or form[data-enhanced] from orchestrate).
      Kept dependency-free and rAF-throttled: one rect read per frame max.
+     PREVIEW ONLY (data-role="preview"): published pages use shared/scripts/stick.js
+     as their only sticky controller.
      ===================================================================== -->
-<script>
+<script data-role="preview">
 (function(){
   var b=document.querySelector('[data-stick]');
   if(!b)return;
@@ -869,7 +874,16 @@
 <!-- =====================================================================
      12. SCRIPTS
      ===================================================================== -->
-<script>
+<!-- PRODUCTION guard (data-role="production", shipped in every published page). A tap on Place order before the bundled app
+     has taken over the form (still downloading, or it failed to start) must not fall through to the browser's own submit,
+     which would reload the page and put the customer's details in the address bar. It says so instead; the bundle owns the
+     submit as soon as form[data-enhanced="true"] is set. -->
+<script data-role="production">
+(function(){var f=document.getElementById('order-form');if(!f)return;
+f.addEventListener('submit',function(e){if(f.dataset.enhanced==='true')return;e.preventDefault();
+var s=f.querySelector('.form-status');if(s)s.textContent='The page is still loading. Please wait a moment and tap Place order again, or reload the page.';});})();
+</script>
+<script data-role="production">
   // Named callback required by the .cf-turnstile container's data-callback.
   // Stores the token for the form payload and tells the lazy loader in
   // shared/scripts/turnstile.js that the customer has solved the challenge,
