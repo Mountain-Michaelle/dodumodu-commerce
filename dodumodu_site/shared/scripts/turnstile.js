@@ -63,7 +63,10 @@ let watchdog = null;
 let tokenListeners = [];
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
 let lastField = null; // the field the customer was last in, to give focus back to it
-let urgent = false; // Place order was pressed: do not wait for a pause any more
+let urgent = false; // an order is waiting on the check: do not wait for a pause in typing (see relax)
+let holds = 0; // submissions that are in flight and have asked for urgency (holdUrgent)
+let urgentTimer = null;
+const URGENT_MAX_MS = 60_000; // a recorded order may keep the check urgent while it waits for its token, but not forever
 let deferred = [];
 let autoLeft = 2; // automatic restarts still allowed before the check goes quiet (see AUTO_RESTARTS)
 let dormant = false;
@@ -123,6 +126,32 @@ function goUrgent() {
   runDeferred();
 }
 
+/**
+ * Back to normal (deferred) scheduling once nothing needs the check in a hurry. Urgent stays on while a submission is in
+ * flight (holds), while someone is parked on the token (waiters), and while a recorded order still waits for its late token
+ * (tokenListeners; capped at URGENT_MAX_MS). tokenForSubmit() returning "" is NOT a boundary: the check carries on in the
+ * background and the order completes through the late-token path. Called at every boundary: token, failure, reset, a
+ * waiter timing out, a listener cancelled, a submission finished.
+ */
+function relax() {
+  if (holds || waiters.length) return;
+  if (tokenListeners.length) {
+    if (!urgentTimer) urgentTimer = setTimeout(() => { urgentTimer = null; if (!holds && !waiters.length) urgent = false; }, URGENT_MAX_MS);
+    return;
+  }
+  urgent = false;
+  clearTimeout(urgentTimer);
+  urgentTimer = null;
+}
+
+/** A submission that needs the check promptly calls this when it starts and the returned function when it is over (any outcome). */
+export function holdUrgent() {
+  holds += 1;
+  goUrgent();
+  let done = false;
+  return () => { if (done) return; done = true; holds -= 1; relax(); };
+}
+
 /** Cloudflare's frame can take keyboard focus when it is drawn. Give it back to the field the customer was typing in,
  *  unless they deliberately tapped the box. Watches only for a few seconds after the widget is drawn. */
 function guardFocus(prev) {
@@ -163,6 +192,7 @@ function settle(error) {
     if (error) w.reject(error);
     else w.resolve();
   }
+  relax();
 }
 
 function tokenIsFresh() {
@@ -259,6 +289,7 @@ function renderWidget() {
       const list = tokenListeners;
       tokenListeners = [];
       for (const fn of list) { try { fn(token); } catch { /* a listener must never break the solve */ } }
+      relax();
       setTimeout(() => { if (tokenIsFresh()) removeWidget(); }, 0); // out of Cloudflare's callback first, then free the iframe
     },
     // A configuration problem (bad/disabled site key, hostname not allowed) can never fix itself: say so at once
@@ -431,6 +462,7 @@ export function ensureToken(ms = WAIT_MS) {
     waiter.timer = setTimeout(() => {
       waiters = waiters.filter((w) => w !== waiter);
       reject(new Error("Challenge timed out"));
+      relax();
     }, ms);
     waiters.push(waiter);
     startWatchdog();
@@ -453,7 +485,7 @@ export function checkFailed() {
  */
 export function onNextToken(fn) {
   tokenListeners.push(fn);
-  return () => { tokenListeners = tokenListeners.filter((f) => f !== fn); };
+  return () => { tokenListeners = tokenListeners.filter((f) => f !== fn); relax(); };
 }
 
 /** True when a token is (or becomes, within `ms`) available. Used to upgrade an order that went through without one. */

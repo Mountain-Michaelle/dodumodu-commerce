@@ -35,11 +35,15 @@ const BUDGETS = {
   // real phones as lost keystrokes / lag). Both are needed to keep typing uninterrupted.
   // +0.2 more: a refused submit now takes the customer to the first field that needs fixing (focusFirstInvalid), and a field's red mark clears as it is corrected.
   // 10.2 (was 10.6): a second build-time terser pass (bundle.mjs, squeeze) recovered ~4%; the ceiling comes down with it so the gain is kept.
-  js: 10.2 * 1024,     // the whole customer bundle
+  // 10.7 (was 10.2): Batch 1 runtime corrections, +0.45 KB gzipped, none of it optional: the order form is only declared "owned" by the bundle once its
+  // submit/retry handlers exist and init failures are reported once instead of swallowed; every submission (tap, retry, response handling)
+  // restores the buttons if anything throws and keeps the same idempotency key; the bot check's urgent mode now ends at a lifecycle boundary
+  // instead of staying on for the visit; the sticky bar is one rAF-coalesced path.
+  js: 10.7 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 25.2 * 1024,  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 25.7 * 1024,  // 25.2 + 0.5 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -222,7 +226,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Carousel rework: controls moved out of the scrolling track into a fixed bar (grey chevrons), photos built from the
 // gallery printed in the page through the image delivery base (resized at the edge), no placeholder fallback photos.
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
-const EXPECTED_CUSTOMER = { js: "site.e11c5337.min.js", css: "site.1579e840.min.css" }; // screenshots as their own section; desktop photo card from the top
+const EXPECTED_CUSTOMER = { js: "site.bc38a51f.min.js", css: "site.1579e840.min.css" }; // screenshots as their own section; desktop photo card from the top
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

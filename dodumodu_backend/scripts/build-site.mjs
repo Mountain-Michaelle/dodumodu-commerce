@@ -39,15 +39,50 @@ const BUILD_ID = (process.env.BUILD_ID ?? '').trim() || `build_${Date.now()}_${r
 // different logo sprite, a different inline script, or different runtime
 // config than the page the CSP was written for.
 // ---------------------------------------------------------------------------
+// Every inline <script> in a source page must say what it is for. The build never guesses from the code inside:
+//   data-role="production"  ships in every published page (it is part of what a customer's browser must run);
+//   data-role="preview"     exists so the page works opened straight off disk, and is NEVER copied into a published page.
+// A script with no role (or an unknown one) fails the build, so a new inline script cannot slip into production, or out of
+// it, by accident. JSON blocks (JSON-LD) are data, not code, and need no role.
+export const SCRIPT_ROLES = ['production', 'preview']
+const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g
+const isDataBlock = (attrs) => /\btype="application\/(?:ld\+)?json"/.test(attrs)
+
+/** SHA-256 CSP source expressions for every executable inline script in `html`, in document order, de-duplicated. */
+export function inlineScriptHashes(html) {
+  const out = []
+  for (const m of html.matchAll(INLINE_SCRIPT)) {
+    if (isDataBlock(m[1])) continue
+    const h = `'sha256-${sha(m[2], 'base64')}'`
+    if (!out.includes(h)) out.push(h)
+  }
+  return out
+}
+
+/** Throws unless every executable inline script in a finished page is allowed by its CSP. */
+export function assertScriptsCovered(html, csp, label = 'page') {
+  const allowed = csp.match(/script-src[^;]*/)?.[0] ?? ''
+  const missing = inlineScriptHashes(html).filter((h) => !allowed.includes(h))
+  if (missing.length) throw new Error(`${label}: ${missing.length} inline script(s) are not covered by the page CSP (${missing.join(' ')})`)
+}
+
 export function extractPageParts(html) {
   const runtimeConfig = html.match(/<script>window\.API_BASE=[^<]*<\/script>/)?.[0]
   const sprite = html.match(/<svg class="dm-defs"[\s\S]*?(?=<a href="#order-form" class="skip-link">)/)?.[0]
-  const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)]
-    .filter((m) => !/ld\+json/.test(m[1]) && !/window\.API_BASE=/.test(m[2]))
-    .map((m) => m[0])
+  const scripts = []
+  let previewScripts = 0
+  for (const m of html.matchAll(INLINE_SCRIPT)) {
+    if (isDataBlock(m[1]) || /window\.API_BASE=/.test(m[2])) continue
+    const role = m[1].match(/\bdata-role="([^"]*)"/)?.[1]
+    if (!SCRIPT_ROLES.includes(role ?? '')) {
+      throw new Error(`inline script starting "${m[2].trim().slice(0, 40)}" has no data-role="production" or data-role="preview"; classify it in the source page`)
+    }
+    if (role === 'production') scripts.push(m[0])
+    else previewScripts += 1
+  }
   if (!runtimeConfig) throw new Error('built page has no runtime config script (window.API_BASE)')
   if (!sprite) throw new Error('built page has no logo/icon sprite before the skip link')
-  if (scripts.length === 0) throw new Error('built page has no inline scripts to carry into published pages')
+  if (scripts.length === 0) throw new Error('built page has no production inline scripts to carry into published pages')
   const cfg = (name) => {
     const m = runtimeConfig.match(new RegExp(`window\\.${name}=("(?:[^"\\\\]|\\\\.)*")`))
     return m ? JSON.parse(m[1]) : ''
@@ -56,6 +91,7 @@ export function extractPageParts(html) {
     runtimeConfig,
     sprite,
     inlineScripts: scripts.join(''),
+    previewScripts,
     turnstileSiteKey: html.match(/data-sitekey="([^"]*)"/)?.[1] ?? '',
     apiBase: cfg('API_BASE'),
     imageDeliveryBase: cfg('IMAGE_DELIVERY_BASE'),
@@ -147,7 +183,9 @@ const inline = (tag) =>
   [...baseHtml.matchAll(new RegExp(`<${tag}(?![^>]*\\bsrc=)[^>]*>([\\s\\S]*?)</${tag}>`, 'g'))]
     .map((m) => `'sha256-${sha(m[1], 'base64')}'`)
 const parts = extractPageParts(baseHtml)
-const scriptHashes = inline('script')
+// Hashes come from the scripts that are actually EMITTED into a published page (runtime config + production scripts),
+// never from the source page: a preview-only script that is left out must not be allowed, and one that is shipped must be.
+const scriptHashes = inlineScriptHashes(parts.runtimeConfig + parts.inlineScripts)
 const styleHashes = inline('style')
 
 // ---------------------------------------------------------------------------
@@ -282,6 +320,7 @@ for (const row of products) {
     turnstileSiteKey: parts.turnstileSiteKey,
   })
 
+  assertScriptsCovered(html, CSP, `product ${slug}`)
   PRODUCTS[slug] = {
     html,
     publishId,

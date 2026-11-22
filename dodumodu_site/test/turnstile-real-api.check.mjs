@@ -211,5 +211,72 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
   Date.now = realNow;
   assert.ok(spent <= 4, `40 keystrokes over 200s of a slow, erroring solve cost at most the capped restarts, not one each (saw ${spent})`);
 }
+// ---- Urgent scheduling is lifecycle-aware: on while an order needs the check, off at the right boundary ----------------------
+// "Urgent" means heavy steps run at once instead of waiting for a pause in typing. It is observed through api.js's onload:
+// urgent -> the widget is drawn synchronously; not urgent -> it is drawn after the usual gap. A failed check is observed through
+// the next interaction: urgent -> the script request starts at once; not urgent -> it waits for a pause.
+{
+  const wait = (ms) => new Promise((r) => realSetTimeout(r, ms));
+  async function fresh(tag) {
+    const mod = await import(`../shared/scripts/turnstile.js?urgent-${tag}`);
+    const listeners = {};
+    const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); }, removeEventListener() {} };
+    const c = { render: 0, opts: null, n: 0 };
+    window.turnstile = { ready() {}, render(_e, o) { c.render += 1; c.opts = o; return `u-${tag}-${++c.n}`; }, remove() {}, reset() {} };
+    input.value = "";
+    mod.armTurnstile(form);
+    const type = () => { for (const fn of listeners.input) fn({ type: "input" }); };
+    // true when drawing the widget happens inside this very call (urgent); false when it is left for the usual gap and pause
+    const drawsAtOnce = () => { const before = c.render; window.__turnstileLoaded(); return c.render > before; };
+    return { mod, c, type, drawsAtOnce };
+  }
+
+  // Baseline: ordinary typing is never urgent.
+  { const t = await fresh("baseline"); t.type(); await wait(1500);
+    assert.equal(t.drawsAtOnce(), false, "typing alone does not make the check urgent"); }
+
+  // Submission start -> script load -> render -> token -> released. tokenForSubmit() returning "" is NOT the end of urgency.
+  { const t = await fresh("held"); const release = t.mod.holdUrgent();
+    assert.equal(await t.mod.tokenForSubmit(1500), "", "no token yet: the order goes on without it");
+    assert.equal(t.drawsAtOnce(), true, "...and the check is STILL urgent after tokenForSubmit returned (it continues in the background)");
+    t.c.opts.callback("tok-held"); await wait(20); // token acquired, widget freed
+    assert.equal(t.drawsAtOnce(), true, "a token while the submission is still in flight does not end urgency early");
+    t.c.opts.callback("tok-held-2"); await wait(20); // free the widget again so the next probe can draw
+    release(); // the submission is over
+    assert.equal(t.drawsAtOnce(), false, "after the submission has ended and nothing waits, scheduling is normal again"); }
+
+  // A recorded order waiting for its late token keeps the check urgent, and the token ends it.
+  { const t = await fresh("late"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
+    let got = null; t.mod.onNextToken((tok) => { got = tok; });
+    release();
+    assert.equal(t.drawsAtOnce(), true, "the late-token listener keeps the check urgent after the submission returned");
+    t.c.opts.callback("tok-late"); await wait(20);
+    assert.equal(got, "tok-late", "the late token reached its listener");
+    assert.equal(t.drawsAtOnce(), false, "once the late token has arrived urgency is over"); }
+
+  // Cancelling the late-token listener (abandonment) ends it too.
+  { const t = await fresh("cancel"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
+    const cancel = t.mod.onNextToken(() => {}); release();
+    assert.equal(t.drawsAtOnce(), true); t.c.opts.callback("x"); await wait(20); // widget freed so it can be observed again
+    const cancel2 = t.mod.onNextToken(() => {}); cancel2();
+    assert.equal(t.drawsAtOnce(), false, "a cancelled listener no longer holds the check urgent"); cancel(); }
+
+  // Failure: the challenge cannot start; once the submission has let go, normal scheduling returns.
+  { const t = await fresh("failed"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
+    t.drawsAtOnce();
+    const waiting = t.mod.ensureToken(5000).catch((e) => e);
+    t.c.opts["error-callback"]("110100"); // configuration failure: state failed, waiters rejected
+    assert.equal((await waiting).code, "turnstile_config");
+    const before = scripts.length; release();
+    t.type(); // a later interaction restarts the load; not urgent now, so it waits for a pause
+    assert.equal(scripts.length, before, "after a failure and the end of the submission the next load waits for a pause in typing"); }
+
+  // Timeout: nobody holds, the waiter gives up -> back to normal. Then a later attempt is urgent again.
+  { const t = await fresh("timeout"); await t.mod.ensureToken(30).catch(() => {});
+    assert.equal(t.drawsAtOnce(), false, "a timed-out wait ends urgency");
+    const release = t.mod.holdUrgent();
+    assert.equal(t.drawsAtOnce(), true, "a later order attempt is urgent again");
+    release(); }
+}
 console.log("PASS  turnstile frees its widget after a token, never refreshes on its own, restarts at most twice, and wakes only on form interaction");
 process.exit(0); // pending Cloudflare-restart timers are not waited for

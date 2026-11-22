@@ -114,7 +114,7 @@ ok("desktop row gaps are halved too",
   /\.field-row\{[^}]*gap:9px/.test(desktop) && /\.radio-group\{[^}]*gap:6px/.test(desktop));
 
 /* ---------- 2. extract inline script ---------- */
-const jsMatch = html.match(/<script>\s*([\s\S]*?\(function \(\) \{[\s\S]*?\}\)\(\);)\s*<\/script>/);
+const jsMatch = html.match(/<script data-role="preview">\s*([\s\S]*?\(function \(\) \{[\s\S]*?\}\)\(\);)\s*<\/script>/);
 ok("inline FORM UX script found", Boolean(jsMatch));
 const code = jsMatch[1];
 

@@ -7,7 +7,7 @@ import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, tokenForSubmit, checkConfigured, waitForToken, resetTurnstile, onNextToken, checkFailed } from "./turnstile.js";
+import { armTurnstile, tokenForSubmit, checkConfigured, waitForToken, resetTurnstile, onNextToken, checkFailed, holdUrgent } from "./turnstile.js";
 
 import "./stick.js";
 
@@ -46,6 +46,20 @@ function getOrCreateIdempotencyKey() {
   return key;
 }
 
+// One line per failing stage, never more: a broken page must not flood a customer's console. Only the error's name and message
+// (our own code's, never the form's contents or the order) are written.
+const reported = new Set();
+function report(stage, err, critical) {
+  if (reported.has(stage)) return;
+  reported.add(stage);
+  try { console.warn(`[storefront] ${critical ? "critical" : "optional"} ${stage}: ${err && err.message}`.slice(0, 120)); } catch (e) { /* no console */ }
+}
+
+function restoreIdempotencyKey(key) {
+  memoryKey = key;
+  try { sessionStorage.setItem(IDEMPOTENCY_KEY_STORAGE, key); } catch (e) { /* kept in memory */ }
+}
+
 function clearIdempotencyKey() {
   memoryKey = null;
   try { sessionStorage.removeItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* nothing to clear */ }
@@ -61,12 +75,17 @@ function computeUnitPrice(product, packageOptions, packageId) {
 }
 
 export function initProductPage({ slug, productId }) {
+  let owned = false;
   try{
   const form = document.getElementById("order-form");
   if (!form) return;
-  // Hand-off flag read by the product page's inline progressive-enhancement
-  // script: once the bundled app owns the form, that fallback stays quiet.
-  form.dataset.enhanced = "true";
+  // form.dataset.enhanced ("the bundled app owns this form") is set further down, only once the submit and retry handlers
+  // exist. Until then the page's own guard / preview fallback stays in charge, so a failed start never leaves a form that
+  // looks ready and cannot submit. Optional features (turnstile arming, option lists, page data) fail on their own, noisily
+  // once, without taking the order form with them.
+  const optional = (stage, fn) => { try { fn(); } catch (e) { report(stage, e, false); } };
+  let busy = false; // a submit is in flight: a late token must not start a second one beside it
+  let cancelLate = null;
 
   const submitButton = form.querySelector(".submit-button");
   const statusEl = form.querySelector(".form-status");
@@ -84,6 +103,7 @@ export function initProductPage({ slug, productId }) {
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
+  if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
   // answers, in which case the form stays neutral — the HTML's checked
@@ -122,7 +142,7 @@ export function initProductPage({ slug, productId }) {
 
   // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle.
-  armTurnstile(form);
+  optional("turnstile", () => armTurnstile(form));
 
   // The gallery, testimonials, prices and delivery options are all printed into a published page, so rendering needs no
   // backend request. Only a page built without them (local dev, the source page) falls back to the API.
@@ -185,15 +205,16 @@ export function initProductPage({ slug, productId }) {
     if ("requestIdleCallback" in window) window.requestIdleCallback(loadPageDataFromApi); else setTimeout(loadPageDataFromApi, 1);
   };
 
-  packageSelect.addEventListener("change", () => {
-    pricing.packageId = packageSelect.value;
-    rerenderPricing();
-  });
-
-  deliverySelect.addEventListener("change", () => {
-    const options = offeredDeliveryChoices().map((o) => o.value);
-    lateWarning.dataset.visible = deliverySelect.value === "today" && !options.includes("today")
-      ? "true" : "false";
+  optional("option-lists", () => {
+    packageSelect.addEventListener("change", () => {
+      pricing.packageId = packageSelect.value;
+      rerenderPricing();
+    });
+    deliverySelect.addEventListener("change", () => {
+      const options = offeredDeliveryChoices().map((o) => o.value);
+      lateWarning.dataset.visible = deliverySelect.value === "today" && !options.includes("today")
+        ? "true" : "false";
+    });
   });
 
   // ---- Delivery dates -----------------------------------------------------
@@ -403,12 +424,13 @@ export function initProductPage({ slug, productId }) {
     // The bot check never decides whether an order is sent. A token that is already there (the normal case) goes with
     // the order; a check that is already running is waited for briefly; otherwise the order goes without it and is
     // recorded. The page then runs the check and completes the SAME order (same key) when it arrives.
-    const idempotencyKey = getOrCreateIdempotencyKey();
-    const payload = collectOrderPayload(form, productId);
-    payload.turnstileToken = await tokenForSubmit(1500);
-    lastAttemptPayload = payload;
-
-    await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+    await attempt(async () => {
+      const idempotencyKey = getOrCreateIdempotencyKey();
+      const payload = collectOrderPayload(form, productId);
+      payload.turnstileToken = await tokenForSubmit(1500);
+      lastAttemptPayload = payload;
+      await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+    });
   });
 
   manualRetryButton.addEventListener("click", async () => {
@@ -420,12 +442,34 @@ export function initProductPage({ slug, productId }) {
     busy = true;
     cancelLate?.();
     cancelLate = null;
-    await submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton });
-    manualRetryButton.disabled = false;
+    await attempt(() => submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton }));
   });
 
-  let busy = false; // a submit is in flight: a late token must not start a second one beside it
-  let cancelLate = null;
+  /**
+   * Runs one submission (a tap on Place order, or on Retry) and guarantees the page is usable afterwards, whatever throws:
+   * token acquisition, payload preparation, the retry loop or the response handling. The buttons come back, the customer's
+   * details stay where they are, lastAttemptPayload and the idempotency key are left alone (so the next tap is the SAME order,
+   * never a second one), and the bot check stops being urgent once nothing is waiting on it.
+   */
+  async function attempt(work) {
+    const releaseUrgent = holdUrgent();
+    try {
+      await work();
+    } catch (err) {
+      report("submit", err, true);
+      submitButton.disabled = false;
+      submitButton.dataset.loading = "false";
+      statusEl.textContent = "Something went wrong. Your details are kept: tap Place order again.";
+    } finally {
+      busy = false;
+      manualRetryButton.disabled = false;
+      releaseUrgent();
+    }
+  }
+
+  // The submit and retry handlers exist: the bundled app now owns the form (the page's guard and preview fallback stand down).
+  form.dataset.enhanced = "true";
+  owned = true;
 
   // Message for a customer whose order is safely recorded. It never says anything about the verification itself.
   const RECEIVED = "Thanks! We've received your order. Just finishing up\u2026";
@@ -510,10 +554,9 @@ export function initProductPage({ slug, productId }) {
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
     for (let attempt = 0; attempt < 3; attempt++) {
+      let result;
       try {
-        const result = await createOrder(payload, idempotencyKey);
-        await onOrderRecorded(result, payload, idempotencyKey, ui);
-        return;
+        result = await createOrder(payload, idempotencyKey);
       } catch (err) {
         lastErr = err;
         // 429 and 503 are the server asking for a retry (rate limit; verifier or database briefly unavailable).
@@ -539,7 +582,22 @@ export function initProductPage({ slug, productId }) {
           ui.statusEl.textContent = "Still trying...";
           await new Promise((resolve) => setTimeout(resolve, [800, 1600, 3200][attempt]));
         }
+        continue;
       }
+      // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
+      // the code below is not a failed order, so it is kept out of the retry loop above.
+      try {
+        await onOrderRecorded(result, payload, idempotencyKey, ui);
+      } catch (err) {
+        report("response", err, true);
+        restoreIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
+        ui.statusEl.textContent = CONFIRMED;
+        ui.submitButton.disabled = false;
+        ui.submitButton.dataset.loading = "false";
+        try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
+        window.location.href = "/thank-you.html";
+      }
+      return;
     }
     // Idempotency makes retries safe, but we still don't hammer a dead connection forever. NOTHING was recorded, so the
     // customer's input stays exactly as it is and the same key is kept for the next try.
@@ -551,8 +609,8 @@ export function initProductPage({ slug, productId }) {
     ui.submitButton.dataset.loading = "false";
   }
 
-  startPageData();
-} catch (e) {}
+  optional("page-data", startPageData);
+} catch (e) { report("init", e, !owned); }
 }
 
 // Images live in object storage; IMAGE_DELIVERY_BASE (injected at build time)
