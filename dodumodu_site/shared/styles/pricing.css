@@ -3,21 +3,21 @@
   align-items: center;
   width: fit-content;
   max-width: 100%;
-  border: 1px solid var(--color-border);
+  border: 2px solid var(--color-primary);
   border-radius: var(--radius-md);
   background: var(--color-surface);
   overflow: hidden;
 }
 
 .quantity-stepper-btn {
-  width: 46px;
-  height: 46px;
-  flex: 0 0 46px;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 52px;
   border: 0;
   border-radius: 0;
   background: var(--color-surface);
   color: var(--color-primary-text);
-  font-size: 1.35rem;
+  font-size: 1.6rem;
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
@@ -41,19 +41,19 @@
 }
 
 .quantity-stepper input[name="quantity"] {
-  width: 60px;
-  flex: 0 0 60px;
-  height: 46px;
+  width: 68px;
+  flex: 0 0 68px;
+  height: 52px;
   padding: 0;
   text-align: center;
   border: 0;
-  border-left: 1px solid var(--color-border);
-  border-right: 1px solid var(--color-border);
+  border-left: 2px solid var(--color-primary);
+  border-right: 2px solid var(--color-primary);
   border-radius: 0;
   background: var(--color-bg);
   font: inherit;
   font-weight: 700;
-  font-size: 1rem;
+  font-size: 1.25rem;
   -moz-appearance: textfield;
 }
 
@@ -80,78 +80,6 @@
   gap: 10px;
   width: 100%;
   min-width: 0;
-}
-
-.quantity-price {
-  flex: 1 1 190px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-}
-
-/* Nothing to show until price data arrives. */
-.quantity-price:empty { display: none; }
-
-.quantity-price-total {
-  font-size: 1.15rem;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--color-primary-dark);
-}
-
-.quantity-price-each {
-  font-size: 0.75rem;
-  color: var(--color-text-muted);
-}
-
-/* Appears the moment a discount tier applies to the chosen quantity. */
-.quantity-price-badge {
-  align-self: flex-start;
-  margin-top: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: 999px;
-  background: rgba(47, 125, 79, 0.1);
-  color: var(--color-success);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-/* Every configured discount, listed so the customer can see what increasing
-   the quantity unlocks — the tier they're on is marked active. */
-.quantity-price-ladder-title {
-  margin-top: var(--space-2);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #756a64;
-}
-
-.quantity-price-ladder {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.72rem;
-  color: var(--color-text-muted);
-}
-
-.quantity-price-tier {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.quantity-price-tier[data-active="true"] {
-  color: var(--color-success);
-  font-weight: 700;
 }
 
 .price-breakdown {
@@ -188,12 +116,6 @@
   color: var(--color-success);
 }
 
-.price-breakdown-saved {
-  color: var(--color-success);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
 .tier-nudge {
   display: flex;
   align-items: center;
@@ -211,105 +133,128 @@
   color: var(--color-text-muted);
 }
 
-/* ---- Package list ------------------------------------------------------
-   A tappable card per package: check box, name, what is inside, price LAST.
-   Names are free text, so they WRAP (overflow-wrap) instead of pushing the price
-   off-screen; the price never wraps and never shrinks. On very narrow screens the
-   price drops under the name rather than squeezing it. min-width:0 on every flex/grid
-   child is what lets long words shrink at all. */
-.package-list { display: grid; gap: var(--space-2); width: 100%; min-width: 0; }
+/* The discount badge and the ladder of every discount, with the one in force marked: what the customer sees move
+   when they choose a different package (or quantity). Part of the price card, not a separate box. */
+.price-breakdown-badge {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  background: rgba(47, 125, 79, 0.1);
+  color: var(--color-success);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
 
-.package-option {
-  border: 1px solid var(--color-border);
+.price-breakdown-ladder-title {
+  margin-top: var(--space-2);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #756a64;
+}
+
+.price-breakdown-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.price-breakdown-tier {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.price-breakdown-tier[data-active="true"] {
+  color: var(--color-success);
+  font-weight: 700;
+}
+
+/* ---- Package radios ---------------------------------------------------
+   A tappable card per package: the dot, the name, the price LAST. Names are free text, so they WRAP rather than
+   push the price off the card; the price never wraps or shrinks. On very narrow phones the price drops under the
+   name. min-width:0 on the grid children is what lets a long word shrink at all. Everything is scoped under
+   .package-list so the generic .field label / .field input rules cannot reach in. */
+.package-list { width: 100%; min-width: 0; }
+
+.package-list .package-option {
+  display: -webkit-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 56px;
+  padding: 14px;
+  margin: 0 0 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
-  min-width: 0;
-  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-}
-.package-option[data-selected="true"] {
-  border-color: var(--color-primary);
-  background: rgba(207, 127, 0, 0.06);
-  box-shadow: 0 0 0 1px var(--color-primary) inset;
-}
-
-.package-main {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--space-3);
-  row-gap: 2px;
-  padding: 14px;
-  cursor: pointer;
+  font-size: 1rem;
   font-weight: normal;
-  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
 }
 
-/* The real checkbox stays in the page for keyboards and screen readers; the box beside it is what is drawn. */
-.package-list .package-check {
+/* The real radio stays in the page (keyboard, screen readers, the form value); the dot beside it is what is drawn. */
+.package-list .package-radio {
   position: absolute;
-  width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; overflow: hidden;
+  width: 1px; height: 1px;
+  margin: 0; padding: 0; border: 0;
+  opacity: 0; overflow: hidden;
 }
-.package-box {
-  width: 24px; height: 24px;
-  display: grid; place-items: center;
-  border: 2px solid #cdbfb7;
-  border-radius: 7px;
-  background: var(--color-surface);
-  color: transparent;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-.package-box .icon { width: 16px; height: 16px; stroke-width: 3; }
-.package-option[data-selected="true"] .package-box {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
-}
-.package-list .package-check:focus-visible + .package-box { outline: 3px solid rgba(207, 127, 0, 0.4); outline-offset: 2px; }
-.package-list .package-check:disabled + .package-box { opacity: 0.45; }
-.package-option:has(.package-check:disabled) .package-main { cursor: not-allowed; }
 
-.package-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.package-name {
-  font-size: 0.95rem; font-weight: 700; line-height: 1.3;
-  overflow-wrap: anywhere; /* a long unbroken word cannot widen the card */
+.package-dot {
+  width: 24px; height: 24px;
+  flex: 0 0 24px;
+  margin-right: 12px;
+  box-sizing: border-box;
+  border: 2px solid #cdbfb7;
+  border-radius: 50%;
+  background: var(--color-surface);
+  transition: border-color 0.15s;
 }
-.package-meta { font-size: 0.78rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* Chosen: the radio colour with a white centre. One gradient, so there is nothing else to draw or animate. */
+.package-list .package-radio:checked + .package-dot {
+  border-color: var(--color-radio);
+  background: radial-gradient(circle, #fff 0 4px, var(--color-radio) 5px);
+}
+.package-list .package-radio:focus-visible + .package-dot { outline: 3px solid rgba(127, 154, 26, 0.4); outline-offset: 2px; }
+.package-list .package-option:has(.package-radio:checked) {
+  border-color: var(--color-radio);
+  background: rgba(127, 154, 26, 0.08);
+  box-shadow: 0 0 0 1px var(--color-radio) inset;
+}
+@media (hover: hover) {
+  .package-list .package-option:hover { border-color: var(--color-radio); }
+}
+/* The shared "needs attention" mark, on the cards, since the radios themselves are not drawn. */
+.field[data-invalid="true"] .package-list .package-option { border-color: var(--color-error); color: var(--color-text); }
+
+.package-name { flex: 1 1 0%; font-size: 0.95rem; font-weight: 600; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; word-wrap: break-word; }
 .package-price {
+  flex: 0 0 auto; margin-left: 12px;
   font-size: 1rem; font-weight: 700; color: var(--color-primary-dark);
   white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums;
 }
 
-.package-count {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2);
-  padding: 0 14px 14px 50px; /* lines up under the name, past the check box */
-}
-.package-count[hidden] { display: none; }
-.package-count-label { font-size: 0.8rem; color: var(--color-text-muted); }
-.package-stepper {
-  display: inline-flex; align-items: center;
-  border: 1px solid var(--color-border); border-radius: var(--radius-md);
-  background: var(--color-surface); overflow: hidden;
-}
-.package-stepper .quantity-stepper-btn { width: 44px; height: 44px; flex-basis: 44px; }
-.package-count-value {
-  min-width: 44px; padding: 0 var(--space-2); text-align: center; font-weight: 700;
-  border-left: 1px solid var(--color-border); border-right: 1px solid var(--color-border);
-  line-height: 44px; background: var(--color-bg);
-}
-
-/* Very narrow phones: the price moves under the name instead of squeezing it. */
+/* Very narrow phones: the price drops under the name, in line with it, instead of squeezing it. */
 @media (max-width: 340px) {
-  .package-main { grid-template-columns: 24px minmax(0, 1fr); }
-  .package-price { grid-column: 2; text-align: left; }
-  .package-count { padding-left: 14px; }
+  .package-price { flex-basis: 100%; margin: 4px 0 0 36px; text-align: left; }
 }
-
-/* Receipt lines in the breakdown: long names wrap, amounts stay whole and on the right. */
-.package-line-name { min-width: 0; overflow-wrap: anywhere; }
-.package-line-amount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.price-breakdown-empty { color: var(--color-text-muted); }
 
 @media (prefers-reduced-motion: reduce) {
-  .package-option, .package-box { transition: none; }
+  .package-list .package-option, .package-dot { transition: none; }
 }
+
+/* Receipt line in the price card: a long package name wraps, its amount stays whole and on the right. */
+.package-line-name { min-width: 0; overflow-wrap: anywhere; }
+.package-line-amount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }

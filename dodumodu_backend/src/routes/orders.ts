@@ -128,7 +128,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     await noteOrderOutcome(c, "validation_failed");
     return c.json({
       orderId: HELD_ORDER_ID_BASE, reference: "", status: "confirmed_cod", flaggedLate: false, packageId: parsed.data.packageId ?? null, packageItems: null,
-      quantity: parsed.data.quantity ?? 1, unitPrice: 0, subtotal: 0, discountPercent: 0, discountAmount: 0, amount: 0,
+      quantity: parsed.data.quantity, unitPrice: 0, subtotal: 0, discountPercent: 0, discountAmount: 0, amount: 0,
     });
   }
 

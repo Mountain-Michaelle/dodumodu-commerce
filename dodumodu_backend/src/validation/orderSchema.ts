@@ -40,17 +40,10 @@ export const orderSchema = z.object({
   // Honeypot: rendered off-screen, never filled by a person. Anything in it marks the request as automated.
   website: z.string().max(200).optional(),
   productId: z.number().int().positive(),
-  // A product WITH packages is ordered as `items`: one entry per package ticked, with how many of that
-  // package. Duplicate ids are merged by the service, so a double tap can never double-count silently.
-  items: z.array(z.object({
-    packageId: z.string().trim().min(1).max(40),
-    count: z.number().int(), // 1..MAX_ORDER_QUANTITY is checked in orderService, like quantity
-  })).max(20).optional(),
-  // Older clients (and the console's hand entry) send ONE `packageId` + `quantity` instead; the service
-  // reads that as a single item whose count is the quantity. For a product with no packages, `quantity`
-  // is the number of units, as it always was. Never trusted for money: units are recomputed from items.
+  // A product WITH packages is ordered by choosing ONE of them (`packageId`) and how many of it (`quantity`); what the
+  // package holds and costs comes from the product row. Without packages, `quantity` is the number of units.
   packageId: z.string().min(1).optional(),
-  quantity: z.number().int().optional(), // upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
+  quantity: z.number().int(), // Upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
   customerName: printable(120).pipe(z.string().trim().min(2)),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number"),
   whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number"),

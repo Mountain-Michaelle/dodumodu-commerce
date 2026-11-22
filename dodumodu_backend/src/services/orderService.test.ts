@@ -189,7 +189,7 @@ test("a same-method replay still returns the stored order and writes nothing", a
 });
 
 
-// ---- packages -----------------------------------------------------------------------------------
+// ---- packages: one package per order ------------------------------------------------------------
 const PACKAGES = [
   { id: "single", label: "1 bottle", quantity: 1, price: 1500000 },
   { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000 },
@@ -206,111 +206,87 @@ function withPackages(tiers: unknown[] = TIERS_SEED) {
 }
 const last = () => inserted[inserted.length - 1] as Record<string, any>;
 
-test("packages: a package is priced from the PRODUCT ROW, and the request cannot change it", async () => {
+test("packages: the order is package price x quantity, the tier follows the quantity, and the total is the sum", async () => {
   withPackages();
   await orderService.createOrder(db, env, order({
-    items: [{ packageId: "trio", count: 1 }], quantity: 1,
+    packageId: "single", quantity: 3,
     // @ts-expect-error money fields are not part of the schema; a hostile client may still send them
     amount: 1, subtotal: 1, unitPrice: 1,
   }));
   const row = last();
-  assert.equal(row.quantity, 3, "units come from the package, not the quantity the client claimed");
-  assert.equal(row.subtotal, 3000000);
-  assert.equal(row.discountPercent, 20);
-  assert.equal(row.discountAmount, 600000);
-  assert.equal(row.amount, 2400000);
-  assert.equal(row.packageId, "trio");
-  assert.deepEqual(row.packageItems, [{ id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, count: 1 }]);
-});
-
-test("packages: several packages are summed, and the tier is chosen by total units", async () => {
-  withPackages();
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "single", count: 1 }, { packageId: "trio", count: 1 }] }));
-  const row = last();
-  assert.equal(row.quantity, 4);
-  assert.equal(row.subtotal, 4500000);
-  assert.equal(row.discountPercent, 20);
-  assert.equal(row.amount, 3600000);
-  assert.equal(row.packageId, null, "more than one package: package_items is the record");
-  assert.equal(row.packageItems.length, 2);
-  assert.equal(row.unitPrice, Math.round(4500000 / 4));
-});
-
-test("packages: the same package sent twice is merged, never double-priced as two different lines", async () => {
-  withPackages();
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "single", count: 1 }, { packageId: "single", count: 2 }] }));
-  const row = last();
-  assert.equal(row.packageItems.length, 1);
-  assert.equal(row.packageItems[0].count, 3);
+  assert.equal(row.subtotal, 4500000, "3 x 15,000");
+  assert.equal(row.discountPercent, 20, "the 3-package tier");
+  assert.equal(row.discountAmount, 900000);
+  assert.equal(row.amount, 3600000, "the total for the whole quantity, after the discount");
   assert.equal(row.quantity, 3);
+  assert.equal(row.packageId, "single");
+  assert.deepEqual(row.packageItems, [{ id: "single", label: "1 bottle", quantity: 1, price: 1500000, count: 3 }]);
 });
 
-test("packages: the older packageId + quantity shape still works and means 'this many of that package'", async () => {
+test("packages: a bundle's size counts in the order's total ITEMS, not in its discount", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "single", quantity: 2 }));
+  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 2, paymentMethod: "pay_now" })); // 2 packages of 3 bottles
   const row = last();
-  assert.equal(row.quantity, 2);
-  assert.equal(row.amount, 3000000 - 300000);
-  assert.equal(row.unitPrice, 1500000);
+  assert.equal(row.quantity, 6, "6 bottles ship");
+  assert.equal(row.subtotal, 6000000, "2 x 30,000");
+  assert.equal(row.discountPercent, 10, "the 2-package tier: the customer set a quantity of 2");
+  assert.equal(row.amount, 5400000);
+  assert.equal(row.unitPrice, 1000000, "average per bottle BEFORE discount (as unit_price always is): 60,000 / 6");
+});
+
+test("packages: one package, no discount", async () => {
+  withPackages();
+  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 1 }));
+  assert.equal(last().discountPercent, 0);
+  assert.equal(last().amount, 3000000);
+  assert.equal(last().quantity, 3);
 });
 
 test("packages: a package saved before bundles (no quantity) is a bundle of one", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "legacy", count: 2 }] }));
-  const row = last();
-  assert.equal(row.quantity, 2);
-  assert.equal(row.packageItems[0].quantity, 1);
-  assert.equal(row.subtotal, 2400000);
+  await orderService.createOrder(db, env, order({ packageId: "legacy", quantity: 2 }));
+  assert.equal(last().quantity, 2);
+  assert.equal(last().subtotal, 2400000);
 });
 
-test("packages: unknown ids, empty selections and a missing selection are refused and write nothing", async () => {
+test("packages: an unknown package, or none at all, is refused and writes nothing", async () => {
   withPackages();
-  for (const bad of [
-    order({ items: [{ packageId: "nope", count: 1 }] }),
-    order({ items: [{ packageId: "single", count: 1 }, { packageId: "ghost", count: 1 }] }),
-    order({ items: [], packageId: undefined }),
-    order({ items: undefined, packageId: undefined }),
-  ]) {
+  for (const bad of [order({ packageId: "nope", quantity: 1 }), order({ packageId: undefined, quantity: 1 })]) {
     await assert.rejects(() => orderService.createOrder(db, env, bad), (e: unknown) => e instanceof PackageNotFoundError);
   }
   assert.equal(inserted.length, 0);
 });
 
-test("packages: counts must be whole numbers from 1, and total units may not pass the ceiling", async () => {
+test("packages: the quantity must be a whole number from 1, and total ITEMS may not pass the ceiling", async () => {
   withPackages();
-  for (const items of [
-    [{ packageId: "single", count: 0 }],
-    [{ packageId: "single", count: -2 }],
-    [{ packageId: "single", count: 1.5 }],
-    [{ packageId: "single", count: 21 }],
-    [{ packageId: "trio", count: 7 }], // 21 units
-    [{ packageId: "trio", count: 4 }, { packageId: "single", count: 9 }], // 21 units across lines
-  ]) {
-    await assert.rejects(() => orderService.createOrder(db, env, order({ items })), (e: unknown) => e instanceof InvalidQuantityError, JSON.stringify(items));
+  for (const quantity of [0, -2, 1.5, 21]) {
+    await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "single", quantity })), (e: unknown) => e instanceof InvalidQuantityError, String(quantity));
   }
+  // 7 trios = 21 bottles
+  await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "trio", quantity: 7, paymentMethod: "pay_now" })), (e: unknown) => e instanceof InvalidQuantityError);
   assert.equal(inserted.length, 0);
 });
 
-test("packages: exactly the ceiling is allowed", async () => {
+test("packages: exactly the ceiling of items is allowed", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "trio", count: 6 }, { packageId: "single", count: 2 }], paymentMethod: "pay_now", state: "Lagos" }));
-  assert.equal(last().quantity, 20);
+  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 6, paymentMethod: "pay_now" })); // 18 items
+  assert.equal(last().quantity, 18);
 });
 
-test("packages: the pay-on-delivery ceiling counts TOTAL UNITS, so 2 trios (6 units) cannot sneak under it", async () => {
+test("packages: the pay-on-delivery ceiling counts ITEMS, so 2 trios (6 bottles) cannot sneak under it", async () => {
   withPackages();
   await assert.rejects(
-    () => orderService.createOrder(db, env, order({ items: [{ packageId: "trio", count: 2 }], state: "Lagos" })),
+    () => orderService.createOrder(db, env, order({ packageId: "trio", quantity: 2, state: "Lagos" })),
     (e: unknown) => e instanceof CodNotAvailableError && e.reason === "bulk",
   );
   assert.equal(inserted.length, 0);
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "trio", count: 1 }, { packageId: "single", count: 1 }], state: "Lagos" }));
-  assert.equal(last().quantity, 4);
+  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 1, state: "Lagos" })); // 3 items
+  assert.equal(last().quantity, 3);
 });
 
 test("packages: a product WITHOUT packages cannot be ordered by package id, and still prices unit x quantity", async () => {
   stubRepos();
-  await assert.rejects(() => orderService.createOrder(db, env, order({ items: [{ packageId: "x", count: 1 }] })), (e: unknown) => e instanceof PackageNotFoundError);
+  await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "x", quantity: 1 })), (e: unknown) => e instanceof PackageNotFoundError);
   await orderService.createOrder(db, env, order({ quantity: 2 }));
   assert.equal(last().packageItems, null);
   assert.equal(last().unitPrice, 1500000);
@@ -338,7 +314,7 @@ test("tiers per product: the order is priced with the tiers looked up FOR THAT P
     askedFor = productId;
     return [{ id: 1, minQuantity: 1, discountPercent: 50, label: null, active: true, productId: 1 }] as never;
   };
-  await orderService.createOrder(db, env, order({ items: [{ packageId: "single", count: 1 }] }));
+  await orderService.createOrder(db, env, order({ packageId: "single", quantity: 1 }));
   assert.equal(askedFor, 1);
   assert.equal(last().discountPercent, 50);
   assert.equal(last().amount, 750000);
@@ -346,7 +322,7 @@ test("tiers per product: the order is priced with the tiers looked up FOR THAT P
 
 test("previewOrder (held orders) prices a package order exactly like createOrder would", async () => {
   withPackages();
-  const input = order({ items: [{ packageId: "single", count: 1 }, { packageId: "trio", count: 1 }] });
+  const input = order({ packageId: "trio", quantity: 2, paymentMethod: "pay_now" });
   const view = await orderService.previewOrder(db, env, input);
   await orderService.createOrder(db, env, input);
   const row = last();

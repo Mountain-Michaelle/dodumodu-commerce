@@ -32,69 +32,52 @@ export class PaymentMethodMismatchError extends Error {}
 
 type PackageOption = { id: string; label: string; quantity?: number; price?: number | null };
 
-/** One chosen package as it is frozen on the order (orders.package_items). */
+/** The chosen package as it is frozen on the order (orders.package_items holds it as a one-item list). */
 export type OrderLine = { id: string; label: string; quantity: number; price: number; count: number };
 
 type Selection = {
   /** null for a product without packages (priced as unit price x quantity). */
   lines: OrderLine[] | null;
-  /** Total units across every line; what COD limits and the discount tier are chosen by. */
+  /** Items in the order: the quantity itself, or (bundle size x how many) with packages. COD limits count these. */
   units: number;
-  /** Set only when exactly one package was chosen; orders.package_items is the full record. */
+  /** The quantity the customer set: how many of the package (or of the product). The discount tier follows it. */
+  count: number;
   packageId: string | null;
 };
 
 /**
- * Turns the request into what is being bought, using ONLY the product row: the browser says which
- * packages and how many of each, the server decides what a package is and what it costs. Throws the
- * same domain errors the routes already map to field messages.
- *
- * - A product with packages must be ordered by package (items, or the older packageId + quantity);
- *   its own `price` is not used.
- * - The same package listed twice is merged into one line.
- * - Units (sum of bundle quantity x count) must land between 1 and MAX_ORDER_QUANTITY.
+ * What is being bought, decided from the product row alone. A product with packages is ordered by choosing one and
+ * how many of it; its own `price` is not used. Without packages it is unit price x quantity, as before.
  */
 function resolveSelection(
   product: { price: number; packageOptions: unknown },
-  input: Pick<OrderInput, "items" | "packageId" | "quantity">,
+  input: Pick<OrderInput, "packageId" | "quantity">,
   maxQuantity: number,
 ): Selection {
   const outOfRange = () => new InvalidQuantityError(`quantity must be an integer between 1 and ${maxQuantity}`);
+  const count = input.quantity;
+  if (!Number.isInteger(count) || count < 1 || count > maxQuantity) throw outOfRange();
   const options = (product.packageOptions as PackageOption[]) ?? [];
 
   if (options.length === 0) {
-    if (input.packageId || (input.items && input.items.length > 0)) throw new PackageNotFoundError(input.packageId ?? input.items![0].packageId);
-    const quantity = input.quantity;
-    if (quantity === undefined || !Number.isInteger(quantity) || quantity < 1 || quantity > maxQuantity) throw outOfRange();
-    return { lines: null, units: quantity, packageId: null };
+    if (input.packageId) throw new PackageNotFoundError(input.packageId);
+    return { lines: null, units: count, count, packageId: null };
   }
 
-  const wanted = input.items && input.items.length > 0
-    ? input.items
-    : input.packageId
-      ? [{ packageId: input.packageId, count: input.quantity ?? 1 }]
-      : null;
-  if (!wanted) throw new PackageNotFoundError("packageId required for this product");
-
-  const counts = new Map<string, number>();
-  for (const item of wanted) {
-    if (!Number.isInteger(item.count) || item.count < 1 || item.count > maxQuantity) throw outOfRange();
-    counts.set(item.packageId, (counts.get(item.packageId) ?? 0) + item.count);
-  }
-
-  let units = 0;
-  const lines: OrderLine[] = [];
-  for (const [id, count] of counts) {
-    const option = options.find((o) => o.id === id);
-    if (!option) throw new PackageNotFoundError(id);
-    // A package saved before bundles existed has no quantity (a bundle of one) and may have no price
-    // of its own (it then costs the product price).
-    const bundle = Number.isInteger(option.quantity) && (option.quantity as number) >= 1 ? (option.quantity as number) : 1;
-    lines.push({ id, label: option.label, quantity: bundle, price: option.price ?? product.price, count });
-    units += bundle * count;
-  }
-  if (units < 1 || units > maxQuantity) throw outOfRange();
-  return { lines, units, packageId: lines.length === 1 ? lines[0].id : null };
+  if (!input.packageId) throw new PackageNotFoundError("packageId required for this product");
+  const option = options.find((o) => o.id === input.packageId);
+  if (!option) throw new PackageNotFoundError(input.packageId);
+  // A package saved before bundles existed has no quantity (a bundle of one) and may have no price of its own
+  // (it then costs the product price).
+  const bundle = Number.isInteger(option.quantity) && (option.quantity as number) >= 1 ? (option.quantity as number) : 1;
+  const units = bundle * count;
+  if (units > maxQuantity) throw outOfRange();
+  return {
+    lines: [{ id: option.id, label: option.label, quantity: bundle, price: option.price ?? product.price, count }],
+    units,
+    count,
+    packageId: option.id,
+  };
 }
 
 /** The money for a resolved selection. Every figure here is server-computed; none comes from the request. */
@@ -103,9 +86,8 @@ function priceSelection(product: { price: number }, selection: Selection, tiers:
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(product.price, selection.units, tiers);
     return { unitPrice, subtotal, discountPercent, discountAmount, amount };
   }
-  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines, tiers);
-  // A bundle has no single unit price; this is the average per unit, kept so exports and old readers
-  // still have a number. The lines in package_items are the real record.
+  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines[0], selection.count, tiers);
+  // Kept so exports and older readers still have a per-item number (the average); the package in package_items is the record.
   return { unitPrice: Math.round(subtotal / selection.units), subtotal, discountPercent, discountAmount, amount };
 }
 

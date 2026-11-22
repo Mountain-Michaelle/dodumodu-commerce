@@ -11,11 +11,11 @@ export type PriceBreakdown = {
 
 type Tier = Pick<DiscountTierRow, "minQuantity" | "discountPercent" | "active">;
 
-/** One chosen package: its bundle `price` (kobo), the `quantity` of units inside it, and how many bundles. */
-export type PackageLine = { price: number; quantity: number; count: number };
+/** The package chosen: its price (kobo) for ONE package. How many of it is bought is the order's quantity. */
+export type PackageSpec = { price: number };
 
 export type PackageBreakdown = {
-  units: number; // total units across every line: this is what the discount tier is chosen by
+  count: number; // how many of the package: this is what the discount tier is chosen by
   subtotal: number;
   discountPercent: number;
   discountAmount: number;
@@ -50,21 +50,15 @@ export const discountService = {
   },
 
   /**
-   * Packages. subtotal = sum of (bundle price x bundles); units = sum of (units per bundle x bundles).
-   * The tier is chosen by TOTAL UNITS and its percent is taken off the whole subtotal, so picking
-   * several packages is the same sum as picking one big one: there is no per-package discount to
-   * disagree with the order-level one. Same integer kobo arithmetic and rounding as
-   * computePriceBreakdown, and mirrored line for line by computePackageBreakdown in pricing.js.
+   * A package, bought `count` times. subtotal = price x count, and the tier is chosen by `count` (the quantity the
+   * customer sees and sets), so "Buy 3, save 20%" means three of the chosen package. The percent comes off the
+   * whole subtotal and the total is the sum for the whole quantity. Same integer kobo arithmetic and rounding as
+   * computePriceBreakdown, mirrored by computePackageBreakdown in pricing.js.
    */
-  computePackageBreakdown(lines: PackageLine[], tiers: Tier[]): PackageBreakdown {
-    let units = 0;
-    let subtotal = 0;
-    for (const line of lines) {
-      units += line.quantity * line.count;
-      subtotal += line.price * line.count;
-    }
-    const discountPercent = this.resolveDiscountPercent(units, tiers);
+  computePackageBreakdown(pkg: PackageSpec, count: number, tiers: Tier[]): PackageBreakdown {
+    const subtotal = pkg.price * count;
+    const discountPercent = this.resolveDiscountPercent(count, tiers);
     const discountAmount = Math.round((subtotal * discountPercent) / 100);
-    return { units, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
+    return { count, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
   },
 };

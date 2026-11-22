@@ -2,8 +2,7 @@
 // this file turns it into elements. pricing.js supplies the numbers; this
 // file only lays them out.
 import {
-  computePriceBreakdown, computePackageBreakdown, bundleQuantity, formatNaira, formatTierSummary, getNextTierNudge,
-  resolveDiscountTier, unitsToNextTier,
+  computePriceBreakdown, computePackageBreakdown, formatNaira, getNextTierNudge, resolveDiscountTier,
 } from "./pricing.js";
 import { srcsetFor, imageUrl, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS, intrinsicWidthFor } from "./imageUrls.js";
 
@@ -192,95 +191,20 @@ export function renderDeliveryOptions(selectEl, options) {
 }
 
 // ---- Package list -----------------------------------------------------------
-// One row per package: a check box, the name, what is in it, and the price LAST. Ticking a row reveals
-// a small -/+ for how many of that package. The list is built once; syncPackageList() then updates it
-// in place from the selection, so a tap never rebuilds the DOM (no flicker, focus stays where it is).
-// Text is escaped on the way in and wraps instead of overflowing: names are free text from the admin.
-export function renderPackageList(container, packages, fallbackPrice = 0) {
-  container.innerHTML = packages.map((pkg) => {
-    const units = bundleQuantity(pkg);
-    const meta = units === 1 ? "1 item" : `${units} items in this package`;
-    return `
-      <div class="package-option" data-package-id="${escapeHtml(pkg.id)}" data-selected="false">
-        <label class="package-main">
-          <input class="package-check" type="checkbox" value="${escapeHtml(pkg.id)}">
-          <span class="package-box" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
-          <span class="package-text">
-            <span class="package-name">${escapeHtml(pkg.label)}</span>
-            <span class="package-meta">${meta}</span>
-          </span>
-          <span class="package-price">${formatNaira(pkg.price ?? fallbackPrice)}</span>
-        </label>
-        <div class="package-count" hidden>
-          <span class="package-count-label">How many?</span>
-          <span class="package-stepper">
-            <button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Fewer of ${escapeHtml(pkg.label)}">&minus;</button>
-            <output class="package-count-value" aria-live="polite">1</output>
-            <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="More of ${escapeHtml(pkg.label)}">+</button>
-          </span>
-        </div>
-      </div>`;
-  }).join("");
-}
-
-// Paints the selection onto the existing rows. `canAdd(id)` says whether one more of that package would
-// still fit under the order ceiling, so + and unticked rows are disabled rather than silently refused.
-export function syncPackageList(container, selection, canAdd) {
-  for (const row of container.querySelectorAll(".package-option")) {
-    const id = row.dataset.packageId;
-    const count = selection.get(id) || 0;
-    const selected = count > 0;
-    row.dataset.selected = selected ? "true" : "false";
-    const check = row.querySelector(".package-check");
-    check.checked = selected;
-    check.disabled = !selected && !canAdd(id);
-    const counter = row.querySelector(".package-count");
-    counter.hidden = !selected;
-    row.querySelector(".package-count-value").textContent = String(count || 1);
-    row.querySelector("[data-action='decrement']").disabled = count <= 1;
-    row.querySelector("[data-action='increment']").disabled = !canAdd(id);
-  }
-}
-
-// What the customer is about to pay, line by line. Everything comes from computePackageBreakdown, the
-// mirror of the server's formula; the server still recomputes every figure when the order is placed.
-export function renderPackageBreakdown(container, lines, tiers) {
-  if (!lines.length) {
-    container.innerHTML = '<div class="price-breakdown-empty">Choose a package to see your price.</div>';
-    return null;
-  }
-  const breakdown = computePackageBreakdown(lines, tiers);
-  const rows = lines.map((line) => `
-    <div class="price-breakdown-row package-line">
-      <span class="package-line-name">${escapeHtml(line.label)}${line.count > 1 ? ` &times; ${line.count}` : ""}</span>
-      <span class="package-line-amount">${formatNaira(line.price * line.count)}</span>
-    </div>`);
-
-  rows.push(`<div class="price-breakdown-row"><span>Items</span><span>${breakdown.units}</span></div>`);
-  if (breakdown.discountPercent > 0) {
-    rows.push(`<div class="price-breakdown-row"><span>Subtotal</span><span>${formatNaira(breakdown.subtotal)}</span></div>`);
-    rows.push(`
-      <div class="price-breakdown-row price-breakdown-discount">
-        <span>Discount (${breakdown.discountPercent}%)</span>
-        <span>&minus;${formatNaira(breakdown.discountAmount)}</span>
-      </div>`);
-  }
-  rows.push(`
-    <div class="price-breakdown-row" data-emphasis="true">
-      <span>Total</span><span>${formatNaira(breakdown.amount)}</span>
-    </div>`);
-  if (breakdown.discountAmount > 0) {
-    rows.push(`<div class="price-breakdown-saved">You saved ${formatNaira(breakdown.discountAmount)}</div>`);
-  }
-  const next = unitsToNextTier(breakdown.units, tiers);
-  if (next) {
-    rows.push(`<div class="tier-nudge"><svg class="icon"><use href="#icon-check"></use></svg> Add ${next.needed} more item${next.needed === 1 ? "" : "s"} to unlock ${next.percent}% off</div>`);
-  }
-  const tierSummary = formatTierSummary(tiers);
-  if (tierSummary) rows.push(`<div class="tier-summary">${escapeHtml(tierSummary)}</div>`);
-
-  container.innerHTML = rows.join("");
-  return breakdown;
+// One radio per package: the dot, the name, and the price LAST. Nothing is chosen until the customer chooses, so
+// the form's own "Choose a package" check and its focus-the-first-problem behaviour apply unchanged. The input
+// is a real radio (keyboard, screen reader, form value); the dot beside it is what is drawn. Names are free text
+// from the admin, so they are escaped here and wrap in CSS instead of pushing the price off the card.
+export function renderPackageSelector(container, fieldEl, packages, fallbackPrice = 0) {
+  if (!container || !fieldEl) return;
+  fieldEl.classList.toggle("field--hidden", packages.length === 0);
+  container.innerHTML = packages.map((pkg) => `
+    <label class="package-option">
+      <input class="package-radio" type="radio" name="packageId" value="${escapeHtml(pkg.id)}">
+      <span class="package-dot" aria-hidden="true"></span>
+      <span class="package-name">${escapeHtml(pkg.label)}</span>
+      <span class="package-price">${formatNaira(pkg.price ?? fallbackPrice)}</span>
+    </label>`).join("");
 }
 
 export function renderQuantityStepper(container, quantity, maxOrderQuantity, onChange) {
@@ -307,81 +231,64 @@ export function renderQuantityStepper(container, quantity, maxOrderQuantity, onC
   };
 }
 
-export function renderLivePrice(container, unitPrice, quantity, tiers) {
+// The card the customer reads their price in. Its Total is the sum for the WHOLE quantity, after the discount: the
+// rows above it show how that sum is reached. For a package: the package (with its quantity) and what that comes to,
+// the quantity, the discount, then the unit price as a calculation. Without packages: unit price x quantity, as before.
+// It ends with the saving as a badge and every configured discount with the one in force marked, so the customer can
+// see what a different quantity is worth before choosing it.
+export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg = null) {
   if (!container) return null;
-  const breakdown = computePriceBreakdown(unitPrice, quantity, tiers);
-  const activeTier = breakdown.discountPercent > 0 ? resolveDiscountTier(quantity, tiers) : null;
+  const breakdown = pkg ? computePackageBreakdown(pkg, quantity, tiers) : computePriceBreakdown(unitPrice, quantity, tiers);
+  const units = quantity;
+  const row = (label, value) => `<div class="price-breakdown-row"><span>${label}</span><span>${value}</span></div>`;
 
-  const parts = [
-    `<span class="quantity-price-total">${formatNaira(breakdown.amount)}</span>`,
-    `<span class="quantity-price-each">${formatNaira(breakdown.unitPrice)} &times; ${breakdown.quantity}</span>`,
-  ];
-
-  if (breakdown.discountPercent > 0) {
-    parts.push(`
-      <span class="quantity-price-badge" data-role="discount">
-        ${breakdown.discountPercent}% off &middot; save ${formatNaira(breakdown.discountAmount)}
-      </span>
-    `);
-  }
-
-  const labelledTiers = tiers
-    .filter((t) => t.discountPercent > 0 && t.label)
-    .sort((a, b) => a.minQuantity - b.minQuantity);
-
-  if (labelledTiers.length) {
-    parts.push(`<span class="quantity-price-ladder-title">Every discount</span>`);
-    parts.push(`
-      <ul class="quantity-price-ladder">
-        ${labelledTiers.map((t) => {
-          const isActive = t === activeTier;
-          return `<li class="quantity-price-tier" data-active="${isActive}"${isActive ? ' aria-current="true"' : ""}>` +
-            `<span>${escapeHtml(t.label)}</span><span>${t.discountPercent}%</span></li>`;
-        }).join("")}
-      </ul>
-    `);
-  }
-
-  container.innerHTML = parts.join("");
-  return breakdown;
-}
-
-export function renderPriceBreakdown(container, unitPrice, quantity, tiers) {
-  const breakdown = computePriceBreakdown(unitPrice, quantity, tiers);
-  const nudge = getNextTierNudge(quantity, tiers);
-  const tierSummary = formatTierSummary(tiers);
-
-  const rows = [
-    `<div class="price-breakdown-row"><span>Unit price</span><span>${formatNaira(breakdown.unitPrice)}</span></div>`,
-    `<div class="price-breakdown-row"><span>Quantity</span><span>${breakdown.quantity}</span></div>`,
-    `<div class="price-breakdown-row"><span>Subtotal</span><span>${formatNaira(breakdown.subtotal)}</span></div>`,
-  ];
+  const rows = pkg
+    ? [
+      `<div class="price-breakdown-row"><span class="package-line-name">${escapeHtml(pkg.label)}${quantity > 1 ? ` &times; ${quantity}` : ""}</span>` +
+        `<span class="package-line-amount">${formatNaira(breakdown.subtotal)}</span></div>`,
+      row("Quantity", units),
+    ]
+    : [row("Unit price", formatNaira(breakdown.unitPrice)), row("Quantity", units), row("Subtotal", formatNaira(breakdown.subtotal))];
 
   if (breakdown.discountPercent > 0) {
     rows.push(`
       <div class="price-breakdown-row price-breakdown-discount">
         <span>Discount (${breakdown.discountPercent}%)</span>
         <span>&minus;${formatNaira(breakdown.discountAmount)}</span>
-      </div>
-    `);
+      </div>`);
   }
+
+  if (pkg) rows.push(row("Unit price", `${formatNaira(pkg.price)} &times; ${quantity}`));
 
   rows.push(`
     <div class="price-breakdown-row" data-emphasis="true">
       <span>Total</span><span>${formatNaira(breakdown.amount)}</span>
-    </div>
-  `);
+    </div>`);
 
-  if (breakdown.discountAmount > 0) {
-    rows.push(`<div class="price-breakdown-saved">You saved ${formatNaira(breakdown.discountAmount)}</div>`);
+  // Appears the moment a discount tier applies.
+  if (breakdown.discountPercent > 0) {
+    rows.push(`<span class="price-breakdown-badge">${breakdown.discountPercent}% off &middot; save ${formatNaira(breakdown.discountAmount)}</span>`);
   }
 
+  const nudge = getNextTierNudge(units, tiers);
   if (nudge) {
     rows.push(`<div class="tier-nudge"><svg class="icon"><use href="#icon-check"></use></svg> ${escapeHtml(nudge)}</div>`);
   }
 
-  if (tierSummary) {
-    rows.push(`<div class="tier-summary">${escapeHtml(tierSummary)}</div>`);
+  const labelledTiers = tiers
+    .filter((t) => t.discountPercent > 0 && t.label)
+    .sort((a, b) => a.minQuantity - b.minQuantity);
+  if (labelledTiers.length) {
+    const activeTier = breakdown.discountPercent > 0 ? resolveDiscountTier(units, tiers) : null;
+    rows.push(`<span class="price-breakdown-ladder-title">Every discount</span>`);
+    rows.push(`
+      <ul class="price-breakdown-ladder">
+        ${labelledTiers.map((t) => {
+          const isActive = t === activeTier;
+          return `<li class="price-breakdown-tier" data-active="${isActive}"${isActive ? ' aria-current="true"' : ""}>` +
+            `<span>${escapeHtml(t.label)}</span><span>${t.discountPercent}%</span></li>`;
+        }).join("")}
+      </ul>`);
   }
 
   container.innerHTML = rows.join("");

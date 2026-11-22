@@ -92,10 +92,10 @@
 <p>{{ORDER_INTRO}}</p>
 </div>
 <form id="order-form" class="order-form" novalidate aria-label="Checkout Form">
-<div class="field field--hidden" id="package-field" data-field="packages">
+<div class="field field--hidden" id="package-field" data-field="packageId">
 <fieldset>
-<legend id="package-legend">Choose your package</legend>
-<div id="package-list" class="package-list" role="group" aria-labelledby="package-legend"></div>
+<legend id="package-legend">Package</legend>
+<div id="package-list" class="package-list" role="radiogroup" aria-labelledby="package-legend"></div>
 </fieldset>
 <div class="field-error"></div>
 </div>
@@ -107,7 +107,6 @@
 <input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required aria-label="Item quantity">
 <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity"><span aria-hidden="true">+</span></button>
 </div>
-<div class="quantity-price" id="quantity-price" role="group" aria-label="Price for the selected quantity"></div>
 </div>
 <div class="field-error"></div>
 </div>

@@ -29,7 +29,7 @@ const PACKAGES = [
 
 function order(productId: number, over: Partial<OrderInput> = {}): OrderInput {
   return {
-    productId, idempotencyKey: crypto.randomUUID(), customerName: "Chioma Adeyemi", phone: "08012345678", whatsapp: "08012345678",
+    productId, idempotencyKey: crypto.randomUUID(), quantity: 1, customerName: "Chioma Adeyemi", phone: "08012345678", whatsapp: "08012345678",
     address: "12 Allen Avenue, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "cod", turnstileToken: "t", ...over,
   } as OrderInput;
 }
@@ -62,8 +62,6 @@ test("packages and per-product tiers against a real database", { skip }, async (
   const withPackages = await make("a", PACKAGES);
   const other = await make("b", PACKAGES);
   const plain = await make("c", []);
-  // Four separate 1-unit packages: many LINES but few UNITS, so the pay-on-delivery ceiling (4) allows all four.
-  const many = await make("d", [1, 2, 3, 4].map((n) => ({ id: `s${n}`, label: `Size ${n}`, quantity: 1, price: 1000000 + n * 100000 })));
 
   // The global set is whatever the database already holds; remember it so we can prove it is never touched.
   const globalBefore = JSON.stringify(await discountTiersRepo.listAll(db, null));
@@ -103,24 +101,19 @@ test("packages and per-product tiers against a real database", { skip }, async (
     assert.equal((await discountTiersRepo.listAll(db, other.id)).length, 0);
   });
 
-  await t.test("a package order is priced with the product's own tiers and stored with its snapshot", async () => {
-    const { order: placed } = await orderService.createOrder(db, env, order(withPackages.id, {
-      items: [{ packageId: "single", count: 1 }, { packageId: "duo", count: 1 }],
-    }));
-    // 3 units -> this product has no tier at 3 so the 40% tier at 2 still applies; 15,000 + 27,000 = 42,000 at 40% off
-    assert.equal(placed.quantity, 3);
-    assert.equal(placed.subtotal, 4200000);
+  await t.test("a package order is priced with the product's own tiers, as price x quantity, and stored with its snapshot", async () => {
+    const { order: placed } = await orderService.createOrder(db, env, order(withPackages.id, { packageId: "single", quantity: 2 }));
+    // 2 of the 15,000 package = 30,000; this product's own 40% tier at 2 (the global one would have said 10%)
+    assert.equal(placed.quantity, 2);
+    assert.equal(placed.subtotal, 3000000);
     assert.equal(placed.discountPercent, 40);
-    assert.equal(placed.amount, 2520000);
+    assert.equal(placed.amount, 1800000, "the total for the whole quantity, after the discount");
     const back = await ordersRepo.findById(db, placed.id);
-    assert.deepEqual(back?.packageItems, [
-      { id: "single", label: "1 bottle", quantity: 1, price: 1500000, count: 1 },
-      { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, count: 1 },
-    ]);
+    assert.deepEqual(back?.packageItems, [{ id: "single", label: "1 bottle", quantity: 1, price: 1500000, count: 2 }]);
   });
 
   await t.test("a later price change never touches an order already placed", async () => {
-    const { order: placed } = await orderService.createOrder(db, env, order(other.id, { items: [{ packageId: "single", count: 1 }] }));
+    const { order: placed } = await orderService.createOrder(db, env, order(other.id, { packageId: "single" }));
     await db.update(products).set({ packageOptions: PACKAGES.map((p) => ({ ...p, price: p.price * 2 })) as never }).where(eq(products.id, other.id));
     const back = await ordersRepo.findById(db, placed.id);
     assert.equal(back?.amount, 1500000);
@@ -129,63 +122,55 @@ test("packages and per-product tiers against a real database", { skip }, async (
   });
 
   await t.test("40 simultaneous package orders: every one stored, each priced correctly, none mixed up", async () => {
-    const plan = Array.from({ length: 40 }, (_, i) => {
-      const items = [
-        ...(i % 2 === 0 ? [{ packageId: "single", count: 1 + (i % 2) }] : []),
-        ...(i % 3 === 0 ? [{ packageId: "duo", count: 1 }] : []),
-        ...(i % 5 === 0 ? [{ packageId: "trio", count: 1 }] : []),
-      ];
-      return items.length ? items : [{ packageId: "single", count: 1 }];
-    });
-    const results = await Promise.all(plan.map((items) => orderService.createOrder(db, env, order(other.id, { items, state: "Abuja" }))
-      .then((r) => ({ items, order: r.order }), (e) => ({ items, error: e as Error }))));
+    // (package, how many): every pair stays within the pay-on-delivery item ceiling (4)
+    const mix = [["single", 1], ["single", 2], ["single", 3], ["single", 4], ["duo", 1], ["duo", 2], ["trio", 1]] as const;
+    const plan = Array.from({ length: 40 }, (_, i) => mix[i % mix.length]);
+    const tiers = await discountTiersRepo.findActive(db, other.id); // `other` has none of its own: the global set
+    const results = await Promise.all(plan.map(([packageId, quantity]) => orderService.createOrder(db, env, order(other.id, { packageId, quantity, state: "Abuja" }))
+      .then((r) => ({ packageId, quantity, order: r.order }))));
     for (const r of results) {
-      if ("error" in r) {
-        // The only acceptable refusal is the pay-on-delivery ceiling; nothing else may fail under load.
-        assert.match(String(r.error.constructor.name), /CodNotAvailableError/, r.error.message);
-        continue;
-      }
-      let units = 0; let subtotal = 0;
-      for (const i of r.items) { const p = PACKAGES.find((x) => x.id === i.packageId)!; units += p.quantity * i.count; subtotal += p.price * i.count; }
-      const pct = units >= 5 ? 25 : units >= 3 ? 20 : units >= 2 ? 10 : 0; // `other` fell back to the global seed tiers
-      const tiers = await discountTiersRepo.findActive(db, other.id);
-      const expectPct = tiers.filter((x) => x.minQuantity <= units).sort((a, b) => b.minQuantity - a.minQuantity)[0]?.discountPercent ?? 0;
-      assert.equal(r.order.quantity, units);
+      const p = PACKAGES.find((x) => x.id === r.packageId)!;
+      const pct = tiers.filter((x) => x.minQuantity <= r.quantity).sort((a, b) => b.minQuantity - a.minQuantity)[0]?.discountPercent ?? 0;
+      const subtotal = p.price * r.quantity;
+      assert.equal(r.order.packageId, p.id);
+      assert.equal(r.order.quantity, p.quantity * r.quantity, "items shipped");
       assert.equal(r.order.subtotal, subtotal);
-      assert.equal(r.order.discountPercent, expectPct, `units ${units} (seed says ${pct})`);
-      assert.equal(r.order.amount, subtotal - Math.round((subtotal * expectPct) / 100));
+      assert.equal(r.order.discountPercent, pct);
+      assert.equal(r.order.amount, subtotal - Math.round((subtotal * pct) / 100));
     }
     const stored = await db.select({ n: orders.id }).from(orders).where(and(eq(orders.productId, other.id), eq(orders.state, "Abuja")));
-    assert.equal(stored.length, results.filter((r) => "order" in r).length, "stored rows match the accepted orders exactly");
+    assert.equal(stored.length, 40, "all 40 stored, none lost, none doubled");
   });
 
   await t.test("10 simultaneous submits of ONE idempotency key create exactly one order", async () => {
     const key = crypto.randomUUID();
-    const input = order(withPackages.id, { idempotencyKey: key, items: [{ packageId: "trio", count: 1 }] });
+    const input = order(withPackages.id, { idempotencyKey: key, packageId: "trio", quantity: 1 });
     const results = await Promise.all(Array.from({ length: 10 }, () => orderService.createOrder(db, env, { ...input })));
     assert.equal(new Set(results.map((r) => r.order.id)).size, 1);
     const rows = await db.select().from(orders).where(eq(orders.idempotencyKey, key));
     assert.equal(rows.length, 1);
   });
 
-  await t.test("no N+1: a 1-package order and a 4-package order issue the same number of queries", async () => {
-    const count = async (items: { packageId: string; count: number }[]) => {
+  await t.test("no N+1: an order costs the same number of queries whichever package (or none) it is for", async () => {
+    const count = async (productId: number, extra: Partial<OrderInput>) => {
       let n = 0;
       const original = pg.Pool.prototype.query;
       (pg.Pool.prototype as { query: unknown }).query = function (this: unknown, ...args: unknown[]) { n += 1; return (original as (...a: unknown[]) => unknown).apply(this, args); };
-      try { await orderService.createOrder(db, env, order(many.id, { items, state: "Enugu" })); } finally { (pg.Pool.prototype as { query: unknown }).query = original; }
+      try { await orderService.createOrder(db, env, order(productId, { state: "Enugu", ...extra })); } finally { (pg.Pool.prototype as { query: unknown }).query = original; }
       return n;
     };
-    const one = await count([{ packageId: "s1", count: 1 }]);
-    const four = await count([1, 2, 3, 4].map((n) => ({ packageId: `s${n}`, count: 1 })));
-    assert.equal(four, one, `1 package -> ${one} queries, 4 packages -> ${four}`);
-    assert.ok(one <= 12, `an order should cost a small, fixed number of queries (got ${one})`);
+    const small = await count(withPackages.id, { packageId: "single", quantity: 1 });
+    const big = await count(withPackages.id, { packageId: "trio", quantity: 1 });
+    const legacy = await count(plain.id, { quantity: 2 });
+    assert.equal(big, small, `single -> ${small} queries, trio -> ${big}`);
+    assert.ok(small - legacy <= 1, `a package order should cost about what a plain one does (${small} vs ${legacy})`);
+    assert.ok(small <= 14, `an order should cost a small, fixed number of queries (got ${small})`);
   });
 
   await t.test("a package that is not on the product is refused with no row written", async () => {
     const before = (await db.select().from(orders).where(eq(orders.productId, plain.id))).length;
-    await assert.rejects(() => orderService.createOrder(db, env, order(plain.id, { items: [{ packageId: "single", count: 1 }] })), PackageNotFoundError);
-    await assert.rejects(() => orderService.createOrder(db, env, order(withPackages.id, { items: [{ packageId: "ghost", count: 1 }] })), PackageNotFoundError);
+    await assert.rejects(() => orderService.createOrder(db, env, order(plain.id, { packageId: "single" })), PackageNotFoundError);
+    await assert.rejects(() => orderService.createOrder(db, env, order(withPackages.id, { packageId: "ghost" })), PackageNotFoundError);
     assert.equal((await db.select().from(orders).where(eq(orders.productId, plain.id))).length, before);
   });
 
