@@ -48,3 +48,13 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
    - `csp-violation` records: `ourPolicy: true` is this page's policy; `false` is somebody else's.
    - `iframe-added` (`sandbox`, `parent`) and `resource` records for the font URL and challenge frames.
 3. Repeat in a Guest/Incognito window with extensions off. If the problem disappears, an extension is involved.
+
+## Order submit: verify first (current behaviour)
+
+- Tapping "Place order" never records an order before the human check passes. The form shows "Please wait: completing the human verification…" and the check starts (once) if it has not already. If Cloudflare needs a tap, the box appears under the message.
+- When the token arrives, ONE order is sent with that token, then the thank-you page opens.
+- If the check does not finish within 45 s the customer sees "The human verification did not finish…", nothing is recorded, details stay in the form, and the next tap retries with the same idempotency key.
+- The idempotency key lives in sessionStorage, so a reload in the same tab reuses it: no duplicate order. A new tab gets a new key.
+- Turnstile restarts itself at most once after expiry (`AUTO_RESTARTS = 1`); further draws need a customer interaction.
+- If the site key is missing or invalid (config error) the order is sent without a token and flagged unverified server-side, so a setup mistake never costs sales.
+- The server remains fail-open for scripted callers; enforcing tokens server-side is a separate decision.

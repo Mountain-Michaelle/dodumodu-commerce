@@ -67,12 +67,12 @@ after(async () => { await browser?.close(); server?.close(); });
 
 // The stand-in for api.js / the challenge frame: a real cross-origin iframe (https://challenges.cloudflare.com/frame) that the page's
 // frame-src must allow; solving posts nothing to the page (Turnstile hands the token to its callback).
-const CF_API = `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);setTimeout(function(){c.callback('tok-'+Math.random())},500);return 'w1'},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
+const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);setTimeout(function(){c.callback('tok-'+Math.random())},${delay});return 'w1'},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
 
-async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, tweak } = {}) {
+async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, tweak } = {}) {
   const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
   const page = await ctx.newPage();
-  const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [] };
+  const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
   page.on("console", (m) => log.console.push({ type: m.type(), text: m.text(), url: m.location().url }));
   page.on("pageerror", (e) => log.console.push({ type: "pageerror", text: e.message }));
   page.on("crash", () => { log.crashed = true; });
@@ -90,8 +90,8 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   });
   await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
-    : rt.fulfill({ contentType: "text/javascript", body: CF_API })));
-  await page.route("**/create-order", (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); rt.fulfill({ status: orderStatus, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : { error: "Busy" }) }); });
+    : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
+  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : { error: "Busy" }) }); });
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
   if (tweak) await tweak(page);
   await page.goto(`${base}/serum-two`);
@@ -245,5 +245,39 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await page.waitForFunction(() => document.querySelector("[data-stick]").classList.contains("is-on"), null, { timeout: 5000 });
   assert.deepEqual(await violations(), []);
   assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("verify first: an early tap waits for the human check, records nothing until it passes, then one order and the thank-you page", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 2500 });
+  await fillForm(page);
+  await page.click("button[type=submit]"); // tapped long before the check can have finished
+  await page.waitForFunction(() => /completing the human verification/i.test(document.querySelector(".form-status").textContent), null, { timeout: 4000 });
+  assert.equal(await page.$eval(".submit-button", (b) => b.disabled), true, "the button shows it is working");
+  await page.waitForTimeout(1500);
+  assert.equal(log.posts.length, 0, "nothing is sent, so nothing is recorded, while the check is running");
+  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  assert.equal(log.posts.length, 1, "exactly one order");
+  assert.match(log.posts[0].turnstileToken, /^tok-/, "sent with the verified token");
+  await ctx.close();
+});
+
+test("a reload while the order is in flight cannot create a second order: the same key is reused", async () => {
+  const { ctx, page, log } = await open({ orderDelay: 1500 });
+  await fillForm(page);
+  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => document.querySelector(".form-status").textContent.includes("Placing"), null, { timeout: 4000 });
+  await page.waitForTimeout(200);
+  assert.equal(log.posts.length, 1, "the order reached the server (recorded)");
+  await page.reload(); // the customer reloads before any answer came back
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await fillForm(page);
+  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  assert.equal(log.posts.length, 2, "the page did send again after the reload...");
+  assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
+  assert.equal(log.orders.size, 1, "so the server holds exactly one order");
   await ctx.close();
 });

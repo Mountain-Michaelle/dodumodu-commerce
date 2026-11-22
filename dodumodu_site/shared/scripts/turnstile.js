@@ -30,7 +30,7 @@
 //    the iframe's memory and CPU go back to the page, and it is drawn again only when a fresh token is needed;
 //  - a fresh token is needed only when the customer interacts with the form (or taps Place order) and the one they have
 //    is missing or expired: the interaction wakes the check, nothing else does (no timer, no online/visibility listener);
-//  - automatic restarts after an error, a timeout or an expiry are limited to AUTO_RESTARTS (2) in a row; after that the
+//  - automatic restarts after an error, a timeout or an expiry are limited to AUTO_RESTARTS (1) in a row; after that the
 //    check goes quiet until the next real interaction, which gives it a fresh allowance of 2.
 //  - on EVERY device (no special low-end mode) it waits for a pause in typing, and leaves a gap between loading
 //    Cloudflare's script and drawing the widget, so the two heavy steps never land together or between keystrokes.
@@ -60,21 +60,17 @@ let interacted = false; // the customer was shown the tap box, so a failure afte
 let restartTimer = null;
 let tapRestart = false; // a whole round of waiting failed: the next tap on Place order starts the solve over
 let watchdog = null;
-let tokenListeners = [];
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
 let lastField = null; // the field the customer was last in, to give focus back to it
 let urgent = false; // an order is waiting on the check: do not wait for a pause in typing (see relax)
-let holds = 0; // submissions that are in flight and have asked for urgency (holdUrgent)
-let urgentTimer = null;
-const URGENT_MAX_MS = 60_000; // a recorded order may keep the check urgent while it waits for its token, but not forever
 let deferred = [];
-let autoLeft = 2; // automatic restarts still allowed before the check goes quiet (see AUTO_RESTARTS)
+let autoLeft = 1; // automatic restarts still allowed before the check goes quiet (see AUTO_RESTARTS)
 let dormant = false;
 let lastWake = 0;
 let wakePending = false;
 let draws = 0; // widgets drawn in this visit // quiet: out of automatic restarts, waiting for the next real interaction
 
-const AUTO_RESTARTS = 2;
+const AUTO_RESTARTS = 1;
 const WAKE_GAP_MS = 30_000; // typing wakes a quiet check at most this often
 const MAX_WAKE_DRAWS = 4; // widgets drawn in one visit, beyond which only a tap on Place order starts another
 const QUIET_MS = 1200;
@@ -127,30 +123,15 @@ function goUrgent() {
 }
 
 /**
- * Back to normal (deferred) scheduling once nothing needs the check in a hurry. Urgent stays on while a submission is in
- * flight (holds), while someone is parked on the token (waiters), and while a recorded order still waits for its late token
- * (tokenListeners; capped at URGENT_MAX_MS). tokenForSubmit() returning "" is NOT a boundary: the check carries on in the
- * background and the order completes through the late-token path. Called at every boundary: token, failure, reset, a
- * waiter timing out, a listener cancelled, a submission finished.
+ * Urgent means "someone is waiting on the check: do not wait for a pause in typing". It starts when Place order asks for the
+ * token (ensureToken) and ends here, at every boundary: a token, a failure, a reset, a waiter timing out, and the end of the
+ * submission (endUrgent). It never stays on past the attempt that needed it, and never ends while someone is still parked
+ * on the token.
  */
 function relax() {
-  if (holds || waiters.length) return;
-  if (tokenListeners.length) {
-    if (!urgentTimer) urgentTimer = setTimeout(() => { urgentTimer = null; if (!holds && !waiters.length) urgent = false; }, URGENT_MAX_MS);
-    return;
-  }
-  urgent = false;
-  clearTimeout(urgentTimer);
-  urgentTimer = null;
+  if (!waiters.length) urgent = false;
 }
-
-/** A submission that needs the check promptly calls this when it starts and the returned function when it is over (any outcome). */
-export function holdUrgent() {
-  holds += 1;
-  goUrgent();
-  let done = false;
-  return () => { if (done) return; done = true; holds -= 1; relax(); };
-}
+export const endUrgent = relax;
 
 /** Cloudflare's frame can take keyboard focus when it is drawn. Give it back to the field the customer was typing in,
  *  unless they deliberately tapped the box. Watches only for a few seconds after the widget is drawn. */
@@ -286,9 +267,6 @@ function renderWidget() {
       restartTimer = null;
       showBox(false);
       settle(null);
-      const list = tokenListeners;
-      tokenListeners = [];
-      for (const fn of list) { try { fn(token); } catch { /* a listener must never break the solve */ } }
       relax();
       setTimeout(() => { if (tokenIsFresh()) removeWidget(); }, 0); // out of Cloudflare's callback first, then free the iframe
     },
@@ -421,16 +399,6 @@ export function armTurnstile(formEl) {
 /** True when this build has a bot check at all (a site key is configured). */
 export const checkConfigured = () => turnstileConfigured();
 
-/** The token if one is ready, else "". Starts the check if it has not started, but NEVER waits for a script that has not
- *  loaded: Place order must not hang on it. With the check already running, waits at most `ms` for it. */
-export function tokenForSubmit(ms) {
-  if (!turnstileConfigured()) return Promise.resolve("");
-  if (tokenIsFresh()) return Promise.resolve(inputEl()?.value || "");
-  if (state === "idle" || state === "failed") { refill(); arm(); goUrgent(); return Promise.resolve(""); }
-  goUrgent();
-  return ensureToken(ms).then(() => inputEl()?.value || "", () => "");
-}
-
 /**
  * Resolves when a fresh, unspent token is in the form; rejects if there is none after WAIT_MS or the challenge cannot
  * load. Normally the token has been there for a while and this returns at once.
@@ -480,16 +448,12 @@ export function checkFailed() {
 }
 
 /**
- * Calls `fn(token)` once, the next time a token arrives, even if nobody is waiting at that moment. Used to finish an
- * order that was recorded while the check was still running. Returns a function that cancels it.
+ * Waits up to `ms` for the human check to finish and returns { token } (a fresh, unspent one). An order is never sent
+ * without it, so this is what Place order waits on. If the check could not finish (timeout, blocked script, errors that
+ * restarts did not clear) the token is "" and `config` says whether the site key itself is the problem (nobody can ever
+ * pass) rather than this attempt simply not finishing (try again).
  */
-export function onNextToken(fn) {
-  tokenListeners.push(fn);
-  return () => { tokenListeners = tokenListeners.filter((f) => f !== fn); relax(); };
-}
-
-/** True when a token is (or becomes, within `ms`) available. Used to upgrade an order that went through without one. */
-export const waitForToken = (ms) => ensureToken(ms).then(() => Boolean(inputEl()?.value), () => false);
+export const verifiedToken = (ms) => ensureToken(ms).then(() => ({ token: inputEl()?.value || "" }), (e) => ({ token: "", config: e?.code === "turnstile_config" }));
 
 /**
  * Drops a token that has been (or may have been) spent and starts solving a new one in the background, so the next

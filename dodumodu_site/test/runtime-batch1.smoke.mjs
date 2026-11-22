@@ -219,3 +219,86 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   t.window.close();
 }
 console.log("PASS  submission: unexpected exceptions (payload, token, response, manual retry) restore the UI, keep the key, never duplicate");
+
+/* ---------- 4. VERIFY FIRST: nothing is sent or recorded until the human check has produced a token ---------- */
+async function withCheck(opts = {}) {
+  const t = await boot({
+    ...opts,
+    mutate(w, d) {
+      d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
+      w.__cfgs = [];
+      w.turnstile = { ready() {}, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
+      const st = w.setTimeout.bind(w);
+      w.setTimeout = (fn, ms, ...a) => st(fn, ms >= 40000 ? 700 : ms, ...a); // the 45s human-check wait, compressed for the test
+    },
+  });
+  const status = () => t.doc.querySelector(".form-status").textContent;
+  const button = t.doc.querySelector(".submit-button");
+  const solve = (token) => t.window.__cfgs.at(-1).callback(token);
+  return { ...t, status, button, solve };
+}
+
+// 4a. tap before the check is done: told to wait, NOTHING recorded; token arrives -> one order, with the token
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.(); await sleep(50);
+  assert.match(t.status(), /completing the human verification/i, "the customer is told to wait for the human check");
+  assert.equal(t.posts.length, 0, "no order is sent, so none can be recorded, while the check is pending");
+  assert.equal(t.button.disabled, true, "the button shows it is working (no second tap needed)");
+  t.solve("tok-verified"); await sleep(250);
+  assert.equal(t.posts.length, 1, "the order goes out once the check is done");
+  assert.equal(t.posts[0].turnstileToken, "tok-verified", "...carrying the token");
+  assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "and the customer proceeds to the thank-you page");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "", "the form is cleared only after the order is in");
+  t.window.close();
+}
+
+// 4b. the check does not finish: nothing recorded, details kept, a later tap works and is a single order
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.();
+  await sleep(900); // the (compressed) wait runs out with no token
+  assert.equal(t.posts.length, 0, "an unverified order is never sent");
+  assert.match(t.status(), /did not finish/i, "the customer is told, and what to do");
+  assert.equal(t.button.disabled, false, "the button is live again");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
+  const key1 = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.(); await sleep(30);
+  t.solve("tok-second"); await sleep(250);
+  assert.equal(t.posts.length, 1, "after the retry there is exactly one order");
+  assert.equal(t.posts[0].idempotencyKey, key1, "under the key chosen at the first tap: a reload or repeat can never make a second order");
+  t.window.close();
+}
+
+// 4c. a token that is already there: no waiting at all
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500); // typing paused: the check starts quietly in the background, as on a real visit
+  t.window.__turnstileLoaded?.(); await sleep(1100); // not urgent: drawn after the usual gap
+  t.solve("tok-early"); await sleep(30);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "with a fresh token in hand the order goes straight out");
+  assert.equal(t.posts[0].turnstileToken, "tok-early");
+  t.window.close();
+}
+
+// 4d. the site key itself is wrong (nobody can ever pass): taking no orders at all would be worse; the order goes through
+//     without a token and the server stores it flagged as unverified
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.(); await sleep(30);
+  t.window.__cfgs.at(-1)["error-callback"]("110200"); await sleep(250);
+  assert.equal(t.posts.length, 1, "a misconfigured check does not take down ordering");
+  assert.equal(t.posts[0].turnstileToken, "", "the order carries no token, so the server marks it unverified");
+  assert.ok(t.warnings.some((w) => /human check is not set up/.test(w)), "and the owner can see why in the console");
+  t.window.close();
+}
+console.log("PASS  verify-first: wait for the human check, nothing recorded before it, one order after it, no duplicate on retry");

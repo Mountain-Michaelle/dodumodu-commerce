@@ -7,7 +7,7 @@ import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, tokenForSubmit, checkConfigured, waitForToken, resetTurnstile, onNextToken, checkFailed, holdUrgent } from "./turnstile.js";
+import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent } from "./turnstile.js";
 
 import "./stick.js";
 
@@ -36,9 +36,9 @@ function newKey() {
   for (let i = 0; i < 16; i++) h.push((bytes[i] + 256).toString(16).slice(1));
   return `${h.slice(0, 4).join("")}-${h.slice(4, 6).join("")}-${h.slice(6, 8).join("")}-${h.slice(8, 10).join("")}-${h.slice(10).join("")}`;
 }
-function getOrCreateIdempotencyKey() {
-  let key = null;
-  try { key = sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* storage unavailable */ }
+function getOrCreateIdempotencyKey(known) {
+  let key = known || null;
+  if (!key) try { key = sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* storage unavailable */ }
   key = key || memoryKey;
   if (!key) key = newKey();
   memoryKey = key;
@@ -52,12 +52,7 @@ const reported = new Set();
 function report(stage, err, critical) {
   if (reported.has(stage)) return;
   reported.add(stage);
-  try { console.warn(`[storefront] ${critical ? "critical" : "optional"} ${stage}: ${err && err.message}`.slice(0, 120)); } catch (e) { /* no console */ }
-}
-
-function restoreIdempotencyKey(key) {
-  memoryKey = key;
-  try { sessionStorage.setItem(IDEMPOTENCY_KEY_STORAGE, key); } catch (e) { /* kept in memory */ }
+  console.warn(`[storefront] ${critical ? "critical" : "optional"} ${stage}: ${err && err.message}`.slice(0, 120));
 }
 
 function clearIdempotencyKey() {
@@ -85,7 +80,6 @@ export function initProductPage({ slug, productId }) {
   // once, without taking the order form with them.
   const optional = (stage, fn) => { try { fn(); } catch (e) { report(stage, e, false); } };
   let busy = false; // a submit is in flight: a late token must not start a second one beside it
-  let cancelLate = null;
 
   const submitButton = form.querySelector(".submit-button");
   const statusEl = form.querySelector(".form-status");
@@ -416,18 +410,33 @@ export function initProductPage({ slug, productId }) {
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
     statusEl.textContent = "Placing your order...";
-    // This tap now owns the order: a token that arrives while it waits is picked up by it, not by the late-finish listener.
     busy = true;
-    cancelLate?.();
-    cancelLate = null;
 
-    // The bot check never decides whether an order is sent. A token that is already there (the normal case) goes with
-    // the order; a check that is already running is waited for briefly; otherwise the order goes without it and is
-    // recorded. The page then runs the check and completes the SAME order (same key) when it arrives.
+    // VERIFY FIRST. Nothing is sent, and so nothing is recorded, until the human check has produced a token: the customer is
+    // asked to wait while it runs (a token that is already there, the normal case, makes this instant). The order then goes
+    // out ONCE, with the token, under one idempotency key, so a reload or a second tap at any point can only ever be the same
+    // order. If the check cannot finish, nothing was recorded; the customer keeps their details and taps again.
     await attempt(async () => {
       const idempotencyKey = getOrCreateIdempotencyKey();
-      const payload = collectOrderPayload(form, productId);
-      payload.turnstileToken = await tokenForSubmit(1500);
+      let token = "";
+      if (checkConfigured()) {
+        statusEl.textContent = VERIFYING;
+        const check = await verifiedToken();
+        token = check.token;
+        if (!token && !check.config) {
+          checkFailed(); // start over now, so a fresh solve is already running while they read this
+          statusEl.textContent = VERIFY_FAILED;
+          submitButton.disabled = false;
+          submitButton.dataset.loading = "false";
+          return;
+        }
+        // check.config: the site key itself is wrong, so nobody can ever pass. Taking no orders at all would be worse than
+        // taking them flagged for review (the server stores them as unverified), so this one case goes through without a token.
+        if (!token) report("turnstile-config", new Error("human check is not set up for this site"), false);
+      }
+      statusEl.textContent = "Placing your order...";
+      const payload = collectOrderPayload(form, productId); // read after the wait: it is what is on screen now
+      payload.turnstileToken = token;
       lastAttemptPayload = payload;
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
     });
@@ -440,8 +449,6 @@ export function initProductPage({ slug, productId }) {
     submitButton.disabled = true;
     submitButton.dataset.loading = "true";
     busy = true;
-    cancelLate?.();
-    cancelLate = null;
     await attempt(() => submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton }));
   });
 
@@ -452,7 +459,6 @@ export function initProductPage({ slug, productId }) {
    * never a second one), and the bot check stops being urgent once nothing is waiting on it.
    */
   async function attempt(work) {
-    const releaseUrgent = holdUrgent();
     try {
       await work();
     } catch (err) {
@@ -463,7 +469,7 @@ export function initProductPage({ slug, productId }) {
     } finally {
       busy = false;
       manualRetryButton.disabled = false;
-      releaseUrgent();
+      endUrgent();
     }
   }
 
@@ -471,8 +477,8 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  // Message for a customer whose order is safely recorded. It never says anything about the verification itself.
-  const RECEIVED = "Thanks! We've received your order. Just finishing up\u2026";
+  const VERIFYING = "Please wait: completing the human verification. Your order is sent as soon as it is done. If a box appears below, tap it.";
+  const VERIFY_FAILED = "The human verification did not finish. Your details are kept: check your connection and tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
   /** The order is recorded and nothing more is needed: leave for the thank-you page. */
@@ -488,61 +494,7 @@ export function initProductPage({ slug, productId }) {
     window.location.href = "/thank-you.html";
   }
 
-  /** Sends the SAME order again with the token now in the form so the server completes it. The order already exists, so
-   *  a failure here changes nothing for the customer. Returns once it has been answered or given up on. */
-  async function completeWithToken(payload, idempotencyKey) {
-    payload.turnstileToken = form.elements["turnstileToken"]?.value || "";
-    if (!payload.turnstileToken) return;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try { await createOrder(payload, idempotencyKey); return; } catch (err) {
-        if (err.status && err.status !== 429 && err.status !== 503) return;
-        await new Promise((resolve) => setTimeout(resolve, 800));
-      }
-    }
-  }
-
-  /**
-   * Called once the server has recorded the order. If a token went with it (or there is no bot check in this build) the
-   * order is complete. If not, the customer is told the order was received, the check is started (the box appears under
-   * the button only if Cloudflare needs a tap, with a hint), and the SAME order is completed when the token arrives.
-   * Whatever happens, they are never asked to submit again and a second order is never created.
-   */
-  async function onOrderRecorded(result, payload, idempotencyKey, ui) {
-    if (payload.turnstileToken || !checkConfigured()) return finishOrder(result);
-
-    clearTimeout(draftTimer);
-    clearDraft(slug); // recorded: the draft has done its job
-    ui.submitButton.disabled = true; // no accidental second tap while this order is being completed
-    ui.submitButton.dataset.loading = "false";
-    ui.statusEl.textContent = RECEIVED;
-
-    if (await waitForToken(15000)) {
-      await completeWithToken(payload, idempotencyKey);
-      return finishOrder(result);
-    }
-
-    // The check did not finish in time (slow link, blocked script). The order IS recorded, so say so, leave the form ready
-    // for the next order, and keep trying quietly: if the token turns up later it completes this order in place.
-    checkFailed();
-    clearIdempotencyKey();
-    restForm();
-    ui.statusEl.textContent = CONFIRMED;
-    finishWhenCheckArrives(payload, idempotencyKey);
-  }
-
-  function finishWhenCheckArrives(payload, idempotencyKey) {
-    cancelLate?.();
-    cancelLate = onNextToken(async () => {
-      cancelLate = null;
-      if (busy) return; // a new order is being placed meanwhile: it needs this token
-      await completeWithToken(payload, idempotencyKey);
-      resetTurnstile(); // that token is spent; have a fresh one ready for the next order
-    });
-  }
-
   async function submitWithRetry(payload, idempotencyKey, ui) {
-    cancelLate?.();
-    cancelLate = null;
     busy = true;
     try {
       await runSubmit(payload, idempotencyKey, ui);
@@ -587,10 +539,10 @@ export function initProductPage({ slug, productId }) {
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
       try {
-        await onOrderRecorded(result, payload, idempotencyKey, ui);
+        finishOrder(result);
       } catch (err) {
         report("response", err, true);
-        restoreIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
+        getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
         ui.statusEl.textContent = CONFIRMED;
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";

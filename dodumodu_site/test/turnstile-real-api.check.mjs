@@ -40,7 +40,7 @@ const formEl = {
 globalThis.document.addEventListener = (ev) => { globalListeners.push(`document:${ev}`); };
 globalThis.document.removeEventListener = () => {};
 
-const { armTurnstile, ensureToken, checkFailed, onNextToken, tokenForSubmit, checkConfigured } = await import("../shared/scripts/turnstile.js");
+const { armTurnstile, ensureToken, checkFailed, verifiedToken, endUrgent, checkConfigured } = await import("../shared/scripts/turnstile.js");
 armTurnstile(formEl);
 assert.deepEqual(Object.keys(formListeners).sort(), ["change", "focusin", "input"], "the ONLY triggers are focusin, input and change");
 assert.equal(scripts.length, 0, "nothing is requested at page load");
@@ -49,10 +49,11 @@ assert.equal(timersBefore.length, 0, "no timer is scheduled by arming");
 await new Promise((r) => realSetTimeout(r, 400));
 assert.equal(scripts.length, 0, "and nothing starts on its own after load, idle or time passing");
 assert.equal(checkConfigured(), true);
-// Place order tapped before the check ever started: the order must not wait for a script that has not loaded.
-const quick = await Promise.race([tokenForSubmit(1500), new Promise((r) => realSetTimeout(() => r("TIMED-OUT"), 200))]);
-assert.equal(quick, "", "submitting before the check loaded returns at once with no token (the order is sent unconfirmed)");
-assert.equal(scripts.length, 1, "...and that submit starts the check, once, for the page to prompt");
+// Place order tapped before the check ever started: it starts the check and WAITS for it (an order is never sent without a token).
+let early = null; verifiedToken(250).then((r) => { early = r; });
+assert.equal(scripts.length, 1, "that tap starts the check, once");
+await new Promise((r) => realSetTimeout(r, 60));
+assert.equal(early, null, "...and it keeps waiting for the check instead of returning with no token");
 // (the first interaction listeners fire later in the real page; arming again must not add a second script)
 for (const fn of [...(formListeners.focusin || [])]) fn();
 assert.equal(scripts.length, 1, "interaction after the check started does not load it a second time");
@@ -91,14 +92,6 @@ const beforeTap = resets;
 const tap = ensureToken(300);
 assert.ok(resets > beforeTap, "the next tap restarts it again when there is still no token");
 await assert.rejects(tap);
-
-// A token that arrives with nobody waiting still reaches whoever asked to be told (finishing a recorded order).
-let heard = "";
-onNextToken((t) => { heard = t; });
-rendered.callback("tok-late");
-assert.equal(heard, "tok-late");
-rendered.callback("tok-later");
-assert.equal(heard, "tok-late", "a listener is called once");
 
 // A configuration error (bad key, hostname not allowed) fails at once with a distinct code, not after the timeout.
 input.value = "";
@@ -175,11 +168,11 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
   type(); await wait(1600);
   assert.equal(calls.render, 2, "the next form interaction draws a new widget to get a new token");
 
-  // Errors: two automatic restarts, then it goes quiet.
+  // Errors: one automatic restart, then it goes quiet.
   const before = { reset: calls.reset, render: calls.render, remove: calls.remove };
   for (let i = 0; i < 6; i += 1) { opts["error-callback"]("300030"); await wait(1400); }
   const restarts = (calls.reset - before.reset) + (calls.render - before.render) + (calls.remove - before.remove);
-  assert.ok(restarts > 0 && restarts <= 4, `a failing challenge is restarted a couple of times and then left alone (saw ${restarts} calls)`);
+  assert.ok(restarts > 0 && restarts <= 2, `a failing challenge is restarted ONCE automatically and then left alone (saw ${restarts} calls)`);
   const quiet = calls.reset + calls.render;
   await wait(2500);
   assert.equal(calls.reset + calls.render, quiet, "once out of restarts it stays quiet");
@@ -235,61 +228,46 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
   { const t = await fresh("baseline"); t.type(); await wait(1500);
     assert.equal(t.drawsAtOnce(), false, "typing alone does not make the check urgent"); }
 
-  // Submission start -> script load -> render -> token -> released. tokenForSubmit() returning "" is NOT the end of urgency.
-  { const t = await fresh("held"); const release = t.mod.holdUrgent();
-    assert.equal(await t.mod.tokenForSubmit(1500), "", "no token yet: the order goes on without it");
-    assert.equal(t.drawsAtOnce(), true, "...and the check is STILL urgent after tokenForSubmit returned (it continues in the background)");
-    t.c.opts.callback("tok-held"); await wait(20); // token acquired, widget freed
-    assert.equal(t.drawsAtOnce(), true, "a token while the submission is still in flight does not end urgency early");
-    t.c.opts.callback("tok-held-2"); await wait(20); // free the widget again so the next probe can draw
-    release(); // the submission is over
-    assert.equal(t.drawsAtOnce(), false, "after the submission has ended and nothing waits, scheduling is normal again"); }
+  // Place order asks for the token (urgent) -> script loads -> widget drawn at once -> token -> the submission ends -> normal again.
+  { const t = await fresh("flow");
+    const check = t.mod.verifiedToken(5000); // the customer is waiting on the human check
+    assert.equal(t.drawsAtOnce(), true, "while the customer waits, the widget is drawn at once (urgent)");
+    t.c.opts.callback("tok-flow");
+    assert.deepEqual(await check, { token: "tok-flow" }, "the check resolves with the fresh token");
+    t.mod.endUrgent(); await wait(20);
+    assert.equal(t.drawsAtOnce(), false, "after the submission ended scheduling is normal again (widget left for the usual gap)"); }
 
-  // A recorded order waiting for its late token keeps the check urgent, and the token ends it.
-  { const t = await fresh("late"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
-    let got = null; t.mod.onNextToken((tok) => { got = tok; });
-    release();
-    assert.equal(t.drawsAtOnce(), true, "the late-token listener keeps the check urgent after the submission returned");
-    t.c.opts.callback("tok-late"); await wait(20);
-    assert.equal(got, "tok-late", "the late token reached its listener");
-    assert.equal(t.drawsAtOnce(), false, "once the late token has arrived urgency is over"); }
+  // A token arriving while still waiting does not end urgency early for a later wait either: a LATER attempt is urgent again.
+  { const t = await fresh("later");
+    for (let i = 0; i < 3; i++) {
+      const before = t.c.render;
+      const check = t.mod.verifiedToken(5000);
+      assert.equal(t.c.render > before || t.drawsAtOnce(), true, `attempt ${i + 1} is urgent while it waits (the widget is drawn at once)`);
+      t.c.opts.callback(`tok-l${i}`); await check; t.mod.endUrgent(); await wait(20);
+      assert.equal(t.drawsAtOnce(), false, `and normal again after attempt ${i + 1}`);
+      await wait(900); t.c.opts.callback(`tok-l${i}b`); await wait(20); // let the deferred draw happen, then free the widget
+      input.value = ""; // the spent token is gone before the next order
+    } }
 
-  // Cancelling the late-token listener (abandonment) ends it too.
-  { const t = await fresh("cancel"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
-    const cancel = t.mod.onNextToken(() => {}); release();
-    assert.equal(t.drawsAtOnce(), true); t.c.opts.callback("x"); await wait(20); // widget freed so it can be observed again
-    const cancel2 = t.mod.onNextToken(() => {}); cancel2();
-    assert.equal(t.drawsAtOnce(), false, "a cancelled listener no longer holds the check urgent"); cancel(); }
-
-  // Failure: the challenge cannot start; once the submission has let go, normal scheduling returns.
-  { const t = await fresh("failed"); const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
-    t.drawsAtOnce();
-    const waiting = t.mod.ensureToken(5000).catch((e) => e);
-    t.c.opts["error-callback"]("110100"); // configuration failure: state failed, waiters rejected
-    assert.equal((await waiting).code, "turnstile_config");
-    const before = scripts.length; release();
+  // Failure: the challenge cannot start. The wait ends at once, says "config", and urgency ends with the submission.
+  { const t = await fresh("failed");
+    const check = t.mod.verifiedToken(5000); t.drawsAtOnce();
+    t.c.opts["error-callback"]("110100");
+    assert.deepEqual(await check, { token: "", config: true }, "a site-key problem is reported as such, immediately");
+    const before = scripts.length; t.mod.endUrgent();
     t.type(); // a later interaction restarts the load; not urgent now, so it waits for a pause
     assert.equal(scripts.length, before, "after a failure and the end of the submission the next load waits for a pause in typing"); }
 
-  // Repeated submissions in one visit (refused order, then a corrected one): each is urgent while it runs and normal in between.
-  { const t = await fresh("repeat"); let cycles = 0;
-    for (let i = 0; i < 3; i++) {
-      const release = t.mod.holdUrgent(); await t.mod.tokenForSubmit(1500);
-      assert.equal(t.drawsAtOnce(), true, `submission ${i + 1} is urgent while it runs`);
-      t.c.opts.callback(`tok-r${i}`); await wait(20);
-      release();
-      assert.equal(t.drawsAtOnce(), false, `and normal again after it (submission ${i + 1})`);
-      await wait(900); t.c.opts.callback(`tok-r${i}b`); await wait(20); // let the deferred draw happen, then free the widget
-      cycles += 1;
-    }
-    assert.equal(cycles, 3); }
+  // Timeout: the wait gives up, says "not finished" (try again), and urgency ends.
+  { const t = await fresh("timeout");
+    assert.deepEqual(await t.mod.verifiedToken(30), { token: "", config: false }, "a check that did not finish in time is 'try again', not 'config'");
+    assert.equal(t.drawsAtOnce(), false, "a timed-out wait ends urgency"); }
 
-  // Timeout: nobody holds, the waiter gives up -> back to normal. Then a later attempt is urgent again.
-  { const t = await fresh("timeout"); await t.mod.ensureToken(30).catch(() => {});
-    assert.equal(t.drawsAtOnce(), false, "a timed-out wait ends urgency");
-    const release = t.mod.holdUrgent();
-    assert.equal(t.drawsAtOnce(), true, "a later order attempt is urgent again");
-    release(); }
+  // A tap while a token is already there is instant and starts nothing.
+  { const t = await fresh("ready");
+    const first = t.mod.verifiedToken(5000); t.drawsAtOnce(); t.c.opts.callback("tok-ready"); await first;
+    const n = scripts.length; const again = await t.mod.verifiedToken(5000);
+    assert.deepEqual(again, { token: "tok-ready" }); assert.equal(scripts.length, n); }
 }
-console.log("PASS  turnstile frees its widget after a token, never refreshes on its own, restarts at most twice, and wakes only on form interaction");
+console.log("PASS  turnstile frees its widget after a token, never refreshes on its own, restarts once automatically, and wakes only on form interaction");
 process.exit(0); // pending Cloudflare-restart timers are not waited for

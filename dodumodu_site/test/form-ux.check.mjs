@@ -582,10 +582,11 @@ ok("turnstile: a hint under the box is shown only when the box is",
    a guaranteed 400 the customer could do nothing about. */
 const orchestrateSource = readFileSync(new URL("../shared/scripts/orchestrate.js", import.meta.url), "utf8");
 const orderSchemaSource = backend("validation/orderSchema.ts");
-ok("turnstile: the payload always carries the field, empty included, so the server decides",
-  /payload\.turnstileToken\s*=\s*form\.elements\[.turnstileToken.\]\?\.value\s*\|\|\s*""/.test(orchestrateSource));
-ok("turnstile: the bot check never blocks sending - a token is used if there (or a moment away), otherwise the order goes without",
-  /payload\.turnstileToken = await tokenForSubmit\(/.test(orchestrateSource));
+// (the behaviour itself, wait / send once / retry / misconfigured key, is asserted in runtime-batch1.smoke.mjs and the browser spec)
+ok("turnstile: the payload always carries the field (empty only when the site key itself is unusable), so the server decides",
+  /payload\.turnstileToken = token;/.test(orchestrateSource));
+ok("turnstile: VERIFY FIRST - Place order waits for the human check, and the old send-then-complete path is gone",
+  /await verifiedToken\(\)/.test(orchestrateSource) && !/tokenForSubmit|onNextToken|completeWithToken|finishWhenCheckArrives/.test(orchestrateSource));
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export const checkConfigured"));
@@ -602,8 +603,8 @@ ok("turnstile: the box is never scrolled into view smoothly (the page must not j
   !/behavior:\s*"smooth"/.test(turnstileCode));
 ok("orders: the page never reads a bot-check status from the response and never asks for a second submit",
   !/botCheck|turnstile_failed|Tap Place order|once more/.test(orchestrateSource));
-ok("orders: a recorded order is completed on the SAME idempotency key, never a new one",
-  /completeWithToken\(payload, idempotencyKey\)/.test(orchestrateSource));
+ok("orders: one idempotency key per order, chosen before the wait and reused by every retry and by a reload in the same tab",
+  /const idempotencyKey = getOrCreateIdempotencyKey\(\);/.test(orchestrateSource) && /skincare_order_idempotency_key/.test(orchestrateSource));
 ok("page data: a published page reads its embedded data and only falls back to the API when it is absent",
   /getElementById\("page-data"\)/.test(orchestrateSource) && /readEmbeddedPageData\(\)/.test(orchestrateSource)
     && !/const pageDataRequest = getPageData/.test(orchestrateSource));
