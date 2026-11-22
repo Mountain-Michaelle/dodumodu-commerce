@@ -585,8 +585,9 @@ const orderSchemaSource = backend("validation/orderSchema.ts");
 // (the behaviour itself, wait / send once / retry / misconfigured key, is asserted in runtime-batch1.smoke.mjs and the browser spec)
 ok("turnstile: the payload always carries the field (empty only when the site key itself is unusable), so the server decides",
   /payload\.turnstileToken = token;/.test(orchestrateSource));
-ok("turnstile: VERIFY FIRST - Place order waits for the human check, and the old send-then-complete path is gone",
-  /await verifiedToken\(\)/.test(orchestrateSource) && !/tokenForSubmit|onNextToken|completeWithToken|finishWhenCheckArrives/.test(orchestrateSource));
+ok("turnstile: an early tap records the order quietly under the key, waits for the token, then sends the SAME order with it",
+  /recordQuietly\(payload, idempotencyKey\)/.test(orchestrateSource) && /await verifiedToken|= verifiedToken\(\)/.test(orchestrateSource)
+    && !/tokenForSubmit|onNextToken|completeWithToken|finishWhenCheckArrives/.test(orchestrateSource));
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export const checkConfigured"));

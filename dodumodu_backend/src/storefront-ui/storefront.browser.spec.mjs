@@ -222,7 +222,8 @@ test("order button: an unexpected exception restores it in a real browser, and t
   await page.evaluate(() => { window.__boom = false; });
   await page.click("button[type=submit]");
   await page.waitForURL("**/thank-you.html", { timeout: 8000 });
-  assert.equal(log.posts.length, 1);
+  assert.ok(log.posts.length >= 1 && log.posts.length <= 2, "one send, or a quiet send plus the token send");
+  assert.equal(log.orders.size, 1, "the retry is the same order");
   await ctx.close();
 });
 
@@ -248,17 +249,21 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("verify first: an early tap waits for the human check, records nothing until it passes, then one order and the thank-you page", async () => {
+test("early tap: stored quietly under the key while the human check runs, same order sent with the token, then the thank-you page", async () => {
   const { ctx, page, log } = await open({ cfDelay: 2500 });
   await fillForm(page);
   await page.click("button[type=submit]"); // tapped long before the check can have finished
   await page.waitForFunction(() => /completing the human verification/i.test(document.querySelector(".form-status").textContent), null, { timeout: 4000 });
   assert.equal(await page.$eval(".submit-button", (b) => b.disabled), true, "the button shows it is working");
   await page.waitForTimeout(1500);
-  assert.equal(log.posts.length, 0, "nothing is sent, so nothing is recorded, while the check is running");
+  assert.equal(log.posts.length, 1, "the order is stored quietly while the check runs");
+  assert.equal(log.posts[0].turnstileToken, "", "without a token");
+  assert.doesNotMatch(await page.textContent(".form-status"), /recorded|received|thank/i, "the customer is not told it is stored");
   await page.waitForURL("**/thank-you.html", { timeout: 10000 });
-  assert.equal(log.posts.length, 1, "exactly one order");
-  assert.match(log.posts[0].turnstileToken, /^tok-/, "sent with the verified token");
+  assert.equal(log.posts.length, 2, "then the token send");
+  assert.match(log.posts[1].turnstileToken, /^tok-/, "sent with the verified token");
+  assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "for the SAME order");
+  assert.equal(log.orders.size, 1, "the server holds one order");
   await ctx.close();
 });
 

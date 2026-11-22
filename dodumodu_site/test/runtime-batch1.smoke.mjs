@@ -220,7 +220,7 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
 }
 console.log("PASS  submission: unexpected exceptions (payload, token, response, manual retry) restore the UI, keep the key, never duplicate");
 
-/* ---------- 4. VERIFY FIRST: nothing is sent or recorded until the human check has produced a token ---------- */
+/* ---------- 4. RECORD QUIETLY, THEN VERIFY: an early tap stores the order at once, the token upgrades the SAME order ---------- */
 async function withCheck(opts = {}) {
   const t = await boot({
     ...opts,
@@ -238,31 +238,35 @@ async function withCheck(opts = {}) {
   return { ...t, status, button, solve };
 }
 
-// 4a. tap before the check is done: told to wait, NOTHING recorded; token arrives -> one order, with the token
+// 4a. tap before the check is done: told to wait (never told it is recorded); one tokenless post under the key, then the same key with the token
 {
   const t = await withCheck();
   fill(t.doc);
   submit(t.doc); await sleep(100);
   t.window.__turnstileLoaded?.(); await sleep(50);
   assert.match(t.status(), /completing the human verification/i, "the customer is told to wait for the human check");
-  assert.equal(t.posts.length, 0, "no order is sent, so none can be recorded, while the check is pending");
+  assert.equal(t.posts.length, 1, "the order is stored quietly while the check runs");
+  assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server flags it unverified)");
+  assert.doesNotMatch(t.status(), /recorded|received|thank/i, "the customer is never shown that it is stored");
   assert.equal(t.button.disabled, true, "the button shows it is working (no second tap needed)");
   t.solve("tok-verified"); await sleep(250);
-  assert.equal(t.posts.length, 1, "the order goes out once the check is done");
-  assert.equal(t.posts[0].turnstileToken, "tok-verified", "...carrying the token");
+  assert.equal(t.posts.length, 2, "the token send follows once the check is done");
+  assert.equal(t.posts[1].turnstileToken, "tok-verified", "...carrying the token");
+  assert.equal(t.posts[1].idempotencyKey, t.posts[0].idempotencyKey, "...for the SAME order (same key), so the server upgrades it, never duplicates it");
   assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "and the customer proceeds to the thank-you page");
   assert.equal(t.doc.querySelector("[name='customerName']").value, "", "the form is cleared only after the order is in");
   t.window.close();
 }
 
-// 4b. the check does not finish: nothing recorded, details kept, a later tap works and is a single order
+// 4b. the check does not finish: order stays stored, customer told to retry, details kept, every post shares one key
 {
   const t = await withCheck();
   fill(t.doc);
   submit(t.doc); await sleep(100);
   t.window.__turnstileLoaded?.();
   await sleep(900); // the (compressed) wait runs out with no token
-  assert.equal(t.posts.length, 0, "an unverified order is never sent");
+  assert.equal(t.posts.length, 1, "the order was stored quietly and nothing else was sent");
+  assert.equal(t.posts[0].turnstileToken, "");
   assert.match(t.status(), /did not finish/i, "the customer is told, and what to do");
   assert.equal(t.button.disabled, false, "the button is live again");
   assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
@@ -270,8 +274,8 @@ async function withCheck(opts = {}) {
   submit(t.doc); await sleep(100);
   t.window.__turnstileLoaded?.(); await sleep(30);
   t.solve("tok-second"); await sleep(250);
-  assert.equal(t.posts.length, 1, "after the retry there is exactly one order");
-  assert.equal(t.posts[0].idempotencyKey, key1, "under the key chosen at the first tap: a reload or repeat can never make a second order");
+  assert.ok(t.posts.every((x) => x.idempotencyKey === key1), "every send is under the key chosen at the first tap: a reload or repeat can never make a second order");
+  assert.equal(t.posts.at(-1).turnstileToken, "tok-second", "the retry ends with the verified send");
   t.window.close();
 }
 
@@ -296,9 +300,9 @@ async function withCheck(opts = {}) {
   submit(t.doc); await sleep(100);
   t.window.__turnstileLoaded?.(); await sleep(30);
   t.window.__cfgs.at(-1)["error-callback"]("110200"); await sleep(250);
-  assert.equal(t.posts.length, 1, "a misconfigured check does not take down ordering");
-  assert.equal(t.posts[0].turnstileToken, "", "the order carries no token, so the server marks it unverified");
+  assert.ok(t.posts.length >= 1 && t.posts.every((x) => x.turnstileToken === ""), "a misconfigured check does not take down ordering");
+  assert.equal(new Set(t.posts.map((x) => x.idempotencyKey)).size, 1, "all under one key");
   assert.ok(t.warnings.some((w) => /human check is not set up/.test(w)), "and the owner can see why in the console");
   t.window.close();
 }
-console.log("PASS  verify-first: wait for the human check, nothing recorded before it, one order after it, no duplicate on retry");
+console.log("PASS  record-quietly-then-verify: stored at once, upgraded with the token under one key, no duplicate on retry");

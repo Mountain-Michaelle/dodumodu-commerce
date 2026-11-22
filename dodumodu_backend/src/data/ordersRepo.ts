@@ -111,6 +111,29 @@ export const ordersRepo = {
     )).orderBy(desc(orders.createdAt)).limit(25);
   },
 
+  /**
+   * The same order sent again within `seconds` from the same address: same product, package, quantity, payment method,
+   * phone and name. A reload, a second tab or a double tap produces this; it is the SAME order, so the caller reuses it
+   * instead of storing a second row. The window is measured in SQL so it uses the same clock as created_at.
+   */
+  async findRecentSameOrder(db: Db, q: {
+    ip: string; productId: number; packageId: string | null; quantity: number; paymentMethod: string;
+    phone: string; nameLower: string; seconds: number;
+  }): Promise<OrderRow | null> {
+    const [row] = await db.select().from(orders).where(and(
+      eq(orders.createdFromIp, q.ip),
+      eq(orders.productId, q.productId),
+      sql`${orders.packageId} IS NOT DISTINCT FROM ${q.packageId}`,
+      eq(orders.quantity, q.quantity),
+      sql`${orders.paymentMethod} = ${q.paymentMethod}`,
+      eq(orders.phone, q.phone),
+      sql`lower(${orders.customerName}) = ${q.nameLower}`,
+      sql`${orders.deletedAt} IS NULL`,
+      sql`${orders.createdAt} >= now() - make_interval(secs => ${q.seconds})`,
+    )).orderBy(asc(orders.createdAt)).limit(1);
+    return row ?? null;
+  },
+
   /** Orders from this address in the last hour that went through without a verified bot check. */
   async unverifiedFromIpInLastHour(db: Db, ip: string): Promise<number> {
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(orders)

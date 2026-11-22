@@ -49,12 +49,14 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
    - `iframe-added` (`sandbox`, `parent`) and `resource` records for the font URL and challenge frames.
 3. Repeat in a Guest/Incognito window with extensions off. If the problem disappears, an extension is involved.
 
-## Order submit: verify first (current behaviour)
+## Order submit: record quietly, then verify (current behaviour)
 
-- Tapping "Place order" never records an order before the human check passes. The form shows "Please wait: completing the human verification…" and the check starts (once) if it has not already. If Cloudflare needs a tap, the box appears under the message.
-- When the token arrives, ONE order is sent with that token, then the thank-you page opens.
-- If the check does not finish within 45 s the customer sees "The human verification did not finish…", nothing is recorded, details stay in the form, and the next tap retries with the same idempotency key.
-- The idempotency key lives in sessionStorage, so a reload in the same tab reuses it: no duplicate order. A new tab gets a new key.
-- Turnstile restarts itself at most once after expiry (`AUTO_RESTARTS = 1`); further draws need a customer interaction.
-- If the site key is missing or invalid (config error) the order is sent without a token and flagged unverified server-side, so a setup mistake never costs sales.
-- The server remains fail-open for scripted callers; enforcing tokens server-side is a separate decision.
+- Token already there (normal): one order is sent with it, verified, then the thank-you page.
+- Token not there yet: the order is stored at once, without a token, under the tab's idempotency key, while the human check is started urgently. The customer only sees "Please wait: completing the human verification. If a box appears below, tap it." and is never told the order is stored.
+- When the token arrives, the SAME order is sent again with it; the server upgrades it to verified; thank-you page.
+- If the check does not finish in 45 s: "The human verification did not finish… tap Place order to try again". The order is already stored (flagged unverified); details stay in the form; a retry reuses the key and upgrades it.
+- Duplicates: one key per tab (sessionStorage), AND the server treats an identical order (same address, product, package, quantity, payment method, phone, name) arriving within 120 s as the same order, even from a new tab or after a reload. After 120 s a repeat is a genuine new order. No recorded address means no merging. Limit: two identical requests landing in the same instant with different keys can still race.
+- Every order stores the exact IP; the admin order modal shows it under "IP address".
+- Turnstile restarts itself at most once after expiry (`AUTO_RESTARTS = 1`).
+- Config error (bad site key): the order goes without a token, flagged unverified.
+- The server stays fail-open for scripted callers; enforcing tokens is a separate decision.

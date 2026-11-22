@@ -412,18 +412,31 @@ export function initProductPage({ slug, productId }) {
     statusEl.textContent = "Placing your order...";
     busy = true;
 
-    // VERIFY FIRST. Nothing is sent, and so nothing is recorded, until the human check has produced a token: the customer is
-    // asked to wait while it runs (a token that is already there, the normal case, makes this instant). The order then goes
-    // out ONCE, with the token, under one idempotency key, so a reload or a second tap at any point can only ever be the same
-    // order. If the check cannot finish, nothing was recorded; the customer keeps their details and taps again.
+    // RECORD QUIETLY, THEN VERIFY. A token that is already there (the normal case) sends the order at once, verified. If the
+    // human check has not produced one yet, the order is stored right away under the idempotency key (so it is never lost,
+    // whatever the connection or the check does) while the check is started with urgency; the customer is only told to wait for
+    // the verification and is never shown that the order is stored. When the token arrives the SAME order is sent again with it
+    // and the server upgrades it to verified, then the thank-you page opens. A reload, a second tap or a second tab cannot
+    // create a second order: one key per tab, and the server treats an identical order from the same address within two
+    // minutes as the same order.
     await attempt(async () => {
       const idempotencyKey = getOrCreateIdempotencyKey();
       let token = "";
+      let payload = collectOrderPayload(form, productId);
+      let quiet = null;
       if (checkConfigured()) {
-        statusEl.textContent = VERIFYING;
-        const check = await verifiedToken();
+        const pending = verifiedToken(); // starts (or continues) the check, urgently
+        const now = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), 0))]);
+        let check = now;
+        if (!check || !check.token) {
+          statusEl.textContent = VERIFYING;
+          lastAttemptPayload = payload;
+          quiet = recordQuietly(payload, idempotencyKey); // in parallel with the check: it never slows the verification down
+          check = await pending;
+        }
         token = check.token;
         if (!token && !check.config) {
+          await quiet;
           checkFailed(); // start over now, so a fresh solve is already running while they read this
           statusEl.textContent = VERIFY_FAILED;
           submitButton.disabled = false;
@@ -433,9 +446,9 @@ export function initProductPage({ slug, productId }) {
         // check.config: the site key itself is wrong, so nobody can ever pass. Taking no orders at all would be worse than
         // taking them flagged for review (the server stores them as unverified), so this one case goes through without a token.
         if (!token) report("turnstile-config", new Error("human check is not set up for this site"), false);
+        await quiet; // never two creates racing under one key
       }
       statusEl.textContent = "Placing your order...";
-      const payload = collectOrderPayload(form, productId); // read after the wait: it is what is on screen now
       payload.turnstileToken = token;
       lastAttemptPayload = payload;
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
@@ -477,7 +490,7 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  const VERIFYING = "Please wait: completing the human verification. Your order is sent as soon as it is done. If a box appears below, tap it.";
+  const VERIFYING = "Please wait: completing the human verification. If a box appears below, tap it.";
   const VERIFY_FAILED = "The human verification did not finish. Your details are kept: check your connection and tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
@@ -492,6 +505,11 @@ export function initProductPage({ slug, productId }) {
     // The thank-you page shows this verbatim - it is the server's breakdown, never recomputed in the browser.
     try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* thank-you falls back */ }
     window.location.href = "/thank-you.html";
+  }
+
+  /** Stores the order without a token while the check runs. Best effort and silent: the token send that follows is authoritative. */
+  async function recordQuietly(payload, idempotencyKey) {
+    try { await createOrder({ ...payload, turnstileToken: "" }, idempotencyKey); } catch (e) { /* the token send reports any real problem */ }
   }
 
   async function submitWithRetry(payload, idempotencyKey, ui) {
