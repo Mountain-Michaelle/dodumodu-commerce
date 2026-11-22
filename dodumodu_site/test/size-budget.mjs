@@ -39,11 +39,13 @@ const BUDGETS = {
   // declared "owned" once its submit/retry handlers exist (and init failures are reported, not swallowed); every submission restores the buttons
   // if anything throws and keeps one idempotency key; Place order waits for the human check instead of sending first; the sticky bar is one
   // rAF-coalesced path.
-  js: 10.5 * 1024,     // the whole customer bundle
+  // 11.0 (was 10.5): the check no longer draws the heavy widget while the customer is typing (form-filled gate), never destroys a visible
+  // tap box, rebuilds a failed one from a clean container, and tells the customer what to do (~0.45 KB gzipped for all of it).
+  js: 11.0 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 25.6 * 1024,  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 26.3 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -226,7 +228,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Carousel rework: controls moved out of the scrolling track into a fixed bar (grey chevrons), photos built from the
 // gallery printed in the page through the image delivery base (resized at the edge), no placeholder fallback photos.
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
-const EXPECTED_CUSTOMER = { js: "site.8138d942.min.js", css: "site.1579e840.min.css" }; // screenshots as their own section; desktop photo card from the top
+const EXPECTED_CUSTOMER = { js: "site.5f09738e.min.js", css: "site.30bcf75c.min.css" }; // screenshots as their own section; desktop photo card from the top
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

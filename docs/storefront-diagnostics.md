@@ -60,3 +60,17 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 - Turnstile restarts itself at most once after expiry (`AUTO_RESTARTS = 1`).
 - Config error (bad site key): the order goes without a token, flagged unverified.
 - The server stays fail-open for scripted callers; enforcing tokens is a separate decision.
+
+## Human check: the "stuck, blank box" loop, and the typing hang (fixed)
+
+**Cause of the loop (found by reading the code, reproduced in the browser harness).** The check treated any solve older than 20 s as "stalled" and rebuilt it on the next Place order tap. A tap box that had been on screen for 20 s (customer ignoring it) counted as stalled, so the tap destroyed the box the customer could have used. The rebuilt widget was invisible, and the reserved box space stayed behind: blank, with nothing to tap, and every further tap repeated it.
+
+**Now:**
+- While Cloudflare shows the tap box, nothing resets, rebuilds, times out or "stall-restarts" it; Place order scrolls it into view and says "Please tap the box above to finish the human verification." The wait continues (up to 3 minutes) and completes from that same box.
+- A failed round (error, Cloudflare timeout, no answer) rebuilds from a clean container and draws the widget always-visible, so the space is never blank. A retry tap leaves a solve that was started in the last 8 s alone.
+- Every message is the same orange-red banner (`.notice` / `.form-status`, `say()` in `notice.js`); "Draft restored" is gone.
+
+**Typing hang on low-end Android.** Cloudflare's widget is a cross-origin frame that solves a challenge on the main thread (low-RAM Android has no separate process for it) and can take keyboard focus. It used to be drawn in the first 1.2 s pause while the customer was still filling the form. Now:
+- the small script is fetched in the first pause (as before);
+- the heavy widget is drawn only when every required field is valid and the customer is out of the text fields (or still for 2.5 s), or when Place order is tapped (the order is already stored, see above).
+- Not measured on a real phone from here: record a session with `docs/storefront-diagnose.js` (long tasks, heap, lifecycle) and compare.

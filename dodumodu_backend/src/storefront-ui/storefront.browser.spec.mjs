@@ -189,13 +189,12 @@ test("mobile sticky bar: pins after the benefits anchor, height matches, one rAF
 test("Turnstile: a real cross-origin iframe is allowed by frame-src, freed after the token, and the order carries it", async () => {
   const { ctx, page, log, violations } = await open();
   await page.locator("#order-form").scrollIntoViewIfNeeded();
-  await page.fill("[name=customerName]", "Ada");
-  await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 8000 });
+  await fillForm(page); // the heavy widget is drawn once the form is filled in (never between keystrokes)
+  await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 12000 });
   const frame = page.frames().find((f) => f.url().startsWith(CF_ORIGIN));
   assert.ok(frame, "the challenge frame loaded from the Turnstile origin");
   assert.equal(await page.$eval("#cf-turnstile iframe", (f) => f.getAttribute("sandbox")), "allow-scripts allow-same-origin", "the sandbox attribute is Cloudflare's, set from outside the application's code");
   await page.waitForFunction(() => !document.querySelector("#cf-turnstile iframe") && document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
-  await fillForm(page);
   await page.click("button[type=submit]");
   await page.waitForURL("**/thank-you.html", { timeout: 8000 });
   assert.match(log.posts[0].turnstileToken, /^tok-/, "the order carries the token");
