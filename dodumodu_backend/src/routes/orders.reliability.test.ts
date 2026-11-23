@@ -8,6 +8,7 @@
 //   * two simultaneous submits of one key produce exactly one order,
 //   * a failed status-history write does not turn a placed order into a 500.
 // Fails fast without DATABASE_URL and refuses non-local databases (mfa-test-kit).
+import { flushBackground } from "../shared/background";
 import { test, after, before } from "node:test";
 import assert from "node:assert/strict";
 import { sql } from "drizzle-orm";
@@ -90,12 +91,16 @@ const payload = (key: string, token = "tok-1") => ({
   paymentMethod: "cod",
 });
 
-const post = (body: unknown, ip = nextIp()) =>
-  app.request("/create-order", {
+// The bot-check note, the flags and the abuse counters are written in the background AFTER the response: wait for them before reading the row.
+const post = async (body: unknown, ip = nextIp()) => {
+  const res = await app.request("/create-order", {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": ip },
     body: JSON.stringify(body),
   }, env);
+  await flushBackground();
+  return res;
+};
 
 const countFor = async (key: string) =>
   (await db.select({ id: orders.id }).from(orders).where(eq(orders.idempotencyKey, key))).length;

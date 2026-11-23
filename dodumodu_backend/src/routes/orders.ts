@@ -1,8 +1,9 @@
 import { decideHold, evaluateRpf } from "../abuse/spamDiversion";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { createDb } from "../db";
-import { orderGuard, noteOrderOutcome } from "../middleware/orderGuard";
+import { orderGuard, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
+import { runInBackground } from "../shared/background";
 import { orderSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
@@ -110,7 +111,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     // A malformed body is an INPUT QUALITY problem, not proof of abuse. It is
     // recorded so the shadow report can show how much traffic fails to parse, and
     // it is never on its own a reason to refuse anybody.
-    await noteOrderOutcome(c, "validation_failed");
+    noteOrderOutcomeInBackground(c, "validation_failed");
     return c.json({ error: "Invalid request", fields: parsed.error.flatten().fieldErrors }, 400);
   }
 
@@ -125,7 +126,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
   // Honeypot: a field no person can see. A bot that fills every input is dropped here, and gets a plausible answer so it
   // learns nothing. (Counted in the abuse observations; nothing is stored.)
   if ((parsed.data.website ?? "").trim() !== "") {
-    await noteOrderOutcome(c, "validation_failed");
+    noteOrderOutcomeInBackground(c, "validation_failed");
     return c.json({
       orderId: HELD_ORDER_ID_BASE, reference: "", status: "confirmed_cod", flaggedLate: false, packageId: parsed.data.packageId ?? null,
       quantity: parsed.data.quantity, unitPrice: 0, subtotal: 0, discountPercent: 0, discountAmount: 0, amount: 0,
@@ -138,38 +139,24 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
 
   // INTERNAL ONLY. What the verification said is a note for whoever reviews the order. It never changes whether the order is
   // stored and it is never part of any response: a customer is told their order was received, whatever this says.
+  //
+  // So the customer does not wait for it. A token is checked with Cloudflare AFTER the order is safely stored, in the
+  // background (see afterOrder below), and until that answer lands the order honestly says "unverified". A missing token is
+  // "missing"; a product with the check switched off is "off"; a replay keeps what its order already says.
   let botCheck: "verified" | "missing" | "unverified" | "failed" | "off" = "off";
+  let tokenToCheck: string | null = null;
   if (checkEnabled && (!isReplay || (prefetched.botCheck !== "verified" && prefetched.botCheck !== "off"))) {
     if (!token) {
       botCheck = "missing";
     } else {
-      const why: { codes?: string[] } = {};
-      const outcome = await verifyTurnstileOutcome(c.env, token, remoteIp, parsed.data.idempotencyKey, why);
-      const detail = (why.codes ?? []).join(",").slice(0, 120);
-      if (outcome === "failed") {
-        // A token Cloudflare does not recognise. It is counted as abuse evidence and the order is flagged, but it is STORED:
-        // a refusal here lost orders for real customers (a token that expired on a slow phone, a retry, a blocked script's
-        // leftover value), and what a bot gains from a stored, flagged order is nothing a person reviewing it cannot see.
-        await noteOrderOutcome(c, "turnstile_failed");
-        console.warn(JSON.stringify({ event: "order_stored_despite_refused_token", detail }));
-        botCheck = "failed";
-      } else {
-        botCheck = outcome === "ok" ? "verified" : "unverified";
-      }
+      botCheck = "unverified";
+      tokenToCheck = token;
     }
   } else if (isReplay) {
     botCheck = (prefetched.botCheck as typeof botCheck | null) ?? "off";
   }
 
-  // Fail-open needs brakes, but a brake that REFUSES loses real orders: many phones share one mobile-network address in
-  // Nigeria, so a burst from one address is not evidence of a bot. The order is stored and flagged for a person instead
-  // (the honeypot and the spam rules below remain the automatic defences).
   const riskFlags: string[] = [];
-  if (botCheck === "failed") riskFlags.push("bot_check_failed");
-  if (!isReplay && (botCheck === "missing" || botCheck === "unverified" || botCheck === "failed") && remoteIp) {
-    const recent = await ordersRepo.unverifiedFromIpInLastHour(db, remoteIp).catch(() => 0);
-    if (recent >= UNVERIFIED_PER_IP_PER_HOUR) riskFlags.push("unverified_burst");
-  }
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
 
   // Verified spam (one unproven phone flooding the form) is HELD instead of stored: the customer still sees the normal
@@ -208,6 +195,8 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     const { order, checkoutUrl } = await orderService.createOrder(db, c.env, parsed.data, {
       // The row the guard already found, so a replay does not repeat the lookup.
       prefetched: c.get("prefetchedOrder") ?? null,
+      // The product record read a moment ago FOR THIS REQUEST (never one cached from another order): it is not read twice.
+      product: product ?? undefined,
       // The same header the abuse layer keyed on, so the two cannot disagree about
       // which address an order came from.
       ip: remoteIp || null,
@@ -219,16 +208,14 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
       botCheck,
     });
     created = true;
-    if (!isReplay) {
-      // Internal review labels. Best effort and after the order exists: nothing here can fail or slow the customer's order.
-      const labels = await reviewLabels(db, order, parsed.data, riskFlags).catch((err) => { logError("order_risk_labelling_failed", err); return null; });
-      if (labels) await ordersRepo.addRisk(db, order.id, labels).catch(swallow("orders_best_effort_failed"));
-    }
-    if (isReplay && botCheck === "verified" && order.botCheck !== "verified") {
-      await ordersRepo.setBotCheck(db, order.id, "verified").catch(swallow("orders_best_effort_failed"));
-    }
-    // Bookkeeping must never turn a saved order into a failure for the customer.
-    await noteOrderOutcome(c, "created", { status: order.status, id: order.id }).catch(swallow("orders_best_effort_failed"));
+    // Everything below is internal bookkeeping about an order that is ALREADY stored: the Cloudflare verification, the
+    // review labels and the abuse counters. None of it can fail or slow the customer's response, so it runs in the
+    // background (waitUntil on the Worker). Each step logs its own failure, and an interrupted verification leaves the order
+    // honestly "unverified" rather than claiming anything.
+    runInBackground(c, () => afterOrder({
+      c, db, order, input: parsed.data, isReplay, tokenToCheck, botCheck, remoteIp, riskFlags,
+    }), "order_post_processing_failed");
+    noteOrderOutcomeInBackground(c, "created", { status: order.status, id: order.id });
     // A device or address spreading orders over many different phones is raised as an alert for a person to judge;
     // it runs after the response is decided, never delays it, and never touches the order beyond a tag.
     sendInBackground(c, evaluateRpf(db, c.env, reqMeta));
@@ -293,6 +280,58 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
   }
 });
 
+
+/**
+ * The internal follow-up to a stored order, run off the response path. Order of concern: the Cloudflare answer first (it
+ * decides the bot-check note and a flag), then the review labels. Every step is independent: one failing is logged and the
+ * rest still run.
+ *
+ * A late answer can never overwrite a more authoritative one: the update only applies while the order still carries the
+ * state it was stored with ("unverified" for a fresh order; missing/unverified/failed for an upgrade by a replay), so a
+ * verified order is never downgraded and a concurrent result cannot be lost to an older one.
+ */
+async function afterOrder(a: {
+  c: Context; db: Db; order: OrderRow; input: OrderInput; isReplay: boolean; tokenToCheck: string | null;
+  botCheck: "verified" | "missing" | "unverified" | "failed" | "off"; remoteIp: string; riskFlags: string[];
+}): Promise<void> {
+  const { c, db, order, input, isReplay, tokenToCheck, remoteIp } = a;
+  const flags = [...a.riskFlags];
+  let state = a.botCheck;
+  const env = c.env as Env;
+
+  if (tokenToCheck) {
+    const why: { codes?: string[] } = {};
+    const outcome = await verifyTurnstileOutcome(env, tokenToCheck, remoteIp, input.idempotencyKey, why);
+    const from = isReplay ? ["missing", "unverified", "failed"] : ["unverified"];
+    if (outcome === "ok") {
+      state = "verified";
+      await ordersRepo.setBotCheckIf(db, order.id, "verified", from).catch(swallow("orders_best_effort_failed"));
+    } else if (outcome === "failed") {
+      // A token Cloudflare does not recognise: counted as abuse evidence and the order is flagged, but it is STORED (a refusal
+      // lost real customers: a token that expired on a slow phone, a retry, a blocked script's leftover value).
+      state = "failed";
+      flags.push("bot_check_failed");
+      console.warn(JSON.stringify({ event: "order_stored_despite_refused_token", detail: (why.codes ?? []).join(",").slice(0, 120) }));
+      if (!isReplay) await ordersRepo.setBotCheckIf(db, order.id, "failed", from).catch(swallow("orders_best_effort_failed"));
+      await noteOrderOutcome(c as never, "turnstile_failed").catch(swallow("orders_best_effort_failed"));
+    }
+    // "unavailable" (Cloudflare slow or down, expired/spent token): the order stays "unverified" for a person to review.
+  }
+
+  if (isReplay) return; // a replay creates nothing new to label
+
+  // Fail-open needs brakes, but a brake that REFUSES loses real orders: many phones share one mobile-network address in
+  // Nigeria. The order is stored and flagged for a person instead. This order itself is already stored and counted, so it is
+  // excluded from the count of OTHERS.
+  if ((state === "missing" || state === "unverified" || state === "failed") && remoteIp) {
+    const recent = await ordersRepo.unverifiedFromIpInLastHour(db, remoteIp).catch(() => 0);
+    if (recent - 1 >= UNVERIFIED_PER_IP_PER_HOUR) flags.push("unverified_burst");
+  }
+
+  // Internal review labels: the flags above plus any earlier open order this looks like a repeat of.
+  const labels = await reviewLabels(db, order, input, flags).catch((err) => { logError("order_risk_labelling_failed", err); return null; });
+  if (labels) await ordersRepo.addRisk(db, order.id, labels).catch(swallow("orders_best_effort_failed"));
+}
 
 /**
  * What a person reviewing this order should know: the flags decided above plus any earlier open order it looks like a repeat

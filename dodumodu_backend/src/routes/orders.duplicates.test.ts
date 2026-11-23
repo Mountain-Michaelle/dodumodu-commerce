@@ -1,5 +1,6 @@
 // Probable-duplicate labelling against a real database: it flags a likely repeat of an OPEN order with a reference to it, never
 // refuses or alters the order, never flags a legitimate repeat purchase (earlier order delivered), and survives retries and races.
+import { flushBackground } from "../shared/background";
 import { test, after, before } from "node:test";
 import assert from "node:assert/strict";
 import { sql } from "drizzle-orm";
@@ -59,7 +60,8 @@ const payload = (key: string, over: Record<string, unknown> = {}) => ({
   idempotencyKey: key, turnstileToken: "t-" + key, productId, quantity: 1, customerName: "Dup Fixture", phone: "08037770001", whatsapp: "08037770001",
   address: "5 Dup Street, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "cod", ...over,
 });
-const post = (body: unknown) => app.request("/create-order", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) }, env);
+// The bot-check note, the flags and the abuse counters are written in the background AFTER the response: wait for them before reading the row.
+const post = async (body: unknown) => { const res = await app.request("/create-order", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) }, env); await flushBackground(); return res; };
 const row = async (key: string) => (await db.select().from(orders).where(eq(orders.idempotencyKey, key)))[0];
 
 test("a second order from the same person minutes later is stored AND flagged, pointing at the first", async () => {
