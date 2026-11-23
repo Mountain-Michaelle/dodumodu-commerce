@@ -7,7 +7,7 @@ import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent, onNeedsTap, needsTap } from "./turnstile.js";
+import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent, onNeedsTap, needsTap, onToken, hasFreshToken } from "./turnstile.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -82,6 +82,8 @@ export function initProductPage({ slug, productId }) {
   const optional = (stage, fn) => { try { fn(); } catch (e) { report(stage, e, false); } };
   let verifying = false; // the customer is waiting on the human check (so "tap the box" can replace the wait message)
   let busy = false; // a submit is in flight: a late token must not start a second one beside it
+  let slowTimer = null; // after a while of honest waiting the message says it is slow (never "failed")
+  let parked = null; // { payload, key }: an order stored quietly whose check gave up waiting; a late token completes it
 
   const submitButton = form.querySelector(".submit-button");
   const statusEl = form.querySelector(".form-status");
@@ -138,7 +140,25 @@ export function initProductPage({ slug, productId }) {
 
   // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle.
+  // The message always follows the real state of the check: it never says "failed" while the check is loading or verified.
   optional("turnstile", () => onNeedsTap((needed) => { if (verifying) say(statusEl, needed ? TAP_BOX : VERIFYING, "wait"); }));
+  // A token that arrives after the wait gave up completes the SAME order (same key), if nothing was changed in the meantime.
+  optional("turnstile", () => onToken(() => {
+    if (!parked || busy) return;
+    const { payload, key } = parked;
+    if (JSON.stringify(collectOrderPayload(form, productId)) !== JSON.stringify(payload)) return; // they edited the order: leave it to them
+    parked = null;
+    busy = true;
+    submitButton.disabled = true;
+    submitButton.dataset.loading = "true";
+    say(statusEl, "Placing your order...", "wait");
+    attempt(async () => {
+      const token = (document.querySelector('input[name="turnstileToken"]') || {}).value || "";
+      const next = { ...payload, turnstileToken: token };
+      lastAttemptPayload = next;
+      await submitWithRetry(next, key, { statusEl, retryBanner, submitButton });
+    });
+  }));
   optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
     maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: pricing.packageOptions.length >= 2,
   }).valid));
@@ -427,21 +447,28 @@ export function initProductPage({ slug, productId }) {
       let token = "";
       let payload = collectOrderPayload(form, productId);
       let quiet = null;
+      parked = null;
       if (checkConfigured()) {
         const pending = verifiedToken(); // starts (or continues) the check, urgently
         const now = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), 0))]);
         let check = now;
         if (!check || !check.token) {
           say(statusEl, needsTap() ? TAP_BOX : VERIFYING, "wait"); verifying = true; // a box that is already up says so at once
+          clearTimeout(slowTimer); // honest about a slow link: still waiting, never "failed" while the check is working
+          slowTimer = setTimeout(() => { if (verifying && !needsTap()) say(statusEl, SLOW, "wait"); }, 15_000);
           lastAttemptPayload = payload;
           quiet = recordQuietly(payload, idempotencyKey); // in parallel with the check: it never slows the verification down
           check = await pending;
           verifying = false;
+          clearTimeout(slowTimer);
+          // The mismatch guard: a token that is in the form wins over any "gave up" that raced it.
+          if (!check.token && hasFreshToken()) check = await verifiedToken(0);
         }
         token = check.token;
         if (!token && !check.config) {
           await quiet;
-          checkFailed(); // start over now, so a fresh solve is already running while they read this
+          parked = { payload: { ...payload }, key: idempotencyKey }; // a token that still arrives completes this order by itself
+          checkFailed(); // start over quietly, so a fresh solve is already running while they read this
           say(statusEl, VERIFY_FAILED);
           submitButton.disabled = false;
           submitButton.dataset.loading = "false";
@@ -495,8 +522,9 @@ export function initProductPage({ slug, productId }) {
   owned = true;
 
   const VERIFYING = "Please wait: completing the human verification. If a box appears above, tap it.";
+  const SLOW = "Still verifying: this is slow on your connection. Please keep this page open; if a box appears above, tap it.";
   const TAP_BOX = "Please tap the box above to finish the human verification.";
-  const VERIFY_FAILED = "The human verification did not finish. Your details are kept: check your connection and tap Place order to try again.";
+  const VERIFY_FAILED = "The human verification has not finished yet. Your details are kept. It keeps trying, and your order completes by itself when it does, or tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
   /** The order is recorded and nothing more is needed: leave for the thank-you page. */

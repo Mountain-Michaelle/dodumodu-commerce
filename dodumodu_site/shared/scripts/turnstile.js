@@ -5,22 +5,21 @@
 // form merely coming into view. Nothing here registers a scroll/timer/observer before that first interaction: until then
 // this module costs the page nothing and makes no request to Cloudflare. It starts once per verification lifecycle.
 //
-// IT NEVER COMPETES WITH TYPING. The work is split into two steps. Injecting Cloudflare's script (small) runs in the first
-// pause after the first interaction. DRAWING THE WIDGET (the heavy part: a cross-origin frame that solves a challenge, and
-// that can also take keyboard focus away from the field being typed in) waits until the customer has FILLED IN THE FORM
-// (every required field valid, supplied by the page) and stopped touching it, so it never lands between keystrokes on a
-// weak phone. If they press Place order first, everything runs at once (the order is already safe: see orchestrate.js).
-// If the frame still grabs focus, it is handed straight back to the field they were in, unless they deliberately tapped it.
+// IT NEVER COMPETES WITH TYPING. ONE scheduling rule, in one place (`later`/`tick`). Injecting Cloudflare's script is small and
+// low priority: it runs in the browser's first idle moment after the first interaction, with no extra waiting. DRAWING THE
+// WIDGET (the heavy part: a cross-origin frame that solves a challenge) runs when the form is complete and the customer is not
+// mid-keystroke (a 1.2 s pause if they are still in a text field, at once if they have left it). If the form is not complete
+// it is parked with NO timer until the next field event. If they press Place order first, everything runs at once (the order is
+// already safe: see orchestrate.js). If the frame grabs focus, it is handed straight back to the field they were typing in.
 //
-// A VISIBLE BOX IS NEVER DESTROYED. While Cloudflare is showing the tap box, nothing in this module resets, rebuilds or
-// times it out: the customer may be reading, or tapping Place order first. The wait simply continues, the page says "tap
-// the box", and the box is brought into view. Only a failed round (error, Cloudflare's own timeout, no answer at all) rebuilds
-// the widget, from a clean container, and the rebuilt widget is drawn ALWAYS-VISIBLE so it can never be a blank space.
+// A VISIBLE BOX IS NEVER DESTROYED, AND NOTHING POPS UP BY ITSELF. The widget is always `interaction-only`: invisible unless
+// Cloudflare itself needs a tap. An error, a timeout or a stalled solve restarts it quietly (bounded) and never shows a box.
+// While the tap box is up nothing here resets, rebuilds or times it out. The only time a box is forced visible is the
+// customer's own retry (tapping Place order again after a whole round failed). After a token the box stays for a moment so the
+// customer sees the check mark, then the frame is removed.
 //
-// WHAT THE CUSTOMER SEES. Nothing (`appearance: interaction-only`): the challenge runs invisibly and the box appears only
-// if Cloudflare decides it needs a tap. The container sits directly ABOVE the Place order button and grows downward only
-// (the page's scroll anchoring is off, so nothing above it moves and the page does not scroll). It is never display:none
-// (a hidden iframe can stall the solve).
+// WHAT THE CUSTOMER SEES. Nothing: the challenge runs invisibly. The container sits directly ABOVE the Place order button and
+// grows downward only (scroll anchoring is off). It is never display:none (a hidden iframe can stall the solve).
 //
 // IT NEVER DECIDES WHETHER AN ORDER IS TAKEN. Place order sends the order with a token if one is already there, and
 // without one otherwise (the server records it, internally unconfirmed). The page then keeps the check going and completes
@@ -45,14 +44,16 @@
 // verification too): nothing is requested and every helper resolves at once.
 const ORIGIN = "https://challenges.cloudflare.com";
 const API_SRC = `${ORIGIN}/turnstile/v0/api.js?render=explicit&onload=__turnstileLoaded`;
-const WAIT_MS = 45_000;
+// How long one Place order waits on a check that is still working. Not a failure clock: a slow phone on a slow link can need
+// this long. A tap box that is up is waited on for BOX_PATIENCE_MS instead.
+const WAIT_MS = 120_000;
 const TOKEN_FRESH_MS = 270_000;
 const LOAD_RETRIES = 2;
 // How soon a failed solve is started over. Cloudflare's own default is 8s; on a slow link that is most of the wait.
-const RESTART_AFTER_ERROR_MS = 1200;
+const RESTART_AFTER_ERROR_MS = 1500;
 // A solve that has produced neither a token nor an error for this long is treated as stalled and restarted. Long on
 // purpose: on a very slow link a working solve can take a while, and restarting it early would throw that progress away.
-const STALL_MS = 20_000;
+const STALL_MS = 30_000;
 
 let state = "idle"; // idle -> loading -> ready | failed
 let widgetId = null;
@@ -69,32 +70,30 @@ let watchdog = null;
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
 let lastField = null; // the field the customer was last in, to give focus back to it
 let urgent = false; // an order is waiting on the check: do not wait for a pause in typing (see relax)
-let deferred = [];
+let queued = []; // heavy steps waiting for the form to be complete and the customer to pause (see later/tick)
+let tickTimer = null;
+let tokenListener = null;
 let autoLeft = 1; // automatic restarts still allowed before the check goes quiet (see AUTO_RESTARTS)
 let dormant = false;
 let lastWake = 0;
 let wakePending = false;
 let draws = 0; // widgets drawn in this visit
 let interactive = false; // Cloudflare is showing the tap box and waiting for the customer: never reset or rebuild it
-let visibleMode = false; // after a failed round the widget is drawn always-visible (never a blank invisible box)
+let visibleMode = false; // ONLY the customer's own retry draws the widget always-visible
 let isReady = null; // () => true once every required field of the form is valid (set by armTurnstile)
-let pumping = false;
 let boxListener = null;
 
 const AUTO_RESTARTS = 1;
 const WAKE_GAP_MS = 30_000; // typing wakes a quiet check at most this often
 const MAX_WAKE_DRAWS = 4; // widgets drawn in one visit, beyond which only a tap on Place order starts another
+// A customer still inside a text field gets this much quiet before the widget is drawn.
 const QUIET_MS = 1200;
-// The widget is drawn only when the form is filled in. A customer still inside a text field gets this much extra quiet first.
-const FILLED_QUIET_MS = 2500;
+// After a token, a visible tap box stays this long so the customer sees it succeed.
+const SUCCESS_LINGER_MS = 1500;
 // A tap on Place order does not rebuild a solve that was (re)started within this long: it is already working for them.
 const FRESH_SOLVE_MS = 8000;
 // A visible tap box keeps the waiting customer's order going for this long in all before the wait is given up.
 const BOX_PATIENCE_MS = 180_000;
-// Between evaluating Cloudflare's script and drawing the widget, so the two heavy steps never land together.
-const DRAW_GAP_MS = 800;
-// One schedule for every device (a desktop gets lighter too, and a weak phone needs it): wait for a real pause in typing.
-const quietMs = () => QUIET_MS;
 
 /** The customer is acting: refill the automatic-restart allowance. Returns true if the check had gone quiet. */
 function refill() {
@@ -111,70 +110,53 @@ function spend() {
   return false;
 }
 
-function runDeferred() {
-  const list = deferred;
-  deferred = [];
-  for (const fn of list) fn();
-}
-
 /** The required fields are all valid (a side-effect-free check supplied by the page). With no check supplied: always true. */
 function formValid() {
   if (!isReady) return true;
   try { return Boolean(isReady()); } catch { return true; }
 }
 
-/** The customer has finished the form: it is valid, and they are either out of the text fields or have been still for a while. */
-function filled() {
-  if (!formValid()) return false;
+/** The customer is inside a text field and has typed within the last QUIET_MS. */
+function typingNow() {
   const a = document.activeElement;
-  const typing = a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !/^(radio|checkbox|button|submit|hidden)$/i.test(a.type)));
-  return !typing || Date.now() - lastActivity >= FILLED_QUIET_MS;
+  const inText = a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !/^(radio|checkbox|button|submit|hidden)$/i.test(a.type)));
+  return Boolean(inText) && Date.now() - lastActivity < QUIET_MS;
 }
 
 /**
- * Runs `fn` once the customer has stopped typing and the browser is idle; at once if they pressed Place order. A `gated` step
- * (drawing the widget) also waits until the form is filled in: if it is not, it is parked with no timer at all, and the
- * customer's next field event wakes it.
+ * THE one scheduling decision for heavy work (drawing or restarting the widget). Runs `fn` when the form is complete and the
+ * customer is not mid-keystroke, in an idle moment; at once when Place order is waiting. Until the form is complete it is parked
+ * with no timer at all: the customer's next field event looks again. At most one timer exists at any time.
  */
-function defer(fn, gated = false) {
+function later(fn) {
   if (urgent) return void fn();
-  fn.gated = gated;
-  deferred.push(fn);
-  pump();
+  if (!queued.includes(fn)) queued.push(fn);
+  tick();
 }
 
-function pump() {
-  if (pumping || !deferred.length) return;
-  pumping = true;
-  check();
-}
-
-function check() {
-  if (!deferred.length) { pumping = false; return; }
-  if (urgent) { pumping = false; return void runDeferred(); }
-  const wait = quietMs() - (Date.now() - lastActivity);
-  if (wait > 0) return void setTimeout(check, wait);
-  const act = () => {
-    if (!deferred.length) { pumping = false; return; }
-    if (Date.now() - lastActivity < quietMs()) return void check();
-    const open = filled();
-    const run = deferred.filter((f) => !f.gated || open);
-    deferred = deferred.filter((f) => f.gated && !open);
-    for (const f of run) f();
-    if (deferred.length && run.length) return void check(); // steps queued by the ones that just ran face the same gate at once
-    if (deferred.length && formValid()) { // valid, but they are still in a field: look again once they have been still long enough
-      const more = FILLED_QUIET_MS - (Date.now() - lastActivity);
-      if (more > 0) return void setTimeout(check, more);
-    }
-    pumping = false; // anything left is parked until the next field event
-  };
+function tick() {
+  clearTimeout(tickTimer);
+  tickTimer = null;
+  if (!queued.length) return;
+  if (urgent) return void runQueued();
+  if (!formValid()) return; // parked: no timer, no polling
+  if (typingNow()) { tickTimer = setTimeout(tick, Math.max(50, QUIET_MS - (Date.now() - lastActivity))); return; }
+  const act = () => { if (!urgent && (!formValid() || typingNow())) return void tick(); runQueued(); };
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(act, { timeout: 3000 });
-  else setTimeout(act, 0);
+  else tickTimer = setTimeout(act, 0);
+}
+
+function runQueued() {
+  const list = queued;
+  queued = [];
+  for (const fn of list) fn();
 }
 
 function goUrgent() {
   urgent = true;
-  runDeferred();
+  clearTimeout(tickTimer);
+  tickTimer = null;
+  runQueued();
 }
 
 /**
@@ -254,35 +236,41 @@ function setNeedsTap(on) {
 /** Called by the page: `fn(true)` when Cloudflare needs a tap, `fn(false)` when it no longer does. */
 export const onNeedsTap = (fn) => { boxListener = fn; };
 
+/** Called by the page whenever a fresh token arrives (also one that arrives after the wait gave up), so a parked order can finish. */
+export const onToken = (fn) => { tokenListener = fn; };
+
+/** True when a fresh, unspent token is in the form right now. */
+export const hasFreshToken = () => turnstileConfigured() && tokenIsFresh();
+
 /** True while the tap box is up and waiting for the customer. */
 export const needsTap = () => interactive;
 
 /**
  * Starts over from a CLEAN container: the old widget is removed, whatever is left of it in the page is cleared, and a new one is
- * drawn always-visible (so a failed round can never leave a blank, invisible box). If the script itself never arrived, it is
+ * drawn interaction-only (or always-visible when the customer themself retried). If the script itself never arrived, it is
  * requested again instead.
  */
-function rebuild() {
+function rebuild(visible = false) {
   clearTimeout(restartTimer);
   restartTimer = null;
   clearToken();
   setNeedsTap(false);
   solveAt = Date.now();
-  visibleMode = true;
+  visibleMode = visible; // only the customer's own retry is drawn always-visible
   try { if (widgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") window.turnstile.remove(widgetId); } catch { /* it is going away anyway */ }
   widgetId = null;
   const host = hostEl();
   if (host) while (host.firstChild) host.removeChild(host.firstChild);
   showBox(false);
   if (!window.turnstile) { state = "failed"; return void arm(); }
-  draw()
+  draw();
 }
 
 /**
  * Starts the solve over. A plain reset() is enough for a stalled or errored solve; if the widget cannot be reset (or has
  * kept failing) it is torn down and drawn again from scratch, and if the script itself never arrived it is requested again.
  */
-function restartSolve(hard = false) {
+function restartSolve(hard = false, visible = false) {
   if (interactive) return; // the tap box is up and waiting for the customer: never destroy it
   clearTimeout(restartTimer);
   restartTimer = null;
@@ -291,7 +279,7 @@ function restartSolve(hard = false) {
   if (state === "failed") return void arm();
   if (widgetId === null) return void ensureWidget(); // the widget was removed after the last token: draw a new one
   if (!window.turnstile) return;
-  if (hard) return void rebuild();
+  if (hard) return void rebuild(visible);
   try {
     window.turnstile.reset(widgetId);
   } catch {
@@ -311,14 +299,16 @@ function startWatchdog() {
   if (watchdog) return;
   watchdog = setInterval(() => {
     if (!waiters.length) { clearInterval(watchdog); watchdog = null; return; }
-    if (!interactive && !tokenIsFresh() && Date.now() - solveAt > STALL_MS) restartSolve(false);
+    // One quiet restart of a solve that has said nothing for STALL_MS; after that the wait simply continues (bounded by the
+    // waiter's own limit), because restarting again and again throws away progress and builds yet another frame.
+    if (!interactive && !tokenIsFresh() && Date.now() - solveAt > STALL_MS && spend()) restartSolve(false);
   }, 3000);
 }
 
 /** Draws the widget if the script is there and no widget exists (it is removed after every token to free its iframe). */
 function ensureWidget() {
   if (state !== "ready" || widgetId !== null) return;
-  defer(draw, true);
+  later(draw);
 }
 
 /** Frees the widget's iframe once its token is safely in the form. The token stays valid without it. */
@@ -348,16 +338,19 @@ function renderWidget() {
       if (input) input.value = token;
       issuedAt = Date.now();
       errors = 0;
+      const sawBox = interacted;
       interacted = false;
       tapRestart = false;
       visibleMode = false;
       setNeedsTap(false);
       clearTimeout(restartTimer);
       restartTimer = null;
-      showBox(false);
+      if (!sawBox) showBox(false); // a tap box stays for a moment so the customer sees it succeed (below)
       settle(null);
       relax();
-      setTimeout(() => { if (tokenIsFresh()) removeWidget(); }, 0); // out of Cloudflare's callback first, then free the iframe
+      if (tokenListener) try { tokenListener(); } catch { /* a listener must never break the check */ }
+      // Out of Cloudflare's callback first, then free the iframe (after the check mark has been seen, if there was a box).
+      setTimeout(() => { if (tokenIsFresh()) { removeWidget(); showBox(false); } }, sawBox ? SUCCESS_LINGER_MS : 0);
     },
     // A configuration problem (bad/disabled site key, hostname not allowed) can never fix itself: say so at once
     // instead of waiting out the clock.
@@ -369,15 +362,11 @@ function renderWidget() {
         settle(err);
         return true;
       }
-      // Transient (a dropped connection, a challenge that failed). Never leave the customer with a silent, invisible
-      // widget: if they are waiting, or had just tapped the box, show it (so Cloudflare's own message and Retry are
-      // reachable), and start the solve over without waiting out Cloudflare's slower retry.
+      // Transient (a dropped connection, a challenge that failed). Restarted quietly, a bounded number of times: no box pops
+      // up and no "failed" message is shown for something that is being retried. If a tap box was up it stays as it is.
       errors += 1;
       clearToken();
-      setNeedsTap(false);
-      visibleMode = true; // whatever is drawn next is always visible
-      if (waiters.length || interacted) showBox(true);
-      if (spend()) scheduleRestart();
+      if (!interactive) { if (spend()) scheduleRestart(); }
       return false;
     },
     "unsupported-callback"() {
@@ -388,7 +377,7 @@ function renderWidget() {
       return true;
     },
     // The tap-to-verify box timed out unanswered: start over instead of leaving a dead box behind.
-    "timeout-callback"() { setNeedsTap(false); visibleMode = true; if (spend()) rebuild(); else showBox(true); },
+    "timeout-callback"() { setNeedsTap(false); interacted = false; showBox(false); if (spend()) rebuild(false); },
     // An expired token is dropped; it is replaced (at most AUTO_RESTARTS times in a row) or left until the customer interacts.
     "expired-callback"() { clearToken(); if (!interactive && spend()) restartSolve(false); },
     // The challenge needs a tap: show the box, and if someone is already waiting, bring it into view.
@@ -400,7 +389,8 @@ function renderWidget() {
       // ("nearest"), never a smooth scroll that makes the page appear to jump.
       if (waiters.length) hostEl()?.scrollIntoView?.({ block: "nearest" });
     },
-    "after-interactive-callback"() { setNeedsTap(false); if (!visibleMode) showBox(false); },
+    // The customer tapped: the verifying that follows is invisible again unless the retry is the customer's own.
+    "after-interactive-callback"() { setNeedsTap(false); },
   });
   if (visibleMode) showBox(true);
   guardFocus(prevFocus);
@@ -418,10 +408,8 @@ function loadScript() {
   // customer waited the full timeout at "Place order" with nothing ever loading.
   window.__turnstileLoaded = () => {
     state = "ready";
-    // Drawing the widget is the heavy part: do it in a pause in typing, not between two keystrokes, and not in the same
-    // stretch as evaluating Cloudflare's script.
-    const go = () => defer(draw, true);
-    if (urgent) go(); else setTimeout(go, DRAW_GAP_MS);
+    // Drawing the widget is the heavy part: the one scheduling rule (later) decides when.
+    later(draw);
   };
   const script = document.createElement("script");
   script.src = API_SRC;
@@ -434,7 +422,9 @@ function loadScript() {
     state = "failed";
     settle(new Error("Challenge could not load"));
   };
-  defer(() => document.head.appendChild(script)); // after a pause in typing; at once if Place order was pressed
+  // The script is small and low priority: first idle moment, no extra waiting (the widget draw is what waits for a quiet form).
+  if (!urgent && typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => document.head.appendChild(script), { timeout: 2000 });
+  else document.head.appendChild(script);
 }
 
 let wakeListening = false;
@@ -457,14 +447,14 @@ function wakeOnInteraction() {
   if (Date.now() - lastWake < WAKE_GAP_MS || draws >= MAX_WAKE_DRAWS || wakePending) return;
   lastWake = Date.now();
   wakePending = true;
-  defer(() => {
+  later(() => {
     wakePending = false;
     if (tokenIsFresh() || (widgetId !== null && !dormant)) return;
     refill();
     errors = 0;
     if (state === "failed") return void arm();
     restartSolve(false);
-  }, true);
+  });
 }
 
 export function armTurnstile(formEl, ready) {
@@ -482,7 +472,7 @@ export function armTurnstile(formEl, ready) {
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
     arm();
     wakeOnInteraction();
-    pump(); // a parked draw step looks again: the form may have just been filled in
+    tick(); // a parked step looks again: the form may have just been filled in
   };
   // These stay for the page's life: each call only records "the customer is typing" (one timestamp, one reference), which
   // is what lets the check wait for a pause. arm() does nothing after the first call.
@@ -518,9 +508,10 @@ export function ensureToken(ms = WAIT_MS) {
   } else if (widgetId !== null) {
     const age = Date.now() - solveAt;
     if ((tapRestart && age > FRESH_SOLVE_MS) || errors > 0 || age > STALL_MS) {
-      const hard = tapRestart || errors > 2 || visibleMode;
+      const hard = tapRestart || errors > 2;
+      const mine = tapRestart; // the customer is trying again themself: this one may show Cloudflare's own box
       tapRestart = false;
-      restartSolve(hard);
+      restartSolve(hard, mine);
     }
   }
 
@@ -548,7 +539,9 @@ export function ensureToken(ms = WAIT_MS) {
 export function checkFailed() {
   tapRestart = true;
   interactive = false; // a failed round: whatever box there was is not working
-  restartSolve(true);
+  // A solve that is still alive keeps running (its token would complete the parked order by itself). Only one that has errored or
+  // vanished is started over, quietly, from a clean container. The customer's next tap on Place order starts over once more.
+  if (widgetId === null || state === "failed" || errors > 0) restartSolve(true, false);
 }
 
 /**
@@ -573,6 +566,7 @@ export function resetTurnstile() {
   if (widgetId !== null && window.turnstile) {
     try { window.turnstile.reset(widgetId); } catch { /* the widget is still loading: nothing to reset */ }
   }
+  if (!interactive) showBox(false);
   // Anyone parked on the old token can never be satisfied by it.
   settle(new Error("Challenge was reset"));
 }
