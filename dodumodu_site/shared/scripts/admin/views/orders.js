@@ -848,6 +848,9 @@ export function ordersView({ shell, identity }) {
           ["Customer", order.customerName],
           ["Phone", el("span", { class: "mono", text: order.phone })],
           ["WhatsApp", el("span", { class: "mono", text: order.whatsapp })],
+          ["IP address", order.createdFromIp
+            ? el("span", { class: "mono strong", text: order.createdFromIp })
+            : el("span", { class: "muted", text: "Not recorded" })],
           ...(order.botCheck ? [["Bot check", { verified: "Verified", off: "Off for this product", missing: "Pending (no result received)", unverified: "Pending (could not be confirmed)", failed: "Failed (token refused by Cloudflare)" }[order.botCheck] || order.botCheck]] : []),
           ...(duplicateSummary(order) ? [["Looks like a repeat of", duplicateSummary(order)]] : []),
           ["Address", el("div", { class: "stack" },
