@@ -73,6 +73,16 @@ export const ordersRepo = {
   },
 
   /**
+   * Record what Cloudflare said, but ONLY while the order still carries one of the states it could have been stored with.
+   * A late or repeated answer therefore cannot overwrite a more authoritative state (a verified order is never downgraded,
+   * a result that arrives after another has landed changes nothing).
+   */
+  async setBotCheckIf(db: Db, id: number, status: "verified" | "failed", onlyFrom: string[]): Promise<void> {
+    await db.update(orders).set({ botCheck: status })
+      .where(and(eq(orders.id, id), inArray(orders.botCheck, onlyFrom)));
+  },
+
+  /**
    * Internal review labels for an order. Adds to what is there, never removes, and never touches anything the customer sees.
    * `duplicateRefs` is written only when given (a probable-duplicate pointer), so a later flag cannot erase an earlier one.
    */

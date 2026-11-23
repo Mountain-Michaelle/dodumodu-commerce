@@ -115,6 +115,8 @@ export const orderService = {
     // round trip, not a second source of truth.
     options: {
       prefetched?: OrderRow | null;
+      /** The product record the caller read for THIS request, so it is not read a second time. Never a cached copy from another request. */
+      product?: Awaited<ReturnType<typeof productsRepo.findById>>;
       ip?: string | null;
       deviceId?: string | null;
       clientKind?: string | null;
@@ -149,7 +151,9 @@ export const orderService = {
       return { order: existing, checkoutUrl };
     }
 
-    const product = await productsRepo.findById(db, input.productId);
+    const product = options.product && options.product.id === input.productId
+      ? options.product
+      : await productsRepo.findById(db, input.productId);
     if (!product || !product.active) throw new ProductNotFoundError(String(input.productId));
 
     const selection = resolveSelection(product, input, parseInt(env.MAX_ORDER_QUANTITY, 10));

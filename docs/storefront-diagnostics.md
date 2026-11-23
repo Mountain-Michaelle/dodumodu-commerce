@@ -74,3 +74,23 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 - the small script is fetched in the first pause (as before);
 - the heavy widget is drawn only when every required field is valid and the customer is out of the text fields (or still for 2.5 s), or when Place order is tapped (the order is already stored, see above).
 - Not measured on a real phone from here: record a session with `docs/storefront-diagnose.js` (long tasks, heap, lifecycle) and compare.
+
+## Human check: scheduling, lifecycle and what the customer sees (Nov 2026)
+
+**Scheduling (one rule, `later`/`tick` in `turnstile.js`).** Cloudflare's small script is injected in the first idle moment after the
+first form interaction (low priority, no extra waiting). Drawing the widget, the heavy part, waits until the form is complete and the
+customer is not mid-keystroke (1.2 s pause inside a text field, immediately once they leave it). An incomplete form parks the step with
+no timer; the next field event looks again. Place order runs everything at once. No per-keystroke timers, no polling.
+
+**Lifecycle.** The widget is always `interaction-only`. Errors, timeouts and stalled solves restart it quietly and a bounded number of
+times; no box pops up and no "failed" wording appears while something is loading or verified. A box is forced visible only on the
+customer's own retry (tapping Place order again after a whole round did not finish). After a token, a tap box stays 1.5 s (so the
+check mark is seen), then the frame is removed. A wait is 120 s (180 s with a tap box up), not a 45 s failure; after 15 s the message
+says it is slow, after the cap it says "has not finished yet", keeps the working solve alive, and a token that arrives later
+completes the same order (same idempotency key) automatically, unless the customer edited the form meanwhile.
+
+**Server.** The order is stored and answered first; Siteverify, review labels, risk flags and abuse counters run in the background
+(`waitUntil`). `bot_check` is written with a guard (`setBotCheckIf`) so a late result never overwrites a more authoritative state.
+
+**Not verified here:** real Cloudflare behaviour and real low-RAM Android devices. All checks use a fake Turnstile in real Chromium
+(including 6x CPU slowdown, which is not a memory test). Measure on the actual phone.

@@ -18,7 +18,7 @@ import type { Env } from "../env";
 import type { Db } from "../db";
 import { q1, sql } from "../auth/sql";
 import { resendProvider, fromForEnv } from "../auth/email";
-import { swallow } from "../shared/logger";
+import { flushBackground, runInBackground } from "../shared/background";
 
 export type OrderPayload = Record<string, unknown>;
 export interface OrderMailMeta { ip: string | null; clientKind: string | null; }
@@ -33,22 +33,12 @@ let adminCache: { email: string; at: number } | null = null;
 /** Test hook: forget the cached admin address. */
 export function resetOrderMailCache(): void { adminCache = null; }
 
-// In-flight sends, so tests (and a graceful shutdown) can wait for them.
-const pending = new Set<Promise<unknown>>();
-export async function flushOrderMail(): Promise<void> {
-  while (pending.size > 0) await Promise.allSettled([...pending]);
-}
+// Sends and every other background task share one tracker (shared/background.ts), so tests and a graceful shutdown can wait for all of them.
+export const flushOrderMail = flushBackground;
 
 /** Run a send without delaying the response: waitUntil on the Worker, detached on Node. */
 export function sendInBackground(c: Context, p: Promise<unknown>): void {
-  const tracked = p.catch(swallow("orderBackupMailer_best_effort_failed")).finally(() => pending.delete(tracked));
-  pending.add(tracked);
-  try {
-    const ctx = (c as Context & { executionCtx?: { waitUntil?: (x: Promise<unknown>) => void } }).executionCtx;
-    if (ctx?.waitUntil) ctx.waitUntil(tracked);
-  } catch {
-    /* Node: executionCtx getter throws; the promise simply runs detached */
-  }
+  runInBackground(c, p, "orderBackupMailer_best_effort_failed");
 }
 
 /** Sanitize a value for inclusion in email text. */
