@@ -538,11 +538,14 @@ ok("turnstile: nothing but form focus/typing/change can start it (no observer, s
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody));
 ok("turnstile: the start waits for a pause in typing (and an idle browser) so it cannot lag keystrokes",
   /QUIET_MS/.test(turnstileCode) && /requestIdleCallback/.test(turnstileCode) && /defer\(\(\) => document\.head\.appendChild\(script\)\)/.test(turnstileCode)
-    && /defer\(\(\) => \{\s*try \{ renderWidget/.test(turnstileCode));
+    && /defer\(draw, true\)/.test(turnstileCode));
 ok("turnstile: focus taken by Cloudflare's frame is handed back to the field being typed in",
   /guardFocus\(prevFocus\)/.test(turnstileCode) && /prev\.focus\(\{ preventScroll: true \}\)/.test(turnstileCode));
-ok("turnstile: the only triggers are focusin, input and change on the form",
-  /\["focusin", "input", "change"\]/.test(turnstileCode));
+ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
+  /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
+ok("turnstile: drawing the widget is gated on the form being filled in, and a visible tap box is never reset",
+  /defer\(draw, true\)/.test(turnstileCode) && /function filled\(\)/.test(turnstileCode) && /if \(interactive\) return; \/\/ the tap box is up/.test(turnstileCode));
+ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
 ok("turnstile: the box is never scrolled into view smoothly (the page must not jump)",
   !/behavior:\s*"smooth"/.test(turnstileCode));
 ok("orders: the page never reads a bot-check status from the response and never asks for a second submit",

@@ -26,7 +26,8 @@ if (!existsSync(distDir)) {
 const BUDGETS = {
   page: 10.5 * 1024,   // HTML document, preview script included (CSS is linked)
   // 5.5 (was 5.3): the package radio cards (dot, selected state, narrow-phone layout, focus ring) +0.2 KB gzipped; the old quantity-price box rules left in the same change.
-  css: 5.5 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  // 5.6 (was 5.5): the package radio cards and the more visible quantity stepper (~0.25 KB gzipped); the old quantity price box rules left in the same change.
+  css: 5.6 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
   // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
   // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
@@ -40,12 +41,14 @@ const BUDGETS = {
   // declared "owned" once its submit/retry handlers exist (and init failures are reported, not swallowed); every submission restores the buttons
   // if anything throws and keeps one idempotency key; Place order waits for the human check instead of sending first; the sticky bar is one
   // rAF-coalesced path.
-  // 10.6 (was 10.5): package radios + the quantity stepper under them, priced by the one shared price card (+0.06 KB gzipped)
-  js: 10.6 * 1024,     // the whole customer bundle
+  // 11.0 (was 10.5): the check no longer draws the heavy widget while the customer is typing (form-filled gate), never destroys a visible
+  // tap box, rebuilds a failed one from a clean container, and tells the customer what to do (~0.45 KB gzipped for all of it).
+  // 11.2 (was 11.0): package radios + the quantity stepper under them, priced by one shared price card (~0.4 KB gzipped).
+  js: 11.2 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 25.6 * 1024,  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 26.3 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -230,7 +233,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.341d5112.min.js", css: "site.161ec2df.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.b65bbede.min.js", css: "site.b6526593.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

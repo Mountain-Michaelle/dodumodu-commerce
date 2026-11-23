@@ -9,10 +9,12 @@ const scripts = [];
 const globalListeners = [];
 let rendered = null;
 let resets = 0;
+let renders = 0;
+const restarts = () => resets + renders; // a restart is a reset of the widget or a clean rebuild (a new widget)
 globalThis.window = {
   turnstile: {
     ready() { /* real api.js: never calls back for async/defer scripts */ },
-    render(_el, opts) { rendered = opts; return "w1"; },
+    render(_el, opts) { rendered = opts; renders += 1; return "w1"; },
     reset() { resets += 1; input.value = ""; },
   },
   addEventListener(ev) { globalListeners.push(`window:${ev}`); },
@@ -42,7 +44,7 @@ globalThis.document.removeEventListener = () => {};
 
 const { armTurnstile, ensureToken, checkFailed, verifiedToken, endUrgent, checkConfigured } = await import("../shared/scripts/turnstile.js");
 armTurnstile(formEl);
-assert.deepEqual(Object.keys(formListeners).sort(), ["change", "focusin", "input"], "the ONLY triggers are focusin, input and change");
+assert.deepEqual(Object.keys(formListeners).sort(), ["change", "focusin", "focusout", "input"], "the ONLY triggers are focus, input and change events (focusout only re-checks that the form is filled in)");
 assert.equal(scripts.length, 0, "nothing is requested at page load");
 assert.deepEqual(globalListeners, [], "no window/document listener (scroll, visibility, online, load) exists before the first interaction");
 assert.equal(timersBefore.length, 0, "no timer is scheduled by arming");
@@ -73,11 +75,11 @@ assert.equal(input.value, "tok-123", "the token is in the form");
 input.value = "";
 host.dataset.ready = "false";
 const waiting = ensureToken(5000);
-const resetsBefore = resets;
+const resetsBefore = restarts();
 assert.equal(rendered["error-callback"]("300030"), false, "transient errors are left to Cloudflare as well");
 assert.equal(host.dataset.ready, "true", "a customer who is waiting can see the box after an error");
 await new Promise((r) => setTimeout(r, 1500));
-assert.ok(resets > resetsBefore, "the page restarted the solve by itself after the error");
+assert.ok(restarts() > resetsBefore, "the page restarted the solve by itself after the error");
 rendered.callback("tok-after-error");
 await waiting;
 assert.equal(input.value, "tok-after-error");
@@ -85,13 +87,22 @@ assert.equal(host.dataset.ready, "false", "the box is hidden again once a token 
 
 // A round of waiting that failed starts the check over at once, and again at the customer's next tap.
 input.value = "";
-const beforeFail = resets;
+const beforeFail = restarts();
 checkFailed();
-assert.ok(resets > beforeFail, "a failed round restarts the check immediately");
-const beforeTap = resets;
+assert.ok(restarts() > beforeFail, "a failed round restarts the check immediately");
+const beforeTap = restarts();
 const tap = ensureToken(300);
-assert.ok(resets > beforeTap, "the next tap restarts it again when there is still no token");
+assert.equal(restarts(), beforeTap, "a tap right after a clean rebuild leaves that fresh solve alone (it is already working for them)");
 await assert.rejects(tap);
+{ // ...but a solve that has had its chance (older than FRESH_SOLVE_MS) and produced nothing is rebuilt at the tap
+  checkFailed();
+  const realNow = Date.now; Date.now = () => realNow() + 9000;
+  const before = restarts();
+  const again = ensureToken(300);
+  assert.ok(restarts() > before, "the tap rebuilds a solve that is old and still has no token");
+  Date.now = realNow;
+  await assert.rejects(again);
+}
 
 // A configuration error (bad key, hostname not allowed) fails at once with a distinct code, not after the timeout.
 input.value = "";
@@ -270,4 +281,91 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
     assert.deepEqual(again, { token: "tok-ready" }); assert.equal(scripts.length, n); }
 }
 console.log("PASS  turnstile frees its widget after a token, never refreshes on its own, restarts once automatically, and wakes only on form interaction");
+
+// ---- A visible tap box is never destroyed; a failed round rebuilds from a clean, always-visible widget; the heavy draw waits for a filled form ----
+{
+  const wait = (ms) => new Promise((r) => realSetTimeout(r, ms));
+  await wait(4000); // timers left running by the earlier blocks' module instances share the global widget mock: let them drain first
+  async function fresh(tag, ready) {
+    const mod = await import(`../shared/scripts/turnstile.js?box-${tag}`);
+    const listeners = {};
+    const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); }, removeEventListener() {} };
+    const c = { render: 0, remove: 0, reset: 0, opts: null, n: 0 };
+    window.turnstile = { ready() {}, render(_e, o) { c.render += 1; c.opts = o; return `b-${tag}-${++c.n}`; }, remove() { c.remove += 1; }, reset() { c.reset += 1; } };
+    input.value = ""; host.dataset.ready = "false"; host.firstChild = null;
+    mod.armTurnstile(form, ready);
+    const fire = (ev = "input") => { for (const fn of listeners[ev] || []) fn({ type: ev }); };
+    return { mod, c, fire };
+  }
+
+  // (1) THE BUG: the customer ignores the visible box for a long time, then taps Place order. The box must survive the tap.
+  {
+    const t = await fresh("ignored");
+    const first = t.mod.verifiedToken(300); // Place order before anything loaded: starts the check
+    window.__turnstileLoaded(); await wait(20);
+    assert.equal(t.c.render, 1);
+    let tapNeeded = []; t.mod.onNeedsTap((v) => tapNeeded.push(v));
+    t.c.opts["before-interactive-callback"](); // Cloudflare shows the tap box
+    assert.deepEqual(tapNeeded, [true], "the page is told a tap is needed (it can say so)");
+    assert.equal(host.dataset.ready, "true");
+    let firstDone = false; first.then(() => { firstDone = true; });
+    await wait(450); // the first wait's own time (300 ms) is over while the box is up...
+    assert.equal(firstDone, false, "...and it is NOT given up on: a customer looking at a working box keeps their wait");
+    const realNow = Date.now; Date.now = () => realNow() + 120_000; // ...two minutes pass with the box on screen, ignored
+    const before = t.c.render + t.c.remove + t.c.reset;
+    const again = t.mod.verifiedToken(300); // the customer taps Place order
+    await wait(450);
+    assert.equal(t.c.render + t.c.remove + t.c.reset, before, "the visible box is NOT reset, removed or redrawn by the tap (that was the bug)");
+    assert.equal(host.dataset.ready, "true", "and it is still shown");
+    t.c.opts.callback("tok-after-ignoring"); // the customer finally taps the box
+    Date.now = realNow;
+    assert.deepEqual(await again, { token: "tok-after-ignoring" }, "the wait kept going and completed from the very same box");
+    assert.deepEqual(await first, { token: "tok-after-ignoring" }, "and so did the first one");
+    assert.deepEqual(tapNeeded, [true, false], "the page is told the tap is done");
+  }
+
+  // (2) Even a check that has been quietly solving for a long time is left alone once its box is up (watchdog included).
+  {
+    const t = await fresh("watchdog");
+    const w = t.mod.verifiedToken(4000); window.__turnstileLoaded(); await wait(20);
+    t.c.opts["before-interactive-callback"]();
+    const realNow = Date.now; Date.now = () => realNow() + 60_000;
+    await wait(3300); // one watchdog tick (3 s) with a stalled-looking solve
+    Date.now = realNow;
+    assert.equal(t.c.reset + t.c.remove, 0, "the stall watchdog does not restart a solve that is waiting for the customer's tap");
+    t.c.opts.callback("tok-w"); await w;
+  }
+
+  // (3) Cloudflare times the tap box out, or the round fails: the next draw is a CLEAN rebuild, always-visible (never a blank invisible box).
+  {
+    const t = await fresh("rebuild");
+    const w = t.mod.verifiedToken(200); window.__turnstileLoaded(); await wait(20);
+    assert.equal(t.c.opts.appearance, "interaction-only", "the first widget is invisible unless a tap is needed");
+    await w; t.mod.checkFailed();
+    assert.equal(t.c.render, 2, "a failed round draws a new widget");
+    assert.equal(t.c.opts.appearance, "always", "...and it is always visible, so it can never be a blank space");
+    assert.equal(host.dataset.ready, "true", "its space is reserved only because it is really there");
+    t.c.opts.callback("tok-r");
+    assert.equal(host.dataset.ready, "false", "a token hides it again");
+  }
+
+  // (4) THE GATE: while the form is not filled in, the heavy widget is not drawn however long the customer pauses; once it is, it is drawn.
+  {
+    let valid = false;
+    const t = await fresh("gate", () => valid);
+    t.fire("input"); await wait(1500);
+    window.__turnstileLoaded(); await wait(2200);
+    assert.equal(t.c.render, 0, "an unfinished form: the script may be there, but the heavy widget is not drawn between keystrokes");
+    t.fire("input"); await wait(1500);
+    assert.equal(t.c.render, 0, "still unfinished after another pause");
+    valid = true; t.fire("change"); await wait(1500);
+    assert.equal(t.c.render, 1, "the form is filled in and quiet: now it is drawn");
+    // Place order pressed on an unfinished form still works at once.
+    const u = await fresh("gate-urgent", () => false);
+    const v = u.mod.verifiedToken(500); window.__turnstileLoaded();
+    assert.equal(u.c.render, 1, "Place order bypasses the gate (the customer is waiting)");
+    u.c.opts.callback("t"); await v;
+  }
+}
+console.log("PASS  a visible box survives a tap and the watchdog; failed rounds rebuild clean and always-visible; the heavy draw waits for a filled form");
 process.exit(0); // pending Cloudflare-restart timers are not waited for

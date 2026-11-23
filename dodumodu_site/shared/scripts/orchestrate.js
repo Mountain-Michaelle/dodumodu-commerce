@@ -8,7 +8,8 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent } from "./turnstile.js";
+import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent, onNeedsTap, needsTap } from "./turnstile.js";
+import { say } from "./notice.js";
 
 import "./stick.js";
 
@@ -71,6 +72,7 @@ export function initProductPage({ slug, productId }) {
   // looks ready and cannot submit. Optional features (turnstile arming, option lists, page data) fail on their own, noisily
   // once, without taking the order form with them.
   const optional = (stage, fn) => { try { fn(); } catch (e) { report(stage, e, false); } };
+  let verifying = false; // the customer is waiting on the human check (so "tap the box" can replace the wait message)
   let busy = false; // a submit is in flight: a late token must not start a second one beside it
 
   const submitButton = form.querySelector(".submit-button");
@@ -145,7 +147,10 @@ export function initProductPage({ slug, productId }) {
 
   // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle.
-  optional("turnstile", () => armTurnstile(form));
+  optional("turnstile", () => onNeedsTap((needed) => { if (verifying) say(statusEl, needed ? TAP_BOX : VERIFYING, "wait"); }));
+  optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
+    maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: pricing.packageOptions.length >= 2,
+  }).valid));
 
   // The gallery, testimonials, prices and delivery options are all printed into a published page, so rendering needs no
   // backend request. Only a page built without them (local dev, the source page) falls back to the API.
@@ -322,7 +327,7 @@ export function initProductPage({ slug, productId }) {
   const unmark = (event) => {
     const field = event.target && event.target.closest ? event.target.closest(".field") : null;
     if (field && field.dataset.invalid === "true") setFieldError(field, "");
-    if (statusEl.textContent === INVALID_NOTE && !form.querySelector('.field[data-invalid="true"]')) statusEl.textContent = "";
+    if (statusEl.textContent === INVALID_NOTE && !form.querySelector('.field[data-invalid="true"]')) say(statusEl, "");
   };
   form.addEventListener("input", unmark);
   form.addEventListener("change", unmark);
@@ -344,8 +349,6 @@ export function initProductPage({ slug, productId }) {
     if (deliverySelect.value && !offeredDeliveryChoices().some((o) => o.value === deliverySelect.value)) {
       deliverySelect.value = "";
     }
-    statusEl.textContent = "Draft restored.";
-    form.addEventListener("input", () => { statusEl.textContent = ""; }, { once: true });
   }
 
   /**
@@ -373,7 +376,7 @@ export function initProductPage({ slug, productId }) {
     for (const field of form.querySelectorAll(".field")) setFieldError(field, "");
     if (retryBanner) retryBanner.dataset.visible = "false";
     if (lateWarning) lateWarning.dataset.visible = "false";
-    if (statusEl) statusEl.textContent = "";
+    if (statusEl) say(statusEl, "");
     // Re-renders the breakdown at one unit and re-runs the COD gate against the
     // now-empty state, which makes this the page's genuine first-paint state.
     rerenderPricing();
@@ -398,7 +401,7 @@ export function initProductPage({ slug, productId }) {
       setFieldError(field, errors[name]);
     }
     if (!valid) {
-      statusEl.textContent = INVALID_NOTE;
+      say(statusEl, INVALID_NOTE);
       focusFirstInvalid();
       return;
     }
@@ -412,7 +415,7 @@ export function initProductPage({ slug, productId }) {
       const decision = decideCod(stateSelect?.value || "", currentUnits(), paymentRules);
       if (!decision.allowed) {
         setFieldError(paymentField, decision.message);
-        statusEl.textContent = decision.message;
+        say(statusEl, decision.message);
         focusFirstInvalid();
         return;
       }
@@ -421,7 +424,7 @@ export function initProductPage({ slug, productId }) {
     submitButton.disabled = true;
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
-    statusEl.textContent = "Placing your order...";
+    say(statusEl, "Placing your order...", "wait");
     busy = true;
 
     // RECORD QUIETLY, THEN VERIFY. A token that is already there (the normal case) sends the order at once, verified. If the
@@ -441,16 +444,17 @@ export function initProductPage({ slug, productId }) {
         const now = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), 0))]);
         let check = now;
         if (!check || !check.token) {
-          statusEl.textContent = VERIFYING;
+          say(statusEl, needsTap() ? TAP_BOX : VERIFYING, "wait"); verifying = true; // a box that is already up says so at once
           lastAttemptPayload = payload;
           quiet = recordQuietly(payload, idempotencyKey); // in parallel with the check: it never slows the verification down
           check = await pending;
+          verifying = false;
         }
         token = check.token;
         if (!token && !check.config) {
           await quiet;
           checkFailed(); // start over now, so a fresh solve is already running while they read this
-          statusEl.textContent = VERIFY_FAILED;
+          say(statusEl, VERIFY_FAILED);
           submitButton.disabled = false;
           submitButton.dataset.loading = "false";
           return;
@@ -460,7 +464,7 @@ export function initProductPage({ slug, productId }) {
         if (!token) report("turnstile-config", new Error("human check is not set up for this site"), false);
         await quiet; // never two creates racing under one key
       }
-      statusEl.textContent = "Placing your order...";
+      say(statusEl, "Placing your order...", "wait");
       payload.turnstileToken = token;
       lastAttemptPayload = payload;
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
@@ -490,9 +494,9 @@ export function initProductPage({ slug, productId }) {
       report("submit", err, true);
       submitButton.disabled = false;
       submitButton.dataset.loading = "false";
-      statusEl.textContent = "Something went wrong. Your details are kept: tap Place order again.";
+      say(statusEl, "Something went wrong. Your details are kept: tap Place order again.");
     } finally {
-      busy = false;
+      busy = false; verifying = false;
       manualRetryButton.disabled = false;
       endUrgent();
     }
@@ -502,7 +506,8 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  const VERIFYING = "Please wait: completing the human verification. If a box appears below, tap it.";
+  const VERIFYING = "Please wait: completing the human verification. If a box appears above, tap it.";
+  const TAP_BOX = "Please tap the box above to finish the human verification.";
   const VERIFY_FAILED = "The human verification did not finish. Your details are kept: check your connection and tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
@@ -554,14 +559,14 @@ export function initProductPage({ slug, productId }) {
               if (message) setFieldError(field, message);
             }
           }
-          ui.statusEl.textContent = err.message || "Something went wrong.";
+          say(ui.statusEl, err.message || "Something went wrong.");
           ui.submitButton.disabled = false;
           ui.submitButton.dataset.loading = "false";
           focusFirstInvalid(); // the server named a field: take the customer to it too
           return;
         }
         if (attempt < 2) {
-          ui.statusEl.textContent = "Still trying...";
+          say(ui.statusEl, "Still trying...", "wait");
           await new Promise((resolve) => setTimeout(resolve, [800, 1600, 3200][attempt]));
         }
         continue;
@@ -573,7 +578,7 @@ export function initProductPage({ slug, productId }) {
       } catch (err) {
         report("response", err, true);
         getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
-        ui.statusEl.textContent = CONFIRMED;
+        say(ui.statusEl, CONFIRMED, "ok");
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
@@ -583,9 +588,9 @@ export function initProductPage({ slug, productId }) {
     }
     // Idempotency makes retries safe, but we still don't hammer a dead connection forever. NOTHING was recorded, so the
     // customer's input stays exactly as it is and the same key is kept for the next try.
-    ui.statusEl.textContent = lastErr?.status
+    say(ui.statusEl, lastErr?.status
       ? `${lastErr.message}${lastErr.detail ? ` (${lastErr.detail})` : ""}`
-      : lastErr ? `Could not send (${lastErr.name}).` : "";
+      : lastErr ? `Could not send (${lastErr.name}).` : "");
     ui.retryBanner.dataset.visible = "true";
     ui.submitButton.disabled = false;
     ui.submitButton.dataset.loading = "false";
