@@ -141,23 +141,35 @@ export const v2api = {
   del: (path) => v2request(path, { method: "DELETE" }),
 };
 
+/**
+ * GET /auth/me, shared by everyone who asks while it is in flight. The console boot needs it twice
+ * (loadIdentity for who you are, loadV2Identity for the v2 session fields) and used to make the same
+ * request twice, one after the other, before the first row could be asked for. Callers that ask in the
+ * same tick now share one request; the slot clears when it settles, so a later call (the tab-focus
+ * permission check) always gets a fresh answer. Never rejects: a failure is `null`.
+ */
+let sessionRequest = null;
+function sessionResponse() {
+  if (!sessionRequest) {
+    sessionRequest = fetch(`${API_BASE}${ADMIN_BASE}/auth/me`, { credentials: "same-origin" })
+      .then(async (res) => (res.ok ? { body: await res.json().catch(() => null) } : null))
+      .catch(() => null)
+      .finally(() => { sessionRequest = null; });
+  }
+  return sessionRequest;
+}
+
 /** The signed-in operator and what they may do. Drives which buttons exist. */
 export async function loadIdentity() {
-  try {
-    const res = await fetch(`${API_BASE}${ADMIN_BASE}/auth/me`, { credentials: "same-origin" });
-    if (res.ok) {
-      const session = await res.json();
-      if (session && typeof session.email === "string") {
-        return {
-          email: session.email,
-          role: session.role,
-          permissions: session.perms || [],
-        };
-      }
-    }
-  } catch {
-    // Fall back to the legacy Access identity when v2 auth is disabled.
+  const session = (await sessionResponse())?.body;
+  if (session && typeof session.email === "string") {
+    return {
+      email: session.email,
+      role: session.role,
+      permissions: session.perms || [],
+    };
   }
+  // Fall back to the legacy Access identity when v2 auth is disabled.
   return api.get("/me");
 }
 
@@ -168,11 +180,5 @@ export async function loadIdentity() {
  * session) resolves to null — the caller falls back to the v1 shape.
  */
 export async function loadV2Identity() {
-  try {
-    const res = await fetch(`${API_BASE}${ADMIN_BASE}/auth/me`, { credentials: "same-origin" });
-    if (!res.ok) return null;
-    return res.json();
-  } catch {
-    return null;
-  }
+  return (await sessionResponse())?.body ?? null;
 }

@@ -8,7 +8,7 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, tokenForSubmit, checkConfigured, waitForToken, resetTurnstile, onNextToken, checkFailed } from "./turnstile.js";
+import { armTurnstile, checkConfigured, verifiedToken, resetTurnstile, checkFailed, endUrgent } from "./turnstile.js";
 
 import "./stick.js";
 
@@ -37,14 +37,23 @@ function newKey() {
   for (let i = 0; i < 16; i++) h.push((bytes[i] + 256).toString(16).slice(1));
   return `${h.slice(0, 4).join("")}-${h.slice(4, 6).join("")}-${h.slice(6, 8).join("")}-${h.slice(8, 10).join("")}-${h.slice(10).join("")}`;
 }
-function getOrCreateIdempotencyKey() {
-  let key = null;
-  try { key = sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* storage unavailable */ }
+function getOrCreateIdempotencyKey(known) {
+  let key = known || null;
+  if (!key) try { key = sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* storage unavailable */ }
   key = key || memoryKey;
   if (!key) key = newKey();
   memoryKey = key;
   try { sessionStorage.setItem(IDEMPOTENCY_KEY_STORAGE, key); } catch (e) { /* kept in memory */ }
   return key;
+}
+
+// One line per failing stage, never more: a broken page must not flood a customer's console. Only the error's name and message
+// (our own code's, never the form's contents or the order) are written.
+const reported = new Set();
+function report(stage, err, critical) {
+  if (reported.has(stage)) return;
+  reported.add(stage);
+  console.warn(`[storefront] ${critical ? "critical" : "optional"} ${stage}: ${err && err.message}`.slice(0, 120));
 }
 
 function clearIdempotencyKey() {
@@ -53,12 +62,16 @@ function clearIdempotencyKey() {
 }
 
 export function initProductPage({ slug, productId }) {
+  let owned = false;
   try{
   const form = document.getElementById("order-form");
   if (!form) return;
-  // Hand-off flag read by the product page's inline progressive-enhancement
-  // script: once the bundled app owns the form, that fallback stays quiet.
-  form.dataset.enhanced = "true";
+  // form.dataset.enhanced ("the bundled app owns this form") is set further down, only once the submit and retry handlers
+  // exist. Until then the page's own guard / preview fallback stays in charge, so a failed start never leaves a form that
+  // looks ready and cannot submit. Optional features (turnstile arming, option lists, page data) fail on their own, noisily
+  // once, without taking the order form with them.
+  const optional = (stage, fn) => { try { fn(); } catch (e) { report(stage, e, false); } };
+  let busy = false; // a submit is in flight: a late token must not start a second one beside it
 
   const submitButton = form.querySelector(".submit-button");
   const statusEl = form.querySelector(".form-status");
@@ -75,6 +88,7 @@ export function initProductPage({ slug, productId }) {
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
+  if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
   // answers, in which case the form stays neutral — the HTML's checked
@@ -131,7 +145,7 @@ export function initProductPage({ slug, productId }) {
 
   // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle.
-  armTurnstile(form);
+  optional("turnstile", () => armTurnstile(form));
 
   // The gallery, testimonials, prices and delivery options are all printed into a published page, so rendering needs no
   // backend request. Only a page built without them (local dev, the source page) falls back to the API.
@@ -196,21 +210,20 @@ export function initProductPage({ slug, productId }) {
     if ("requestIdleCallback" in window) window.requestIdleCallback(loadPageDataFromApi); else setTimeout(loadPageDataFromApi, 1);
   };
 
-  packageList.addEventListener("change", (event) => {
-    if (!event.target || event.target.name !== "packageId") return;
-    pricing.packageId = event.target.value;
-    // A different choice is a different intent. The idempotency key of an earlier attempt must not travel with it:
-    // replayed, it would hand back the OLD order while the screen shows the new choice.
-    clearIdempotencyKey();
-    cancelLate?.();
-    cancelLate = null;
-    rerenderPricing();
-  });
-
-  deliverySelect.addEventListener("change", () => {
-    const options = offeredDeliveryChoices().map((o) => o.value);
-    lateWarning.dataset.visible = deliverySelect.value === "today" && !options.includes("today")
-      ? "true" : "false";
+  optional("option-lists", () => {
+    packageList.addEventListener("change", (event) => {
+      if (!event.target || event.target.name !== "packageId") return;
+      pricing.packageId = event.target.value;
+      // A different choice is a different intent. The idempotency key of an earlier attempt must not travel with it:
+      // replayed, it would hand back the OLD order while the screen shows the new choice.
+      clearIdempotencyKey();
+      rerenderPricing();
+    });
+    deliverySelect.addEventListener("change", () => {
+      const options = offeredDeliveryChoices().map((o) => o.value);
+      lateWarning.dataset.visible = deliverySelect.value === "today" && !options.includes("today")
+        ? "true" : "false";
+    });
   });
 
   // ---- Delivery dates -----------------------------------------------------
@@ -409,20 +422,49 @@ export function initProductPage({ slug, productId }) {
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
     statusEl.textContent = "Placing your order...";
-    // This tap now owns the order: a token that arrives while it waits is picked up by it, not by the late-finish listener.
     busy = true;
-    cancelLate?.();
-    cancelLate = null;
 
-    // The bot check never decides whether an order is sent. A token that is already there (the normal case) goes with
-    // the order; a check that is already running is waited for briefly; otherwise the order goes without it and is
-    // recorded. The page then runs the check and completes the SAME order (same key) when it arrives.
-    const idempotencyKey = getOrCreateIdempotencyKey();
-    const payload = collectOrderPayload(form, productId);
-    payload.turnstileToken = await tokenForSubmit(1500);
-    lastAttemptPayload = payload;
-
-    await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+    // RECORD QUIETLY, THEN VERIFY. A token that is already there (the normal case) sends the order at once, verified. If the
+    // human check has not produced one yet, the order is stored right away under the idempotency key (so it is never lost,
+    // whatever the connection or the check does) while the check is started with urgency; the customer is only told to wait for
+    // the verification and is never shown that the order is stored. When the token arrives the SAME order is sent again with it
+    // and the server upgrades it to verified, then the thank-you page opens. A reload, a second tap or a second tab cannot
+    // create a second order: one key per tab, and the server treats an identical order from the same address within two
+    // minutes as the same order.
+    await attempt(async () => {
+      const idempotencyKey = getOrCreateIdempotencyKey();
+      let token = "";
+      let payload = collectOrderPayload(form, productId);
+      let quiet = null;
+      if (checkConfigured()) {
+        const pending = verifiedToken(); // starts (or continues) the check, urgently
+        const now = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), 0))]);
+        let check = now;
+        if (!check || !check.token) {
+          statusEl.textContent = VERIFYING;
+          lastAttemptPayload = payload;
+          quiet = recordQuietly(payload, idempotencyKey); // in parallel with the check: it never slows the verification down
+          check = await pending;
+        }
+        token = check.token;
+        if (!token && !check.config) {
+          await quiet;
+          checkFailed(); // start over now, so a fresh solve is already running while they read this
+          statusEl.textContent = VERIFY_FAILED;
+          submitButton.disabled = false;
+          submitButton.dataset.loading = "false";
+          return;
+        }
+        // check.config: the site key itself is wrong, so nobody can ever pass. Taking no orders at all would be worse than
+        // taking them flagged for review (the server stores them as unverified), so this one case goes through without a token.
+        if (!token) report("turnstile-config", new Error("human check is not set up for this site"), false);
+        await quiet; // never two creates racing under one key
+      }
+      statusEl.textContent = "Placing your order...";
+      payload.turnstileToken = token;
+      lastAttemptPayload = payload;
+      await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+    });
   });
 
   manualRetryButton.addEventListener("click", async () => {
@@ -432,17 +474,36 @@ export function initProductPage({ slug, productId }) {
     submitButton.disabled = true;
     submitButton.dataset.loading = "true";
     busy = true;
-    cancelLate?.();
-    cancelLate = null;
-    await submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton });
-    manualRetryButton.disabled = false;
+    await attempt(() => submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton }));
   });
 
-  let busy = false; // a submit is in flight: a late token must not start a second one beside it
-  let cancelLate = null;
+  /**
+   * Runs one submission (a tap on Place order, or on Retry) and guarantees the page is usable afterwards, whatever throws:
+   * token acquisition, payload preparation, the retry loop or the response handling. The buttons come back, the customer's
+   * details stay where they are, lastAttemptPayload and the idempotency key are left alone (so the next tap is the SAME order,
+   * never a second one), and the bot check stops being urgent once nothing is waiting on it.
+   */
+  async function attempt(work) {
+    try {
+      await work();
+    } catch (err) {
+      report("submit", err, true);
+      submitButton.disabled = false;
+      submitButton.dataset.loading = "false";
+      statusEl.textContent = "Something went wrong. Your details are kept: tap Place order again.";
+    } finally {
+      busy = false;
+      manualRetryButton.disabled = false;
+      endUrgent();
+    }
+  }
 
-  // Message for a customer whose order is safely recorded. It never says anything about the verification itself.
-  const RECEIVED = "Thanks! We've received your order. Just finishing up\u2026";
+  // The submit and retry handlers exist: the bundled app now owns the form (the page's guard and preview fallback stand down).
+  form.dataset.enhanced = "true";
+  owned = true;
+
+  const VERIFYING = "Please wait: completing the human verification. If a box appears below, tap it.";
+  const VERIFY_FAILED = "The human verification did not finish. Your details are kept: check your connection and tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
   /** The order is recorded and nothing more is needed: leave for the thank-you page. */
@@ -458,61 +519,12 @@ export function initProductPage({ slug, productId }) {
     window.location.href = "/thank-you.html";
   }
 
-  /** Sends the SAME order again with the token now in the form so the server completes it. The order already exists, so
-   *  a failure here changes nothing for the customer. Returns once it has been answered or given up on. */
-  async function completeWithToken(payload, idempotencyKey) {
-    payload.turnstileToken = form.elements["turnstileToken"]?.value || "";
-    if (!payload.turnstileToken) return;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try { await createOrder(payload, idempotencyKey); return; } catch (err) {
-        if (err.status && err.status !== 429 && err.status !== 503) return;
-        await new Promise((resolve) => setTimeout(resolve, 800));
-      }
-    }
-  }
-
-  /**
-   * Called once the server has recorded the order. If a token went with it (or there is no bot check in this build) the
-   * order is complete. If not, the customer is told the order was received, the check is started (the box appears under
-   * the button only if Cloudflare needs a tap, with a hint), and the SAME order is completed when the token arrives.
-   * Whatever happens, they are never asked to submit again and a second order is never created.
-   */
-  async function onOrderRecorded(result, payload, idempotencyKey, ui) {
-    if (payload.turnstileToken || !checkConfigured()) return finishOrder(result);
-
-    clearTimeout(draftTimer);
-    clearDraft(slug); // recorded: the draft has done its job
-    ui.submitButton.disabled = true; // no accidental second tap while this order is being completed
-    ui.submitButton.dataset.loading = "false";
-    ui.statusEl.textContent = RECEIVED;
-
-    if (await waitForToken(15000)) {
-      await completeWithToken(payload, idempotencyKey);
-      return finishOrder(result);
-    }
-
-    // The check did not finish in time (slow link, blocked script). The order IS recorded, so say so, leave the form ready
-    // for the next order, and keep trying quietly: if the token turns up later it completes this order in place.
-    checkFailed();
-    clearIdempotencyKey();
-    restForm();
-    ui.statusEl.textContent = CONFIRMED;
-    finishWhenCheckArrives(payload, idempotencyKey);
-  }
-
-  function finishWhenCheckArrives(payload, idempotencyKey) {
-    cancelLate?.();
-    cancelLate = onNextToken(async () => {
-      cancelLate = null;
-      if (busy) return; // a new order is being placed meanwhile: it needs this token
-      await completeWithToken(payload, idempotencyKey);
-      resetTurnstile(); // that token is spent; have a fresh one ready for the next order
-    });
+  /** Stores the order without a token while the check runs. Best effort and silent: the token send that follows is authoritative. */
+  async function recordQuietly(payload, idempotencyKey) {
+    try { await createOrder({ ...payload, turnstileToken: "" }, idempotencyKey); } catch (e) { /* the token send reports any real problem */ }
   }
 
   async function submitWithRetry(payload, idempotencyKey, ui) {
-    cancelLate?.();
-    cancelLate = null;
     busy = true;
     try {
       await runSubmit(payload, idempotencyKey, ui);
@@ -524,10 +536,9 @@ export function initProductPage({ slug, productId }) {
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
     for (let attempt = 0; attempt < 3; attempt++) {
+      let result;
       try {
-        const result = await createOrder(payload, idempotencyKey);
-        await onOrderRecorded(result, payload, idempotencyKey, ui);
-        return;
+        result = await createOrder(payload, idempotencyKey);
       } catch (err) {
         lastErr = err;
         // 429 and 503 are the server asking for a retry (rate limit; verifier or database briefly unavailable).
@@ -553,7 +564,22 @@ export function initProductPage({ slug, productId }) {
           ui.statusEl.textContent = "Still trying...";
           await new Promise((resolve) => setTimeout(resolve, [800, 1600, 3200][attempt]));
         }
+        continue;
       }
+      // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
+      // the code below is not a failed order, so it is kept out of the retry loop above.
+      try {
+        finishOrder(result);
+      } catch (err) {
+        report("response", err, true);
+        getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
+        ui.statusEl.textContent = CONFIRMED;
+        ui.submitButton.disabled = false;
+        ui.submitButton.dataset.loading = "false";
+        try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
+        window.location.href = "/thank-you.html";
+      }
+      return;
     }
     // Idempotency makes retries safe, but we still don't hammer a dead connection forever. NOTHING was recorded, so the
     // customer's input stays exactly as it is and the same key is kept for the next try.
@@ -565,8 +591,8 @@ export function initProductPage({ slug, productId }) {
     ui.submitButton.dataset.loading = "false";
   }
 
-  startPageData();
-} catch (e) {}
+  optional("page-data", startPageData);
+} catch (e) { report("init", e, !owned); }
 }
 
 // Images live in object storage; IMAGE_DELIVERY_BASE (injected at build time)

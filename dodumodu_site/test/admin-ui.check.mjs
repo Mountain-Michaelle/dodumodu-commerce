@@ -361,8 +361,10 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
   }
   // The bundle is loaded as the real page would load it, so a scoping mistake in
   // admin.js is reproduced here exactly as the browser reproduced it.
+  const requestsBeforeBoot = requested.length;
   page.window.eval(readFileSync(join(distDir, bundle), "utf8"));
   await new Promise((resolve) => setTimeout(resolve, 60));
+  const bootRequests = requested.slice(requestsBeforeBoot);
 
   const app = page.window.document.getElementById("app");
   const main = app.querySelector(".main");
@@ -372,6 +374,13 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
     Boolean(main?.querySelector(".list-panel, .panel-body")),
     "the view mounted no panel");
   if (id === "orders") {
+    // The two identity loaders read the same GET /auth/me. Boot used to ask for it twice, one after the
+    // other, so the first page of orders waited for the same answer twice. They share one request now.
+    const sessionCalls = bootRequests.filter((path) => path.endsWith("/auth/me")).length;
+    ok("boot asks for the session (/auth/me) once, not once per identity loader", sessionCalls === 1,
+      `/auth/me requested ${sessionCalls} times: ${bootRequests.join(", ")}`);
+    ok("boot still falls back to the legacy identity when the session carries none",
+      bootRequests.filter((path) => path === "/admin/me").length === 1, bootRequests.join(", "));
     const statusFilter = main.querySelector('select[aria-label="Status"]');
     const actionFilter = main.querySelector('select[aria-label="Available action"]');
     ok("order status filter includes Cancelled and Not Picking",
@@ -554,12 +563,26 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
         && Boolean(main.querySelector("tbody"))
         && !main.querySelector(".pagination .bulk-bar"),
       `after summary: ${summaryNode?.nextElementSibling?.className}`);
+    // The table does not depend on the selection, so a tick must not rebuild it. Rebuilding replaced
+    // every row (2,354 DOM nodes at 50 rows, 43,339 at 1,000: ~150 ms and ~2.9 s in jsdom) and destroyed
+    // the checkbox the operator was on, so a keyboard user lost their place on every Space.
+    const tbodyBeforeTick = main.querySelector("tbody");
+    const boxBeforeTick = tickBoxes()[1];
+    boxBeforeTick.focus();
     tickBoxes()[1].checked = true;
     tickBoxes()[1].dispatchEvent(new page.window.Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 30));
     ok("a second tick counts up - the first selection survived",
       main.querySelector(".bulk-bar .bulk-count")?.textContent === "2 selected",
       `got: ${main.querySelector(".bulk-bar .bulk-count")?.textContent}`);
+    ok("a tick leaves the table in place: same tbody, same checkbox elements",
+      main.querySelector("tbody") === tbodyBeforeTick && tickBoxes()[1] === boxBeforeTick);
+    ok("keyboard focus stays on the checkbox that was ticked",
+      page.window.document.activeElement === boxBeforeTick,
+      `focused: ${page.window.document.activeElement?.tagName}`);
+    ok("a tick still rebuilds the toolbar and the bar from the current selection",
+      [...main.querySelectorAll(".list-actions button")].some((b) => b.textContent.trim() === "Export selected (.xlsx)")
+        && main.querySelectorAll(".bulk-bar").length === 1);
 
     // A new result set arrives on a filter change; rows the operator can no
     // longer see must not stay selected.
@@ -587,8 +610,13 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
       pageButtons.includes("Export selected (.xlsx)") && pageButtons.includes("Copy selected as text"),
       pageButtons.join(" | "));
     // Back to unselected so the page-level export assertions below start clean.
+    const tbodyBeforeClear = main.querySelector("tbody");
     main.querySelector(".bulk-bar .button-link")?.click();
     await new Promise((resolve) => setTimeout(resolve, 30));
+    ok("clearing the selection unticks the rows still on screen, without rebuilding the table",
+      tickBoxes().length > 0 && tickBoxes().every((box) => !box.checked) && main.querySelector("tbody") === tbodyBeforeClear
+        && main.querySelector(".bulk-bar") === null,
+      `ticked after clear: ${tickBoxes().filter((box) => box.checked).length}`);
     ok("clearing the selection restores the page-level buttons",
       [...main.querySelectorAll(".list-actions button")]
         .some((button) => button.textContent.trim() === "Export page (.xlsx)"),

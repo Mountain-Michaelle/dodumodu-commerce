@@ -34,7 +34,23 @@ test("the shipped bundle carries the CURRENT new-order and abuse scripts (regene
 test("patching is idempotent, skips fixes a bundle already has, and refuses an ambiguous anchor", () => {
   assert.equal(patchConsoleJs(base), base);
   assert.ok(patchConsoleJs("function other(){}").includes("function other(){}"), "an unrelated bundle is not rejected");
-  assert.throws(() => patchConsoleJs(`${PATCHES[0].from};${PATCHES[0].from}`), /expected at most 1 match, found 2/);
+  const twice = `${tableHelper("n")};${tableHelper("n")}`;
+  assert.throws(() => patchConsoleJs(twice), /expected at most 1 match, found 2/);
+});
+
+// The table helper as the site build minifies it, under a caller-chosen name for the `empty` option.
+const tableHelper = (empty: string) =>
+  `function Q({columns:t,rows:s,rowKey:a,onRowClick:${empty === "o" ? "n" : "o"},empty:${empty},loading:l,caption:m,rowClass:p}){if(l)return e("div",{class:"table-state"},e("div",{class:"spinner"}));` +
+  `if(${empty})return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:${empty}.title||"Nothing here yet"}),e("p",{}))}`;
+
+test("table-empty-state reads the table helper's own names (a rebuilt site renames them) and never patches a shape it does not know", () => {
+  for (const empty of ["n", "o", "zz"]) {
+    const out = patchConsoleJs(tableHelper(empty));
+    assert.ok(out.includes(`if(${empty}&&(!s||s.length===0))return ${empty}=typeof ${empty}=="string"?{title:${empty}}:${empty},e("div"`), `${empty}: patched`);
+    assert.equal(patchConsoleJs(out), out, `${empty}: idempotent`);
+  }
+  const unknown = 'function Q({columns:t,rows:s}){if(n)return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:n.title||"Nothing here yet"}))}';
+  assert.ok(patchConsoleJs(unknown).includes(unknown), "an unrecognised signature is left exactly as it was");
 });
 test("generator writes the same bundle that is shipped", () => {
   assert.match(readFileSync(new URL("./build-admin-pages.mjs", import.meta.url), "utf8"), /patchConsoleJs/);
@@ -70,4 +86,34 @@ test("the injected gating can never block a screen: a lookup failure means 'show
   assert.match(out, /isHidden:h=>\{try\{/);
   assert.match(out, /catch\{return!1\}/);
   assert.match(out, /function __aaAllowed\(i,f\)\{try\{/);
+});
+
+// The names esbuild gives the sidebar's helper, group, item and titleFor parameters change whenever the site's source
+// changes (an unrelated edit to the orders view moved the group letter from h to g, the literal anchor stopped
+// matching, and since the gate is all-or-nothing a restricted user saw every section). gateNav reads them.
+const navFixture = ({ el, grp, item, title }: { el: string; grp: string; item: string; title: string }) =>
+  `var Zt=[{group:"Catalogue",items:[{id:"products",label:"Products"},{id:"media",label:"Media"}]},{group:"Settings",items:[{id:"blocks",label:"Blocked"},{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}]}];` +
+  `function Xy({root:r,identity:t}){let n=${el}("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(${grp}=>${el}("div",{class:"nav-group"},${el}("h2",{class:"nav-group-title",text:${grp}.group}),${el}("ul",{class:"nav-list"},${grp}.items.map(${item}=>{return ${item}.id})))));return{content:c,toolbar:u,titleFor(${title}){return ${title}}}}`;
+
+test("sidebar gating applies whatever letters the site build chose, and keeps them", () => {
+  for (const letters of [
+    { el: "e", grp: "h", item: "f", title: "h" }, // the build the literal anchors were written against
+    { el: "e", grp: "g", item: "h", title: "g" }, // the build after the orders view changed
+    { el: "q", grp: "z", item: "w", title: "k" }, // anything else
+  ]) {
+    const out = gateNav(navFixture(letters));
+    const tag = JSON.stringify(letters);
+    assert.ok(out, `${tag}: applied`);
+    // the rewritten chain still hands the ORIGINAL group letter to the unchanged tail of the expression
+    assert.ok(out.includes(`.filter(${letters.grp}=>${letters.grp}.items.length).map(${letters.grp}=>${letters.el}("div",{class:"nav-group"}`), `${tag}: group letter kept`);
+    assert.ok(out.includes("__aaAllowed(t,__aaI)") && out.includes("perm:\"media.view\""), `${tag}: items filtered by permission`);
+    assert.ok(out.includes(`titleFor(${letters.title}){`), `${tag}: shell keeps its parameter`);
+    assert.equal(gateNav(out), out, `${tag}: applying again changes nothing`);
+  }
+});
+
+test("sidebar gating still refuses, and applies nothing, when the sidebar is not the expected shape", () => {
+  const fixture = navFixture({ el: "e", grp: "g", item: "h", title: "g" });
+  assert.equal(gateNav(fixture.replace('"aria-label":"Sections"', '"aria-label":"Menu"')), null);
+  assert.equal(gateNav(fixture.replace("titleFor(g){", "other(g){")), null);
 });

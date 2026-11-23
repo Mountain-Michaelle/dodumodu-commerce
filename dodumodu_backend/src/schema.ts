@@ -380,6 +380,22 @@ export const productPages = pgTable("product_pages", {
   faq: jsonb("faq").notNull().default([]), // [{ q, a }]
   whyLoveTitle: text("why_love_title").notNull().default("Why Nigerian Women Love This Serum"),
   howToUseTitle: text("how_to_use_title").notNull().default("How To Use For Best Results"),
+  // One JSONB object: the admin-managed headings for all eight product-page H2
+  // sections, keyed by stable identifier (benefits, testimonials, whatsapp,
+  // howToUse, faq, middleCta, order, finalCta). Replaces the two individually
+  // configured title columns and the headings once hardcoded in the renderer
+  // and template. The legacy columns stay so existing data is never destroyed;
+  // sectionTitles is the single source of truth the code path reads.
+  sectionTitles: jsonb("section_titles").notNull().default({
+    benefits: "Why Nigerian Women Love This Serum",
+    testimonials: "What customers say",
+    whatsapp: "Real WhatsApp messages from customers",
+    howToUse: "How To Use For Best Results",
+    faq: "Frequently Asked Questions",
+    middleCta: "Ready to place your order?",
+    order: "Place your order now",
+    finalCta: "Still thinking it over?",
+  }),
   ratingValue: text("rating_value").notNull().default("4.9"),
   ratingCount: text("rating_count").notNull().default("1,048"),
   trustBadges: jsonb("trust_badges").notNull().default([]), // [{ icon, text }]
@@ -443,10 +459,10 @@ export const monthlyKpiSnapshots = pgTable("monthly_kpi_snapshots", {
   // Group A: real, non-spam order cohort and delivery metrics.
   totalValidOrders: integer("total_valid_orders").notNull().default(0),
   deliveredOrders: integer("delivered_orders").notNull().default(0), // non-spam delivered orders
-  deliveredRevenue: integer("delivered_revenue").notNull().default(0), // kobo, order value, not collected cash
+  deliveredRevenue: bigint("delivered_revenue", { mode: "number" }).notNull().default(0), // kobo, order value, not collected cash. bigint: a month of orders passes 2^31 kobo (about N21M)
   // Group B: timing-based metrics
   deliveredInMonth: integer("delivered_in_month").notNull().default(0), // delivered during the month, regardless of creation month
-  collectedAmount: integer("collected_amount"), // kobo; NULL until an authoritative collection source exists
+  collectedAmount: bigint("collected_amount", { mode: "number" }), // kobo; NULL until an authoritative collection source exists. bigint for the same reason
   // Other metrics
   totalOrders: integer("total_orders").notNull().default(0),
   awaitingPaymentOrders: integer("awaiting_payment_orders").notNull().default(0),

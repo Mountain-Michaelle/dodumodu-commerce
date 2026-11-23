@@ -36,12 +36,16 @@ const BUDGETS = {
   // real phones as lost keystrokes / lag). Both are needed to keep typing uninterrupted.
   // +0.2 more: a refused submit now takes the customer to the first field that needs fixing (focusFirstInvalid), and a field's red mark clears as it is corrected.
   // 10.2 (was 10.6): a second build-time terser pass (bundle.mjs, squeeze) recovered ~4%; the ceiling comes down with it so the gain is kept.
-  // 10.3 (was 10.2): package radios + the quantity stepper under them, priced by one shared card
-  js: 10.3 * 1024,      // the whole customer bundle
+  // 10.5 (was 10.2): Batch 1 runtime corrections, +0.3 KB gzipped after the record-first/late-token path was deleted: the order form is only
+  // declared "owned" once its submit/retry handlers exist (and init failures are reported, not swallowed); every submission restores the buttons
+  // if anything throws and keeps one idempotency key; Place order waits for the human check instead of sending first; the sticky bar is one
+  // rAF-coalesced path.
+  // 10.6 (was 10.5): package radios + the quantity stepper under them, priced by the one shared price card (+0.06 KB gzipped)
+  js: 10.6 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 25.2 * 1024,  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 25.6 * 1024,  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -226,7 +230,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.5f95c2e8.min.js", css: "site.161ec2df.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.341d5112.min.js", css: "site.161ec2df.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

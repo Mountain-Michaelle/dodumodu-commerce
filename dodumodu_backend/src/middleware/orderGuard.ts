@@ -9,6 +9,8 @@ import * as spamRepo from "../abuse/spamRepo";
 import { normalizePhone } from "../shared/normalizePhone";
 
 const MAX_BODY_BYTES = 10 * 1024; // 10KB
+// An identical order from the same address inside this window is the same order (see findRecentSameOrder).
+export const SAME_ORDER_WINDOW_SECONDS = 120;
 
 // The header a client uses to declare a stable device token. Chosen to be
 // unambiguous and impossible to confuse with a forwarding header.
@@ -135,6 +137,26 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
         event: "abuse_idempotency_lookup_failed",
         detail: error instanceof Error ? error.message : String(error),
       }));
+    }
+  }
+
+  // The SAME order again within two minutes from the same address (a reload, a second tab, a double tap that carries a fresh
+  // idempotency key) is a replay too: it reuses the stored order and never creates another. Needs a recorded address, a
+  // well-formed body and an exact match on product, package, quantity, payment method, phone and name - anything less is
+  // simply not treated as a duplicate (a genuine repeat purchase later than the window is a new order).
+  if (!replay && ip && body && typeof body.phone === "string" && typeof body.customerName === "string"
+      && typeof body.productId === "number" && Number.isInteger(body.productId)
+      && typeof body.paymentMethod === "string") {
+    try {
+      const same = await ordersRepo.findRecentSameOrder(db, {
+        ip, productId: body.productId, packageId: typeof body.packageId === "string" ? body.packageId : null,
+        quantity: typeof body.quantity === "number" ? body.quantity : 1, paymentMethod: body.paymentMethod,
+        phone: body.phone.trim(), nameLower: body.customerName.trim().toLowerCase(), seconds: SAME_ORDER_WINDOW_SECONDS,
+      });
+      if (same) { replay = true; c.set("prefetchedOrder", same); }
+    } catch (error) {
+      // Never refuse or fail an order because this extra check could not run.
+      console.error(JSON.stringify({ event: "same_order_lookup_failed", detail: error instanceof Error ? error.message : String(error) }));
     }
   }
 
