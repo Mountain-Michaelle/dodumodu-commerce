@@ -189,64 +189,79 @@ test("a same-method replay still returns the stored order and writes nothing", a
 });
 
 
-// ---- packages: one package per order ------------------------------------------------------------
+// ---- packages: each carries its own discount -----------------------------------------------------
 const PACKAGES = [
-  { id: "single", label: "1 bottle", quantity: 1, price: 1500000 },
-  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000 },
-  { id: "legacy", label: "Old style package", price: 1200000 }, // saved before bundles: no quantity
+  { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountPercent: 0 },
+  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 },
+  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20 },
+  { id: "legacy", label: "Old style package", price: 1200000 }, // saved before bundles and discounts: no quantity, no discount
 ];
-const TIERS_SEED = [
-  { id: 1, minQuantity: 1, discountPercent: 0, label: null, active: true, productId: null },
-  { id: 2, minQuantity: 2, discountPercent: 10, label: "Buy 2", active: true, productId: null },
-  { id: 3, minQuantity: 3, discountPercent: 20, label: "Buy 3", active: true, productId: null },
-];
-function withPackages(tiers: unknown[] = TIERS_SEED) {
+// Global tiers that would give EVERY quantity 50% off: a package must never see them.
+const GLOBAL_TIERS = [{ id: 1, minQuantity: 1, discountPercent: 50, label: null, active: true, productId: null }];
+let tierLookups = 0;
+function withPackages() {
+  tierLookups = 0;
   productsRepo.findById = async () => ({ ...PRODUCT, packageOptions: PACKAGES }) as never;
-  discountTiersRepo.findActive = async () => tiers as never;
+  discountTiersRepo.findActive = async () => { tierLookups += 1; return GLOBAL_TIERS as never; };
 }
 const last = () => inserted[inserted.length - 1] as Record<string, any>;
 
-test("packages: the order is package price x quantity, the tier follows the quantity, and the total is the sum", async () => {
+test("packages: the order is package price x quantity, less THAT PACKAGE'S discount, and the total is the sum", async () => {
   withPackages();
   await orderService.createOrder(db, env, order({
-    packageId: "single", quantity: 3,
+    packageId: "trio", quantity: 2, paymentMethod: "pay_now",
     // @ts-expect-error money fields are not part of the schema; a hostile client may still send them
-    amount: 1, subtotal: 1, unitPrice: 1,
+    amount: 1, subtotal: 1, unitPrice: 1, discountPercent: 99,
   }));
   const row = last();
-  assert.equal(row.subtotal, 4500000, "3 x 15,000");
-  assert.equal(row.discountPercent, 20, "the 3-package tier");
-  assert.equal(row.discountAmount, 900000);
-  assert.equal(row.amount, 3600000, "the total for the whole quantity, after the discount");
-  assert.equal(row.quantity, 3);
-  assert.equal(row.packageId, "single");
-  assert.deepEqual(row.packageItems, [{ id: "single", label: "1 bottle", quantity: 1, price: 1500000, count: 3 }]);
+  assert.equal(row.subtotal, 6000000, "2 x 30,000");
+  assert.equal(row.discountPercent, 20, "the trio's own 20%, not what the client sent");
+  assert.equal(row.discountAmount, 1200000);
+  assert.equal(row.amount, 4800000, "the total for the whole quantity, after the discount");
+  assert.equal(row.quantity, 6, "items shipped: 3 per package x 2");
+  assert.equal(row.packageId, "trio");
+  assert.deepEqual(row.packageItems, [{ id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20, count: 2 }]);
+});
+
+test("packages: choosing another package changes the discount, separately", async () => {
+  withPackages();
+  const percentFor = async (packageId: string) => {
+    await orderService.createOrder(db, env, order({ packageId, quantity: 1 }));
+    return last().discountPercent;
+  };
+  assert.deepEqual([await percentFor("single"), await percentFor("duo"), await percentFor("trio")], [0, 10, 20]);
+});
+
+test("packages: the discount is the package's at ANY quantity", async () => {
+  withPackages();
+  for (const quantity of [1, 2, 3, 4]) {
+    await orderService.createOrder(db, env, order({ packageId: "duo", quantity, paymentMethod: "pay_now" }));
+    assert.equal(last().discountPercent, 10, `quantity ${quantity}`);
+    assert.equal(last().subtotal, 2700000 * quantity);
+  }
+});
+
+test("packages: global tiers are never consulted for a package (no tier lookup at all)", async () => {
+  withPackages();
+  await orderService.createOrder(db, env, order({ packageId: "single", quantity: 1 }));
+  assert.equal(tierLookups, 0, "the package is priced from the product row alone");
+  assert.equal(last().discountPercent, 0, "not the global 50%");
+  assert.equal(last().amount, 1500000);
+});
+
+test("packages: a package saved before discounts existed has none", async () => {
+  withPackages();
+  await orderService.createOrder(db, env, order({ packageId: "legacy", quantity: 2 }));
+  assert.equal(last().discountPercent, 0);
+  assert.equal(last().quantity, 2);
+  assert.equal(last().amount, 2400000);
 });
 
 test("packages: a bundle's size counts in the order's total ITEMS, not in its discount", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 2, paymentMethod: "pay_now" })); // 2 packages of 3 bottles
-  const row = last();
-  assert.equal(row.quantity, 6, "6 bottles ship");
-  assert.equal(row.subtotal, 6000000, "2 x 30,000");
-  assert.equal(row.discountPercent, 10, "the 2-package tier: the customer set a quantity of 2");
-  assert.equal(row.amount, 5400000);
-  assert.equal(row.unitPrice, 1000000, "average per bottle BEFORE discount (as unit_price always is): 60,000 / 6");
-});
-
-test("packages: one package, no discount", async () => {
-  withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 1 }));
-  assert.equal(last().discountPercent, 0);
-  assert.equal(last().amount, 3000000);
-  assert.equal(last().quantity, 3);
-});
-
-test("packages: a package saved before bundles (no quantity) is a bundle of one", async () => {
-  withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "legacy", quantity: 2 }));
-  assert.equal(last().quantity, 2);
-  assert.equal(last().subtotal, 2400000);
+  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 2, paymentMethod: "pay_now" }));
+  assert.equal(last().quantity, 6, "6 bottles ship");
+  assert.equal(last().unitPrice, 1000000, "average per bottle BEFORE discount (as unit_price always is): 60,000 / 6");
 });
 
 test("packages: an unknown package, or none at all, is refused and writes nothing", async () => {
@@ -262,8 +277,7 @@ test("packages: the quantity must be a whole number from 1, and total ITEMS may 
   for (const quantity of [0, -2, 1.5, 21]) {
     await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "single", quantity })), (e: unknown) => e instanceof InvalidQuantityError, String(quantity));
   }
-  // 7 trios = 21 bottles
-  await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "trio", quantity: 7, paymentMethod: "pay_now" })), (e: unknown) => e instanceof InvalidQuantityError);
+  await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "trio", quantity: 7, paymentMethod: "pay_now" })), (e: unknown) => e instanceof InvalidQuantityError); // 21 bottles
   assert.equal(inserted.length, 0);
 });
 
@@ -284,7 +298,7 @@ test("packages: the pay-on-delivery ceiling counts ITEMS, so 2 trios (6 bottles)
   assert.equal(last().quantity, 3);
 });
 
-test("packages: a product WITHOUT packages cannot be ordered by package id, and still prices unit x quantity", async () => {
+test("packages: a product WITHOUT packages cannot be ordered by package id, and still prices unit x quantity with its tiers", async () => {
   stubRepos();
   await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "x", quantity: 1 })), (e: unknown) => e instanceof PackageNotFoundError);
   await orderService.createOrder(db, env, order({ quantity: 2 }));
@@ -307,14 +321,14 @@ test("tiers per product: a product's own tiers replace the global set, and fall 
   assert.ok(tiersForProduct(rows, 7).every((t) => t.productId === 7), "never a merge of both ladders");
 });
 
-test("tiers per product: the order is priced with the tiers looked up FOR THAT PRODUCT", async () => {
-  withPackages();
+test("tiers per product: a product WITHOUT packages is priced with the tiers looked up FOR THAT PRODUCT", async () => {
+  stubRepos();
   let askedFor: unknown;
   discountTiersRepo.findActive = async (_db: Db, productId?: number | null) => {
     askedFor = productId;
     return [{ id: 1, minQuantity: 1, discountPercent: 50, label: null, active: true, productId: 1 }] as never;
   };
-  await orderService.createOrder(db, env, order({ packageId: "single", quantity: 1 }));
+  await orderService.createOrder(db, env, order({ quantity: 1 }));
   assert.equal(askedFor, 1);
   assert.equal(last().discountPercent, 50);
   assert.equal(last().amount, 750000);

@@ -30,10 +30,10 @@ export class PaymentUnavailableError extends Error {}
  */
 export class PaymentMethodMismatchError extends Error {}
 
-type PackageOption = { id: string; label: string; quantity?: number; price?: number | null };
+type PackageOption = { id: string; label: string; quantity?: number; price?: number | null; discountPercent?: number };
 
 /** The chosen package as it is frozen on the order (orders.package_items holds it as a one-item list). */
-export type OrderLine = { id: string; label: string; quantity: number; price: number; count: number };
+export type OrderLine = { id: string; label: string; quantity: number; price: number; discountPercent: number; count: number };
 
 type Selection = {
   /** null for a product without packages (priced as unit price x quantity). */
@@ -73,7 +73,12 @@ function resolveSelection(
   const units = bundle * count;
   if (units > maxQuantity) throw outOfRange();
   return {
-    lines: [{ id: option.id, label: option.label, quantity: bundle, price: option.price ?? product.price, count }],
+    lines: [{
+      id: option.id, label: option.label, quantity: bundle, price: option.price ?? product.price,
+      // The package's own discount. A package saved before discounts existed has none.
+      discountPercent: Number.isInteger(option.discountPercent) && (option.discountPercent as number) >= 0 && (option.discountPercent as number) <= 100 ? (option.discountPercent as number) : 0,
+      count,
+    }],
     units,
     count,
     packageId: option.id,
@@ -86,7 +91,7 @@ function priceSelection(product: { price: number }, selection: Selection, tiers:
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(product.price, selection.units, tiers);
     return { unitPrice, subtotal, discountPercent, discountAmount, amount };
   }
-  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines[0], selection.count, tiers);
+  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines[0], selection.count);
   // Kept so exports and older readers still have a per-item number (the average); the package in package_items is the record.
   return { unitPrice: Math.round(subtotal / selection.units), subtotal, discountPercent, discountAmount, amount };
 }
@@ -175,7 +180,8 @@ export const orderService = {
     // NEVER read subtotal/discountPercent/discountAmount/amount from the request. Ever. §8.1.
 
     // One tier lookup, for THIS product: its own tiers, or the global ones when it has none.
-    const tiers = await discountTiersRepo.findActive(db, product.id);
+    // A package carries its own discount, so only a product WITHOUT packages needs the tier table (one lookup, for that product).
+    const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
@@ -314,7 +320,8 @@ export const orderService = {
     const product = await productsRepo.findById(db, input.productId);
     if (!product || !product.active) throw new ProductNotFoundError(String(input.productId));
     const selection = resolveSelection(product, input, parseInt(env.MAX_ORDER_QUANTITY, 10));
-    const tiers = await discountTiersRepo.findActive(db, product.id);
+    // A package carries its own discount, so only a product WITHOUT packages needs the tier table (one lookup, for that product).
+    const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
     const priced = priceSelection(product, selection, tiers);
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
     return {

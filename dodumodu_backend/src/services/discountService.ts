@@ -11,8 +11,8 @@ export type PriceBreakdown = {
 
 type Tier = Pick<DiscountTierRow, "minQuantity" | "discountPercent" | "active">;
 
-/** The package chosen: its price (kobo) for ONE package. How many of it is bought is the order's quantity. */
-export type PackageSpec = { price: number };
+/** The package chosen: its price (kobo) for ONE package and its own discount percent. How many is the order's quantity. */
+export type PackageSpec = { price: number; discountPercent: number };
 
 export type PackageBreakdown = {
   count: number; // how many of the package: this is what the discount tier is chosen by
@@ -50,14 +50,14 @@ export const discountService = {
   },
 
   /**
-   * A package, bought `count` times. subtotal = price x count, and the tier is chosen by `count` (the quantity the
-   * customer sees and sets), so "Buy 3, save 20%" means three of the chosen package. The percent comes off the
-   * whole subtotal and the total is the sum for the whole quantity. Same integer kobo arithmetic and rounding as
-   * computePriceBreakdown, mirrored by computePackageBreakdown in pricing.js.
+   * A package, bought `count` times. subtotal = price x count, and the discount is the PACKAGE'S OWN percent (set by the
+   * admin when the package was created), taken off the whole subtotal, so the total is the sum for the whole quantity.
+   * No tier table is involved: the same percent applies at any quantity, and choosing another package changes it.
+   * Same integer kobo arithmetic and rounding as computePriceBreakdown, mirrored by computePackageBreakdown in pricing.js.
    */
-  computePackageBreakdown(pkg: PackageSpec, count: number, tiers: Tier[]): PackageBreakdown {
+  computePackageBreakdown(pkg: PackageSpec, count: number): PackageBreakdown {
     const subtotal = pkg.price * count;
-    const discountPercent = this.resolveDiscountPercent(count, tiers);
+    const discountPercent = pkg.discountPercent;
     const discountAmount = Math.round((subtotal * discountPercent) / 100);
     return { count, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
   },
