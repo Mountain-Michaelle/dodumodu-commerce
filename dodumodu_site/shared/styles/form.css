@@ -240,8 +240,8 @@
    Solid orange-red with white text: 5.2:1 contrast, visible in sunlight on a cheap screen. Empty = invisible. */
 .notice, .form-status:not(:empty) {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  margin: 8px 0; padding: 11px 14px; border-radius: var(--radius-md);
-  background: #c2410c; color: #fff; font-size: 0.92rem; font-weight: 600; line-height: 1.35; text-align: center;
+  margin: 8px 0; padding: 11px 14px; border-radius: var(--radius-sm);
+  background: #ff4d045c; color: #ff0000; font-size: 0.92rem; font-weight: 600; line-height: 1.35; text-align: center;
 }
 .notice[data-tone="ok"], .form-status[data-tone="ok"]:not(:empty) { background: #166534; }
 .notice[data-tone="wait"]::before, .form-status[data-tone="wait"]:not(:empty)::before {

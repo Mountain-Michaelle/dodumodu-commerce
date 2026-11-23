@@ -7,6 +7,7 @@ import { evaluate, recordOutcome } from "../abuse/guardService";
 import { admit } from "../abuse/admission";
 import * as spamRepo from "../abuse/spamRepo";
 import { normalizePhone } from "../shared/normalizePhone";
+import { runInBackground } from "../shared/background";
 
 const MAX_BODY_BYTES = 10 * 1024; // 10KB
 // An identical order from the same address inside this window is the same order (see findRecentSameOrder).
@@ -185,12 +186,14 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     }, 403);
   }
 
-  // Observation only. The verdict is logged; nothing acts on it.
-  await evaluate(db, c.env, {
+  // Observation only. The verdict is logged; nothing acts on it (nothing below reads it, and the burst rules read `orders`,
+  // not these counters). So it runs in the background and the customer's order does not wait for three counter writes.
+  // evaluate() never throws and fails open on its own; anything that still escapes is logged.
+  runInBackground(c, () => evaluate(db, c.env, {
     ip,
     rawPhone: typeof body?.phone === "string" ? body.phone : null,
     replay,
-  });
+  }), "abuse_observation_failed");
 
   // ---- Admission: the only automatic refusal in the system ----
   //
@@ -206,7 +209,7 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     // the refusal body below is fixed copy, so a rule name, a device token or the
     // word "spam" can never leak into the browser.
     console.warn(JSON.stringify(event));
-  });
+  }, (work) => runInBackground(c, work, "abuse_burst_observation_failed"));
   if (!admission.allowed) {
     // Retry-After is the authoritative machine-readable form; the body repeats it so
     // a fetch() caller can show it without parsing headers.
@@ -279,4 +282,13 @@ export async function noteOrderOutcome(
     orderStatus: order?.status ?? null,
     orderId: order?.id ?? null,
   });
+}
+
+/** noteOrderOutcome off the response path (tracked, logged on failure). The counters are evidence for later requests, not for this one. */
+export function noteOrderOutcomeInBackground(
+  c: Context<{ Bindings: Env; Variables: Vars }>,
+  outcome: "created" | "validation_failed" | "turnstile_failed",
+  order?: { status?: string; id?: number } | null,
+): void {
+  runInBackground(c, () => noteOrderOutcome(c, outcome, order), "abuse_outcome_record_failed");
 }

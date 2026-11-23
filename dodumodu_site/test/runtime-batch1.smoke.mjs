@@ -267,7 +267,7 @@ async function withCheck(opts = {}) {
   await sleep(900); // the (compressed) wait runs out with no token
   assert.equal(t.posts.length, 1, "the order was stored quietly and nothing else was sent");
   assert.equal(t.posts[0].turnstileToken, "");
-  assert.match(t.status(), /did not finish/i, "the customer is told, and what to do");
+  assert.match(t.status(), /has not finished yet/i, "the customer is told, and what to do (honest: still trying, never a hard failure)");
   assert.equal(t.button.disabled, false, "the button is live again");
   assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
   const key1 = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
@@ -276,6 +276,48 @@ async function withCheck(opts = {}) {
   t.solve("tok-second"); await sleep(250);
   assert.ok(t.posts.every((x) => x.idempotencyKey === key1), "every send is under the key chosen at the first tap: a reload or repeat can never make a second order");
   assert.equal(t.posts.at(-1).turnstileToken, "tok-second", "the retry ends with the verified send");
+  t.window.close();
+}
+
+// 4b2. the wait gave up, then the SAME widget delivers its token: the parked order completes by itself under the same key
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.();
+  await sleep(900);
+  assert.match(t.status(), /has not finished yet/i);
+  const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
+  assert.equal(t.window.__cfgs.length, 1, "the working solve was not torn down and rebuilt just because the wait ended");
+  t.solve("tok-late"); await sleep(300);
+  assert.equal(t.posts.length, 2, "the late token sends the parked order");
+  assert.equal(t.posts[1].turnstileToken, "tok-late");
+  assert.equal(t.posts[1].idempotencyKey, key, "...as the SAME order");
+  assert.ok(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, "and the customer proceeds to the thank-you page without tapping again");
+  t.window.close();
+}
+
+// 4b3. a late token must NOT send an order the customer has since edited
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.();
+  await sleep(900);
+  t.doc.querySelector("[name='customerName']").value = "Someone Else";
+  t.solve("tok-late"); await sleep(300);
+  assert.equal(t.posts.length, 1, "an edited form is left for the customer to resubmit");
+  t.window.close();
+}
+
+// 4b4. the message never says the check failed while a token is in the form
+{
+  const t = await withCheck();
+  fill(t.doc);
+  submit(t.doc); await sleep(100);
+  t.window.__turnstileLoaded?.(); await sleep(50);
+  t.solve("tok-now"); await sleep(250);
+  assert.doesNotMatch(t.status(), /not finished|failed/i);
   t.window.close();
 }
 

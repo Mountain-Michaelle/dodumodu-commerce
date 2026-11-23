@@ -60,6 +60,9 @@ export async function decideAdmission(
   config: AbuseConfig,
   subjects: { ip: string | null; deviceId: string | null },
   log: (event: Record<string, unknown>) => void,
+  // Starts work off the response path. Given, SHADOW burst evaluation (which only produces log evidence and refuses
+  // nobody) runs there instead of delaying the customer. "on" still decides synchronously, and without it nothing changes.
+  defer?: (work: () => Promise<unknown>) => void,
 ): Promise<Admission> {
   // ---- 1. already blocked? ----
   try {
@@ -95,10 +98,26 @@ export async function decideAdmission(
     return { allowed: true };
   }
 
+  return decideBurst(db, config, subjects, log, defer);
+}
+
+/** Step 2 of the admission decision, split out so shadow mode can run it in the background without repeating step 1. */
+async function decideBurst(
+  db: Db,
+  config: AbuseConfig,
+  subjects: { ip: string | null; deviceId: string | null },
+  log: (event: Record<string, unknown>) => void,
+  defer?: (work: () => Promise<unknown>) => void,
+): Promise<Admission> {
   // ---- 2. would a burst rule match? ----
   // In shadow mode this is where the evidence is produced and nothing is enforced;
   // with the switch off it is not consulted at all.
   if (config.autoBlock === "off") return { allowed: true };
+
+  if (config.autoBlock === "shadow" && defer) {
+    defer(async () => { await decideBurst(db, config, subjects, log); }); // no `defer`: evaluates and logs, exactly as before
+    return { allowed: true };
+  }
 
   let decision: BurstDecision;
   try {
@@ -211,8 +230,9 @@ export async function admit(
   env: Env,
   subjects: { ip: string | null; deviceId: string | null },
   log: (event: Record<string, unknown>) => void,
+  defer?: (work: () => Promise<unknown>) => void,
 ): Promise<Admission> {
-  return decideAdmission(db, abuseConfigFrom(env as unknown as Record<string, string | undefined>), subjects, log);
+  return decideAdmission(db, abuseConfigFrom(env as unknown as Record<string, string | undefined>), subjects, log, defer);
 }
 
 /** The 429 body, shaped for the customer. Exported for the storefront's test. */

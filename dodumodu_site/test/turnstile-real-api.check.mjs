@@ -16,6 +16,7 @@ globalThis.window = {
     ready() { /* real api.js: never calls back for async/defer scripts */ },
     render(_el, opts) { rendered = opts; renders += 1; return "w1"; },
     reset() { resets += 1; input.value = ""; },
+    remove() { /* real api.js: frees the frame */ },
   },
   addEventListener(ev) { globalListeners.push(`window:${ev}`); },
 };
@@ -70,15 +71,15 @@ rendered.callback("tok-123"); // Cloudflare solved the challenge
 await pending;
 assert.equal(input.value, "tok-123", "the token is in the form");
 
-// A transient widget error while a customer waits: the box is shown (so Cloudflare's own message and Retry are reachable)
-// and the solve is restarted by the page within about a second, not left dead behind an invisible widget.
+// A transient widget error while a customer waits: NO box pops up (nothing flickers in and out), and the solve is restarted
+// quietly by the page within a couple of seconds, not left dead behind an invisible widget.
 input.value = "";
 host.dataset.ready = "false";
 const waiting = ensureToken(5000);
 const resetsBefore = restarts();
 assert.equal(rendered["error-callback"]("300030"), false, "transient errors are left to Cloudflare as well");
-assert.equal(host.dataset.ready, "true", "a customer who is waiting can see the box after an error");
-await new Promise((r) => setTimeout(r, 1500));
+assert.equal(host.dataset.ready, "false", "an error never pops a box open by itself");
+await new Promise((r) => setTimeout(r, 1900));
 assert.ok(restarts() > resetsBefore, "the page restarted the solve by itself after the error");
 rendered.callback("tok-after-error");
 await waiting;
@@ -87,8 +88,17 @@ assert.equal(host.dataset.ready, "false", "the box is hidden again once a token 
 
 // A round of waiting that failed starts the check over at once, and again at the customer's next tap.
 input.value = "";
+{ // a solve that is still working (no error) is NOT torn down when the wait gives up: its late token completes the parked order
+  const alive = ensureToken(300);
+  const keep = restarts();
+  checkFailed();
+  assert.equal(restarts(), keep, "a working solve keeps running after the wait ended");
+  await assert.rejects(alive);
+}
+rendered.callback("tok-x"); await new Promise((r) => setTimeout(r, 20)); input.value = ""; // ...but a widget that is gone is started over, quietly, at once
 const beforeFail = restarts();
 checkFailed();
+await new Promise((r) => setTimeout(r, 30)); // the redraw is scheduled for an idle moment, not run inside the call
 assert.ok(restarts() > beforeFail, "a failed round restarts the check immediately");
 const beforeTap = restarts();
 const tap = ensureToken(300);
@@ -99,6 +109,7 @@ await assert.rejects(tap);
   const realNow = Date.now; Date.now = () => realNow() + 9000;
   const before = restarts();
   const again = ensureToken(300);
+  await new Promise((r) => realSetTimeout(r, 30));
   assert.ok(restarts() > before, "the tap rebuilds a solve that is old and still has no token");
   Date.now = realNow;
   await assert.rejects(again);
@@ -129,13 +140,11 @@ console.log("PASS  turnstile renders from onload, restarts after errors, and rep
   assert.equal(scripts.length, before, "arming alone requests nothing");
   assert.equal(globalListeners.length, globalBefore, "arming alone registers no global listener");
   for (const fn of [...listeners.input]) fn({ type: "input" }); // the customer types one character
-  assert.equal(scripts.length, before, "typing starts the check, but the script is NOT injected between keystrokes");
+  assert.equal(scripts.length, before + 1, "the first interaction injects Cloudflare's small script, once, at low priority (no extra quiet wait: drawing the widget is what waits)");
   await new Promise((r) => realSetTimeout(r, 300));
-  for (const fn of [...listeners.input]) fn({ type: "input" }); // still typing: the pause timer restarts
+  for (const fn of [...listeners.input]) fn({ type: "input" }); // still typing
   await new Promise((r) => realSetTimeout(r, 500));
-  assert.equal(scripts.length, before, "still typing 800ms after the first key: nothing injected yet");
-  await new Promise((r) => realSetTimeout(r, 1100));
-  assert.equal(scripts.length, before + 1, "after a pause in typing the script is injected, once");
+  assert.equal(scripts.length, before + 1, "still typing: the script is not injected again");
   for (const ev of ["input", "change", "focusin"]) for (const fn of listeners[ev] || []) fn();
   assert.equal(scripts.length, before + 1, "more typing, selecting or focusing never starts it again (once per lifecycle)");
   assert.equal(globalListeners.length, globalBefore, "no online/visibility/scroll listener ever: only form interaction wakes the check");
@@ -267,7 +276,7 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
     assert.deepEqual(await check, { token: "", config: true }, "a site-key problem is reported as such, immediately");
     const before = scripts.length; t.mod.endUrgent();
     t.type(); // a later interaction restarts the load; not urgent now, so it waits for a pause
-    assert.equal(scripts.length, before, "after a failure and the end of the submission the next load waits for a pause in typing"); }
+    assert.ok(scripts.length <= before + 1, "after a failure the next interaction re-requests the small script at most once (the widget draw is what waits for a pause)"); }
 
   // Timeout: the wait gives up, says "not finished" (try again), and urgency ends.
   { const t = await fresh("timeout");
@@ -336,16 +345,24 @@ console.log("PASS  turnstile frees its widget after a token, never refreshes on 
     t.c.opts.callback("tok-w"); await w;
   }
 
-  // (3) Cloudflare times the tap box out, or the round fails: the next draw is a CLEAN rebuild, always-visible (never a blank invisible box).
+  // (3) A failed round: a solve that is still working is left alone (its late token completes the parked order); one that has errored is
+  //     rebuilt QUIETLY (interaction-only, no box pops up); only the customer's own retry tap draws an always-visible widget.
   {
     const t = await fresh("rebuild");
     const w = t.mod.verifiedToken(200); window.__turnstileLoaded(); await wait(20);
     assert.equal(t.c.opts.appearance, "interaction-only", "the first widget is invisible unless a tap is needed");
     await w; t.mod.checkFailed();
-    assert.equal(t.c.render, 2, "a failed round draws a new widget");
-    assert.equal(t.c.opts.appearance, "always", "...and it is always visible, so it can never be a blank space");
-    assert.equal(host.dataset.ready, "true", "its space is reserved only because it is really there");
-    t.c.opts.callback("tok-r");
+    assert.equal(t.c.render, 1, "a solve that is still working is not torn down when the wait ended");
+    t.c.opts["error-callback"]("300030"); t.mod.checkFailed();
+    assert.equal(t.c.render, 2, "an errored solve is rebuilt from a clean container");
+    assert.equal(t.c.opts.appearance, "interaction-only", "...quietly: invisible unless Cloudflare itself needs a tap");
+    assert.equal(host.dataset.ready, "false", "no box pops up by itself");
+    const realNow = Date.now; Date.now = () => realNow() + 9000;
+    const tap = t.mod.verifiedToken(300); // the customer's own retry
+    assert.equal(t.c.render, 3, "the customer's own retry starts over once more");
+    assert.equal(t.c.opts.appearance, "always", "...and only that one is always visible");
+    Date.now = realNow;
+    t.c.opts.callback("tok-r"); await tap;
     assert.equal(host.dataset.ready, "false", "a token hides it again");
   }
 
@@ -367,5 +384,5 @@ console.log("PASS  turnstile frees its widget after a token, never refreshes on 
     u.c.opts.callback("t"); await v;
   }
 }
-console.log("PASS  a visible box survives a tap and the watchdog; failed rounds rebuild clean and always-visible; the heavy draw waits for a filled form");
+console.log("PASS  a visible box survives a tap and the watchdog; failed rounds rebuild quietly (visible only on the customer's own retry); the heavy draw waits for a filled form");
 process.exit(0); // pending Cloudflare-restart timers are not waited for

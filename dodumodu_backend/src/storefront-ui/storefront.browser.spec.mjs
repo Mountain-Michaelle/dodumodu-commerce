@@ -99,10 +99,10 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   const violations = () => page.evaluate(() => window.__v);
   return { ctx, page, log, violations };
 }
-const fillForm = async (p) => {
+const fillForm = async (p, { keepKey = false } = {}) => { // keepKey: the order is the same one as before, so the choices are not "changed" (a changed radio starts a new order key by design)
   await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
   await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.selectOption("[name=state]", { index: 1 });
-  await p.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) d.value = o.value; const r = document.querySelector("[name=paymentMethod]"); if (r) r.checked = true; });
+  await p.evaluate((keep) => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) { d.value = o.value; if (!keep) d.dispatchEvent(new Event("change", { bubbles: true })); } const r = document.querySelector("[name=paymentMethod]"); if (r) { r.checked = true; if (!keep) r.dispatchEvent(new Event("change", { bubbles: true })); } const pk = document.querySelector("input[name=packageId]"); if (pk && !document.querySelector("input[name=packageId]:checked")) { pk.checked = true; if (!keep) pk.dispatchEvent(new Event("change", { bubbles: true })); } if (keep) document.querySelector("[name=customerName]").dispatchEvent(new Event("input", { bubbles: true })); }, keepKey); // a customer's choices fire change events; the check reacts to them
 };
 const ownErrors = (log) => log.console.filter((m) => /error|warning|pageerror/.test(m.type) && !/favicon/.test(m.text));
 
@@ -276,7 +276,7 @@ test("a reload while the order is in flight cannot create a second order: the sa
   assert.equal(log.posts.length, 1, "the order reached the server (recorded)");
   await page.reload(); // the customer reloads before any answer came back
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
-  await fillForm(page);
+  await fillForm(page, { keepKey: true });
   await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
   await page.click("button[type=submit]");
   await page.waitForURL("**/thank-you.html", { timeout: 10000 });
