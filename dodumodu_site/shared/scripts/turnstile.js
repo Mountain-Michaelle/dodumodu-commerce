@@ -82,8 +82,25 @@ let interactive = false; // Cloudflare is showing the tap box and waiting for th
 let visibleMode = false; // ONLY the customer's own retry draws the widget always-visible
 let isReady = null; // () => true once every required field of the form is valid (set by armTurnstile)
 let boxListener = null;
+let execMode = false; // the current widget was drawn with execution:"execute" (loaded, waiting to be started)
+let started = true; // the current widget's challenge is running (always true unless execMode and not yet started)
+const T0 = typeof performance !== "undefined" ? performance.now() : 0;
+
+/** Tiny timing trail (window.__tsLog) so a slow phone can be measured instead of guessed at; open the page with #tsdebug to see it. */
+function trace(event, detail) {
+  try {
+    (window.__tsLog ||= []).push([Math.round(performance.now() - T0), event, detail === undefined ? "" : String(detail)]);
+    if (window.__tsLog.length > 60) window.__tsLog.shift();
+    if (/tsdebug/.test(location.hash)) {
+      let pre = document.getElementById("ts-debug");
+      if (!pre) { pre = document.createElement("pre"); pre.id = "ts-debug"; pre.style.cssText = "font:11px/1.3 monospace;white-space:pre-wrap;margin:4px 0;color:#555"; hostEl()?.parentNode?.appendChild(pre); }
+      pre.textContent = window.__tsLog.map((r) => r.join(" ")).join("\n");
+    }
+  } catch { /* diagnostics must never break the check */ }
+}
 
 const AUTO_RESTARTS = 1;
+const MAX_WAITING_RETRIES = 6; // automatic restarts while a customer is waiting on the check (growing pauses, see scheduleRestart)
 const WAKE_GAP_MS = 30_000; // typing wakes a quiet check at most this often
 const MAX_WAKE_DRAWS = 4; // widgets drawn in one visit, beyond which only a tap on Place order starts another
 // A customer still inside a text field gets this much quiet before the widget is drawn.
@@ -128,28 +145,31 @@ function typingNow() {
  * customer is not mid-keystroke, in an idle moment; at once when Place order is waiting. Until the form is complete it is parked
  * with no timer at all: the customer's next field event looks again. At most one timer exists at any time.
  */
-function later(fn) {
+function later(fn, needsValid = true) {
   if (urgent) return void fn();
-  if (!queued.includes(fn)) queued.push(fn);
+  if (!queued.some((e) => e.fn === fn)) queued.push({ fn, needsValid });
   tick();
 }
+
+// A step may run when it does not need a complete form, or the form is complete.
+const runnable = (e) => !e.needsValid || formValid();
 
 function tick() {
   clearTimeout(tickTimer);
   tickTimer = null;
   if (!queued.length) return;
   if (urgent) return void runQueued();
-  if (!formValid()) return; // parked: no timer, no polling
+  if (!queued.some(runnable)) return; // parked: no timer, no polling
   if (typingNow()) { tickTimer = setTimeout(tick, Math.max(50, QUIET_MS - (Date.now() - lastActivity))); return; }
-  const act = () => { if (!urgent && (!formValid() || typingNow())) return void tick(); runQueued(); };
+  const act = () => { if (!urgent && typingNow()) return void tick(); runQueued(); };
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(act, { timeout: 3000 });
   else tickTimer = setTimeout(act, 0);
 }
 
 function runQueued() {
-  const list = queued;
-  queued = [];
-  for (const fn of list) fn();
+  const go = queued.filter((e) => urgent || runnable(e));
+  queued = queued.filter((e) => !go.includes(e));
+  for (const e of go) e.fn();
 }
 
 function goUrgent() {
@@ -282,6 +302,8 @@ function restartSolve(hard = false, visible = false) {
   if (hard) return void rebuild(visible);
   try {
     window.turnstile.reset(widgetId);
+    trace("reset");
+    if (execMode) { started = false; startSolve(); } // a widget drawn in execute mode does not run by itself after a reset
   } catch {
     rebuild(); // reset() threw (widget half-built)
   }
@@ -308,13 +330,22 @@ function startWatchdog() {
 /** Draws the widget if the script is there and no widget exists (it is removed after every token to free its iframe). */
 function ensureWidget() {
   if (state !== "ready" || widgetId !== null) return;
-  later(draw);
+  later(draw, false);
 }
 
 /** Frees the widget's iframe once its token is safely in the form. The token stays valid without it. */
 function removeWidget() {
   if (widgetId === null || !window.turnstile || typeof window.turnstile.remove !== "function") return;
   try { window.turnstile.remove(widgetId); widgetId = null; } catch { /* keep it: a later reset still works */ }
+}
+
+/** Starts the challenge of a widget that was only loaded (staged). No-op when it is already running. */
+function startSolve() {
+  if (started || widgetId === null || !window.turnstile) return;
+  started = true;
+  solveAt = Date.now();
+  trace("execute");
+  try { window.turnstile.execute(widgetId); } catch { rebuild(); }
 }
 
 /** renderWidget, but a widget that cannot even start fails the check (never throws into the caller). */
@@ -328,8 +359,15 @@ function renderWidget() {
   draws += 1;
   solveAt = Date.now();
   const prevFocus = lastField && document.activeElement === lastField ? lastField : null;
+  // STAGED: while the form is still incomplete the widget is only LOADED (Cloudflare's frame and challenge page are fetched in a
+  // pause in typing) and the challenge itself is started later, when the form is complete or Place order is pressed. The slow
+  // network part is then already done by the time the CPU-heavy solve begins.
+  execMode = !urgent && !formValid();
+  started = !execMode;
+  trace("render", execMode ? "staged" : "running");
   widgetId = window.turnstile.render(host, {
     sitekey: host.dataset.sitekey,
+    execution: execMode ? "execute" : "render",
     appearance: visibleMode ? "always" : "interaction-only",
     retry: "never", // this module decides when to try again, and how many times (AUTO_RESTARTS)
     "refresh-expired": "manual", // an expired token is replaced when the customer next interacts, never on a timer
@@ -337,6 +375,7 @@ function renderWidget() {
       const input = inputEl();
       if (input) input.value = token;
       issuedAt = Date.now();
+      trace("token");
       errors = 0;
       const sawBox = interacted;
       interacted = false;
@@ -365,8 +404,14 @@ function renderWidget() {
       // Transient (a dropped connection, a challenge that failed). Restarted quietly, a bounded number of times: no box pops
       // up and no "failed" message is shown for something that is being retried. If a tap box was up it stays as it is.
       errors += 1;
+      trace("error", code);
       clearToken();
-      if (!interactive) { if (spend()) scheduleRestart(); }
+      if (!interactive) {
+        // Someone is waiting on this check (Place order was pressed): keep trying with a growing pause, because the errors a slow
+        // phone gets (timeout, frame did not load) are exactly the ones a retry fixes. Nobody waiting: one quiet retry only.
+        if (waiters.length || urgent) { if (errors <= MAX_WAITING_RETRIES) scheduleRestart(); }
+        else if (spend()) scheduleRestart();
+      }
       return false;
     },
     "unsupported-callback"() {
@@ -377,7 +422,7 @@ function renderWidget() {
       return true;
     },
     // The tap-to-verify box timed out unanswered: start over instead of leaving a dead box behind.
-    "timeout-callback"() { setNeedsTap(false); interacted = false; showBox(false); if (spend()) rebuild(false); },
+    "timeout-callback"() { trace("timeout"); setNeedsTap(false); interacted = false; showBox(false); if (spend()) rebuild(false); },
     // An expired token is dropped; it is replaced (at most AUTO_RESTARTS times in a row) or left until the customer interacts.
     "expired-callback"() { clearToken(); if (!interactive && spend()) restartSolve(false); },
     // The challenge needs a tap: show the box, and if someone is already waiting, bring it into view.
@@ -393,6 +438,7 @@ function renderWidget() {
     "after-interactive-callback"() { setNeedsTap(false); },
   });
   if (visibleMode) showBox(true);
+  if (execMode) later(startSolve); // begins when the form is complete (or at once if Place order is pressed)
   guardFocus(prevFocus);
   // The frame may take focus a moment after render() returns; the guard above is still listening then.
   if (prevFocus && host.contains(document.activeElement)) {
@@ -402,14 +448,16 @@ function renderWidget() {
 
 function loadScript() {
   loadAttempts += 1;
+  trace("script-request");
   state = "loading";
   // `onload` fires once api.js has defined window.turnstile, so render straight away. turnstile.ready() must NOT be used
   // here: it never calls back for a script that was added with async/defer, so the widget was never created and the
   // customer waited the full timeout at "Place order" with nothing ever loading.
   window.__turnstileLoaded = () => {
     state = "ready";
+    trace("script-loaded");
     // Drawing the widget is the heavy part: the one scheduling rule (later) decides when.
-    later(draw);
+    later(draw, false); // loading the challenge page needs no complete form: only a pause in typing
   };
   const script = document.createElement("script");
   script.src = API_SRC;

@@ -227,7 +227,7 @@ async function withCheck(opts = {}) {
     mutate(w, d) {
       d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
       w.__cfgs = [];
-      w.turnstile = { ready() {}, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
+      w.turnstile = { ready() {}, execute() { w.__executes = (w.__executes || 0) + 1; }, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
       const st = w.setTimeout.bind(w);
       w.setTimeout = (fn, ms, ...a) => st(fn, ms >= 40000 ? 700 : ms, ...a); // the 45s human-check wait, compressed for the test
     },
