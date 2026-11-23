@@ -2,6 +2,7 @@ import { eq, and, asc, sql, like, lt, lte, gte, ne, inArray, or, desc, count, ty
 import type { Db } from "../db";
 import { categories, orders, orderStatusHistory, products, spamFlags } from "../schema";
 import { updatedAtBucketCondition } from "../shared/versionGuard";
+import { likePattern } from "../shared/listQuery";
 import { lagosDayStart } from "../abuse/orderEvidence";
 
 // §5.4b — the only transitions legal in V1. Checked here, not trusted from callers.
@@ -231,6 +232,12 @@ export const ordersRepo = {
    * "orders for the serum in Skin Cares" could not be filtered at all. Both joins
    * are on primary keys behind non-null foreign keys, so the row count cannot
    * change and no order can be dropped or duplicated by the join.
+   *
+   * `search` is the normalised term (lower-cased, trimmed - see normalizeSearch), NOT a LIKE
+   * pattern: buildOrderWhere escapes it and wraps it itself. (The routes used to pre-wrap it, so the
+   * repo wrapped it a second time and compared the reference to a '%term%' string.)
+   * The count does not repeat the joins: they cannot change the number, and only the category
+   * filter reads a joined column. It runs alongside the page query rather than after it.
    */
   async listForAdmin(
     db: Db,
@@ -268,16 +275,18 @@ export const ordersRepo = {
       .limit(opts.limit)
       .offset(opts.offset);
 
-    // Same WHERE, same joins, one number. A count that drifted from the page
-    // query shows pagination that lies: a next button to a page with nothing on it.
-    const countQuery = db
-      .select({ total: count() })
-      .from(orders)
-      .innerJoin(products, eq(orders.productId, products.id))
-      .leftJoin(categories, eq(products.categoryId, categories.id))
-      .where(where);
-    // The page and its count do not depend on each other: one round trip of waiting instead of two.
-    const [rows, [{ total }]] = await Promise.all([rowsQuery, countQuery]);
+    // Same WHERE, one number. A count that drifted from the page query shows pagination that
+    // lies: a next button to a page with nothing on it. The WHERE only reads a column of a
+    // joined table for the category filter, so products is joined for that and nothing else
+    // (the old count joined products AND categories on every request, ~90% of the list's DB time).
+    const countQuery = db.select({ total: count() }).from(orders).$dynamic();
+    const [rows, [{ total }]] = await Promise.all([
+      rowsQuery,
+      (opts.filters.categoryId
+        ? countQuery.innerJoin(products, eq(orders.productId, products.id))
+        : countQuery
+      ).where(where),
+    ]);
 
     return {
       rows: rows.map((row) => ({
@@ -763,22 +772,35 @@ const orderSortColumn = (field: string) => {
  * Built once and handed to both the page query and the count query, because the
  * two drifting is how a listing ends up with a page 3 that does not exist.
  */
+/**
+ * Statuses whose label ("not picking") contains the term - the same match the old SQL text
+ * comparison made, done here so the condition is `status IN (...)`. "not-picking" and "not_picking"
+ * both find it. A term made only of separators ("_", "--") is not a status search: it would turn into
+ * a lone space and match every label that has one.
+ */
+function statusesMatching(term: string): OrderRow["status"][] {
+  const label = term.replace(/[_-]+/g, " ");
+  if (label.trim() === "") return [];
+  return orders.status.enumValues.filter((status) => status.replace(/_/g, " ").includes(label));
+}
+
 function buildOrderWhere(search: string | null, filters: OrderListFilters, scope?: SQL) {
   const conditions = [];
 
   if (search) {
-    // Three ways a person finds one order among thousands: they have the
-    // reference, they have the phone number, or they remember the name. The
-    // first two are indexed lookups. Phone is a prefix match rather than a
-    // substring precisely so idx_orders_phone can serve it - searching the
-    // middle of a number would find marginally more at the cost of a full scan
-    // on every keystroke, which is a worse trade the first time the list is slow.
+    // Three ways a person finds one order among thousands: they have the reference, they have
+    // the phone number, or they remember the name. Each is a substring match, so a fragment from
+    // anywhere in a reference or a number (the last four digits) finds it. A leading-wildcard LIKE
+    // cannot use a btree, so each field has a trigram index (migration 0035) and Postgres answers
+    // the OR with a bitmap union. Terms under three characters cannot use a trigram index and
+    // scan, as they always did. Status is resolved to the matching enum values here, so it is
+    // `status IN (...)` and not a text comparison on every row.
+    const pattern = likePattern(search);
     conditions.push(or(
-      sql`lower(${orders.reference}) = lower(${search})`,
-      sql`lower(${orders.reference}) like ${search + "%"}`,
-      sql`${orders.phone} like ${search + "%"}`,
-      sql`lower(${orders.customerName}) like ${"%" + search + "%"}`,
-      sql`replace(lower(${orders.status}::text), '_', ' ') like ${"%" + search.replace(/[_-]+/g, " ") + "%"}`,
+      sql`lower(${orders.reference}) like ${pattern}`,
+      sql`${orders.phone} like ${pattern}`,
+      sql`lower(${orders.customerName}) like ${pattern}`,
+      statusesMatching(search).length ? inArray(orders.status, statusesMatching(search)) : undefined,
     ));
   }
   if (filters.status) conditions.push(eq(orders.status, filters.status as OrderRow["status"]));
@@ -804,7 +826,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
   // still actionable - delivered and spam-flagged orders are finished or toxic,
   // so they never appear there and cannot be pulled back in by assignment.
   // Both are direct equality/IS NULL on an indexed column - never a function
-  // on the column - so idx_orders_assigned_to serves them.
+  // on the column - so idx_orders_scope (assigned_to, status, created_at) serves them.
   if (filters.assignedTo) conditions.push(eq(orders.assignedTo, filters.assignedTo));
   if (filters.unassigned) conditions.push(and(
     sql`${orders.assignedTo} IS NULL`,

@@ -51,6 +51,12 @@ async function deliver(
   return ok ? "sent" : "failed";
 }
 
+/** "trio x2; single x1" from the raw (untrusted) request; the template cleans it again before it is sent. */
+function packagesLine(items: unknown): string | undefined {
+  if (!Array.isArray(items) || items.length === 0) return undefined;
+  return items.slice(0, 20).map((i) => `${clean(String((i as { packageId?: unknown })?.packageId ?? "?"), 40)} x${clean(String((i as { count?: unknown })?.count ?? "?"), 6)}`).join("; ");
+}
+
 /** (1) Backup copy of a verified order. Never throws; "skipped" when not configured. */
 export async function sendOrderBackup(env: Env, order: OrderPayload, _meta: OrderMailMeta): Promise<MailResult> {
   try {
@@ -58,6 +64,7 @@ export async function sendOrderBackup(env: Env, order: OrderPayload, _meta: Orde
     const { subject, text, idempotencyKey } = orderBackupTemplate({
       customerName: order.customerName as string | undefined,
       quantity: order.quantity as string | undefined,
+      packages: packagesLine(order.items),
       productId: order.productId as string | undefined,
       state: order.state as string | undefined,
       idempotencyKey: order.idempotencyKey as string | undefined,

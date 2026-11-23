@@ -40,8 +40,10 @@ export const orderSchema = z.object({
   // Honeypot: rendered off-screen, never filled by a person. Anything in it marks the request as automated.
   website: z.string().max(200).optional(),
   productId: z.number().int().positive(),
+  // A product WITH packages is ordered by choosing ONE of them (`packageId`) and how many of it (`quantity`); what the
+  // package holds and costs comes from the product row. Without packages, `quantity` is the number of units.
   packageId: z.string().min(1).optional(),
-  quantity: z.number().int(), // upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
+  quantity: z.number().int(), // Upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
   customerName: printable(120).pipe(z.string().trim().min(2)),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number"),
   whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number"),

@@ -68,16 +68,20 @@
     var key = (crypto.randomUUID ? crypto.randomUUID() : null);
     var product = select("productId", o.products.map(function (p) { return { value: p.id, label: p.name + " — " + naira(p.price) }; }), "Choose a product");
     var pack = select("packageId", []); var packWrap = field("Package", pack, "packageId");
+    // A package order is one package: it decides what is bought, so the quantity box only applies without packages.
+    var qty = field("Quantity", input("quantity", "number", { min: "1", step: "1", value: "1" }), "quantity");
     function syncPackages() {
       var p = o.products.filter(function (x) { return String(x.id) === product.value; })[0];
       pack.textContent = "";
-      ((p && p.packageOptions) || []).forEach(function (x) { pack.append(h("option", { value: x.id, text: x.label + (x.price ? " — " + naira(x.price) : "") })); });
-      packWrap.style.display = p && p.packageOptions && p.packageOptions.length ? "" : "none";
+      ((p && p.packageOptions) || []).forEach(function (x) { pack.append(h("option", { value: x.id, text: x.label + (x.quantity > 1 ? " (" + x.quantity + " items)" : "") + (x.price ? " — " + naira(x.price) : "") })); });
+      var has = Boolean(p && p.packageOptions && p.packageOptions.length);
+      packWrap.style.display = has ? "" : "none";
+      qty.style.display = has ? "none" : "";
     }
     product.addEventListener("change", syncPackages); syncPackages();
     var f = {
       productId: field("Product", product, "productId"), packageId: packWrap,
-      quantity: field("Quantity", input("quantity", "number", { min: "1", step: "1", value: "1" }), "quantity"),
+      quantity: qty,
       customerName: field("Customer name", input("customerName"), "customerName"),
       phone: field("Phone", input("phone", "tel", { placeholder: "08012345678" }), "phone"),
       whatsapp: field("WhatsApp", input("whatsapp", "tel", { placeholder: "08012345678" }), "whatsapp"),

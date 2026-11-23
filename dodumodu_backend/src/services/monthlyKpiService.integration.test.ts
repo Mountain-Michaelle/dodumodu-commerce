@@ -242,3 +242,53 @@ test("monthly KPI API, aggregation, snapshots and immutable closed month", {
   assert.equal(allFixtureRows.length, 12);
   assert.ok(currentOrderId > 0);
 });
+
+test("a closed month whose delivered revenue passes 2^31 kobo is snapshotted, not a 500", {
+  skip: !databaseUrl,
+}, async (t) => {
+  // delivered_revenue and collected_amount were 32-bit integers (max about N21.5 million), so writing the
+  // snapshot of any busy month failed with "value ... is out of range for type integer" and the report
+  // returned a 500 for every window that included a closed month.
+  registerDbDriver(pgDriver);
+  const db = pgDriver(databaseUrl!);
+  const [product] = await db.insert(products).values({
+    slug: `kpi-bigint-${Date.now()}`, name: "KPI bigint fixture", description: "Disposable", price: 150000,
+  }).returning();
+  t.after(async () => {
+    try {
+      const mine = await db.select({ id: orders.id }).from(orders).where(eq(orders.productId, product.id));
+      const ids = mine.map((r) => r.id);
+      if (ids.length) await db.delete(orderStatusHistory).where(inArray(orderStatusHistory.orderId, ids));
+      await db.delete(orders).where(eq(orders.productId, product.id));
+      await db.delete(monthlyKpiSnapshots);
+      await db.delete(products).where(eq(products.id, product.id));
+    } finally { await closePools(); }
+  });
+
+  const now = new Date();
+  const currentRange = lagosMonthRange(lagosMonthKey(now));
+  const previousMonth = lagosMonthKey(new Date(currentRange.from.getTime() - 1));
+  const delivered = new Date(lagosMonthRange(previousMonth).from.getTime() + 10 * 86_400_000);
+  const amount = 1_500_000_000; // N15M in kobo: fits an order's int column, two of them do not fit a month's
+  for (const n of [1, 2]) {
+    const phone = `+23480123450${n}1`;
+    await db.insert(orders).values({
+      productId: product.id, idempotencyKey: `${product.slug}-${n}`, customerName: "Big", phone, phoneNorm: normalizePhone(phone),
+      whatsapp: phone, address: `${n} Big Street`, state: "Lagos", deliveryFeeType: "free", deliveryDate: "today",
+      paymentMethod: "cod", unitPrice: amount, subtotal: amount, amount, reference: `${product.slug}-${n}`,
+      status: "delivered", deliveredAt: delivered, createdAt: delivered, updatedAt: delivered,
+    });
+  }
+
+  const report = await monthlyKpiService.report(db, 2, now, "test");
+  const closed = report.find((row) => row.month === previousMonth);
+  assert.ok(closed, "the closed month is in the report");
+  assert.equal(closed.deliveredRevenue, 3_000_000_000);
+  assert.equal(typeof closed.deliveredRevenue, "number", "bigint reads back as a number, not a string");
+
+  // and it was persisted: the next call serves the closed month from its snapshot, unchanged
+  const again = await monthlyKpiService.report(db, 2, now, "test");
+  assert.equal(again.find((row) => row.month === previousMonth)?.deliveredRevenue, 3_000_000_000);
+  const [stored] = await db.select().from(monthlyKpiSnapshots).where(eq(monthlyKpiSnapshots.month, previousMonth));
+  assert.equal(stored.deliveredRevenue, 3_000_000_000);
+});

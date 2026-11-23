@@ -30,7 +30,7 @@ import {
 import {
   orderCrmService, availableActions, type OrderAction,
 } from "../../services/orderCrmService";
-import { parseListQuery, pageMeta, normalizeSearch, likePattern } from "../../shared/listQuery";
+import { parseListQuery, pageMeta, normalizeSearch } from "../../shared/listQuery";
 import { orderListFiltersSchema } from "../../validation/adminSchema";
 import { orderSchema } from "../../validation/orderSchema";
 import { orderCsv } from "./csv";
@@ -252,7 +252,7 @@ orderV2Routes.get("/", async (c) => guarded(c, async () => {
   const db = createDb(c.env.DATABASE_URL);
   const search = normalizeSearch(query.search);
   const { rows, total } = await ordersRepo.listForAdmin(db, {
-    search: search ? likePattern(search) : null,
+    search,
     filters: filtersFromQuery(query.filters),
     sort: query.sort,
     limit: query.limit,
@@ -260,13 +260,16 @@ orderV2Routes.get("/", async (c) => guarded(c, async () => {
     // Row-level scope (Phase 6): a mono operator's list is only their own orders.
     scope: orderScope(sess).sqlWhere(),
   });
-  const spam = await withSpamFlags(db, rows);
+  // Independent of each other, so they run together (one round trip, not two in a row).
+  const [spam, evidence] = await Promise.all([
+    withSpamFlags(db, rows),
+    orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
+      id: row.id, reference: row.reference, createdAt: row.createdAt,
+      phoneNorm: row.phoneNorm ?? null, address: row.address ?? "",
+      productId: row.productId, quantity: row.quantity,
+    }))),
+  ]);
   const spamById = new Map(spam.map((s) => [s.id, s.spamFlagged]));
-  const evidence = await orderEvidence.evidenceForOrders(db, rows.map((row: any) => ({
-    id: row.id, reference: row.reference, createdAt: row.createdAt,
-    phoneNorm: row.phoneNorm ?? null, address: row.address ?? "",
-    productId: row.productId, quantity: row.quantity,
-  })));
   const orders = rows.map((o: OrderListItem) => {
     const item = evidence.get(o.id);
     return {
@@ -299,7 +302,7 @@ orderV2Routes.get("/export", async (c) => guarded(c, async () => {
   const db = createDb(c.env.DATABASE_URL);
   const search = normalizeSearch(query.search);
   const { rows } = await ordersRepo.listForAdmin(db, {
-    search: search ? likePattern(search) : null,
+    search,
     filters: filtersFromQuery(query.filters),
     sort: query.sort,
     limit: query.limit,

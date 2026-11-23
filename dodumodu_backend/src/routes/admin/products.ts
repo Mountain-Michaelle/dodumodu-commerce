@@ -6,6 +6,7 @@ import { productsRepo } from "../../data/productsRepo";
 import { productService } from "../../services/productService";
 import { parseListQuery, pageMeta, normalizeSearch, likePattern } from "../../shared/listQuery";
 import { PERMISSIONS } from "../../auth/adminAuth";
+import { packageOptionSchema } from "../../validation/adminSchema";
 import { NotFoundError } from "../../shared/httpError";
 import { requirePermissionOf, readBody, expectedVersion } from "./helpers";
 import type { Principal } from "../../auth/adminAuth";
@@ -28,12 +29,10 @@ const productUpsertSchema = z.object({
   slug: z.string().trim().min(1).max(80),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().min(1).max(5000),
-  price: z.coerce.number().int().positive(),
-  packageOptions: z.array(z.object({
-    id: z.string().trim().min(1).max(40),
-    label: z.string().trim().min(1).max(120),
-    price: z.coerce.number().int().positive().nullish(),
-  })).max(20).default([]),
+  // Zero is allowed HERE because a product with packages takes its price from the cheapest one;
+  // productService requires a real price when there are no packages.
+  price: z.coerce.number().int().min(0),
+  packageOptions: z.array(packageOptionSchema).max(20).default([]),
   categoryId: z.number().int().positive().nullish(),
   seoTitle: z.string().trim().max(200).nullish(),
   seoDescription: z.string().trim().max(300).nullish(),

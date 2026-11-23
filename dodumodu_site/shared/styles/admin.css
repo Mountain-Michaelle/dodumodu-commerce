@@ -1216,3 +1216,31 @@ p:last-child { margin-bottom: 0; }
 }
 .assign-snapshot li { font-size: 0.85rem; }
 .assign-snapshot li.muted { font-size: 0.8rem; }
+
+/* -------------------------------------------------------------- packages */
+.package-editor-list { display: grid; gap: .625rem; margin-bottom: .75rem; }
+.package-editor-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 6rem 9rem auto; gap: .5rem; align-items: start;
+  padding: .625rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-alt);
+}
+.package-editor-field { display: grid; gap: .25rem; min-width: 0; font-size: .75rem; font-weight: 600; }
+.package-editor-field input { width: 100%; min-width: 0; }
+.package-editor-naira { font-size: .75rem; color: var(--text-muted); font-weight: 400; min-height: 1em; }
+.package-editor-row .icon-button { margin-top: 1.25rem; }
+.package-editor .button { display: inline-flex; align-items: center; gap: .375rem; }
+input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
+/* Narrow screens: name on its own line, then quantity, price and remove together. */
+@media (max-width: 560px) {
+  .package-editor-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .package-editor-row > .package-editor-field:first-child { grid-column: 1 / -1; }
+}
+
+/* ------------------------------------------------- packages on an order */
+.order-packages { list-style: none; margin: 0; padding: 0; display: grid; gap: .375rem; }
+.order-packages li {
+  display: flex; justify-content: space-between; align-items: baseline; gap: .75rem;
+  padding: .375rem .5rem; background: var(--surface-alt); border-radius: var(--radius-sm);
+}
+.order-package-name { min-width: 0; overflow-wrap: anywhere; }
+.order-package-price { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.order-item-line { overflow-wrap: anywhere; }

@@ -26,17 +26,53 @@ export type ProductInput = {
   name: string;
   description: string;
   price: number;
-  // `price` is optional per package because a package may inherit the product
-  // price rather than override it - nullish here means "not set", which is a
-  // different fact from "set to zero", so the null is preserved through to the
-  // row rather than being coerced to 0 and silently repricing a package.
-  packageOptions: { id: string; label: string; price?: number | null }[];
+  // A package is a bundle: `quantity` units for ONE bundle `price` (kobo). Ordering a product that
+  // has packages never uses `price` above; see normalizePackages.
+  packageOptions: { id: string; label: string; quantity: number; price: number }[];
   categoryId: number | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
   active: boolean;
   botCheckEnabled?: boolean;
 };
+
+/**
+ * What may be saved as a product's packages, and the single place that decides it.
+ *
+ * Adding a package twice must be harmless (a double click, a retried request): an identical entry
+ * collapses into the first one. What cannot collapse is a CONFLICT - the same id or the same name
+ * (ignoring case) carrying different numbers - because choosing silently between two prices is the
+ * mistake this exists to prevent; that is refused and named.
+ */
+export function normalizePackages(options: ProductInput["packageOptions"]): ProductInput["packageOptions"] {
+  const byId = new Map<string, ProductInput["packageOptions"][number]>();
+  const byName = new Map<string, ProductInput["packageOptions"][number]>();
+  const clean: ProductInput["packageOptions"] = [];
+  for (const raw of options) {
+    const option = { id: raw.id.trim(), label: raw.label.trim().replace(/\s+/g, " "), quantity: raw.quantity, price: raw.price };
+    if (!option.id || !option.label) {
+      throw new ValidationError("Every package needs a name", { packageOptions: ["Give each package a name"] });
+    }
+    if (!Number.isInteger(option.quantity) || option.quantity < 1) {
+      throw new ValidationError(`"${option.label}" needs a quantity of at least 1`, { packageOptions: ["Quantity must be a whole number, 1 or more"] });
+    }
+    if (!Number.isInteger(option.price) || option.price <= 0) {
+      throw new ValidationError(`"${option.label}" needs a price greater than zero`, { packageOptions: ["Price must be a whole number of kobo"] });
+    }
+    const same = (a: typeof option, b: typeof option) => a.quantity === b.quantity && a.price === b.price && a.label.toLowerCase() === b.label.toLowerCase();
+    const known = byId.get(option.id) ?? byName.get(option.label.toLowerCase());
+    if (known) {
+      if (same(known, option)) continue;
+      throw new ValidationError(`There is already a package called "${known.label}" with different details`, {
+        packageOptions: [`"${known.label}" appears twice with different quantity or price`],
+      });
+    }
+    byId.set(option.id, option);
+    byName.set(option.label.toLowerCase(), option);
+    clean.push(option);
+  }
+  return clean;
+}
 
 export const productService = {
   async validate(db: Db, input: ProductInput, excludeId?: number) {
@@ -52,7 +88,11 @@ export const productService = {
     if (name.length < 1 || name.length > 200) {
       throw new ValidationError("The name must be 1-200 characters", { name: ["Use 1-200 characters"] });
     }
-    if (!Number.isInteger(input.price) || input.price <= 0) {
+    // With packages, the product's own price is not what anyone pays: it mirrors the cheapest package so
+    // listings and search results have a "from" price, and the single price can never disagree with them.
+    const packageOptions = normalizePackages(input.packageOptions);
+    const price = packageOptions.length > 0 ? Math.min(...packageOptions.map((p) => p.price)) : input.price;
+    if (!Number.isInteger(price) || price <= 0) {
       throw new ValidationError("Enter a price greater than zero", { price: ["Must be a whole number of kobo"] });
     }
 
@@ -81,8 +121,8 @@ export const productService = {
       slug,
       name,
       description: input.description.trim(),
-      price: input.price,
-      packageOptions: input.packageOptions,
+      price,
+      packageOptions,
       categoryId: input.categoryId,
       seoTitle: input.seoTitle?.trim() || null,
       seoDescription: input.seoDescription?.trim() || null,

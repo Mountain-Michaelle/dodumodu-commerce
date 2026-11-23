@@ -1,9 +1,10 @@
 import { getPageData, createOrder } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
-  renderPackageSelector, renderQuantityStepper, renderPriceBreakdown, renderLivePrice, setFieldError,
+  renderPackageSelector, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
+import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
@@ -61,15 +62,6 @@ function clearIdempotencyKey() {
   try { sessionStorage.removeItem(IDEMPOTENCY_KEY_STORAGE); } catch (e) { /* nothing to clear */ }
 }
 
-// Mirrors orderService.ts's computeUnitPrice — a display convenience only,
-// the server always recomputes for real. §8.8's "must agree" rule is about
-// the discount formula; this part is just "which price the discount applies to".
-function computeUnitPrice(product, packageOptions, packageId) {
-  if (!packageOptions.length) return product.price;
-  const chosen = packageOptions.find((o) => o.id === packageId) || packageOptions[0];
-  return chosen.price ?? product.price;
-}
-
 export function initProductPage({ slug, productId }) {
   let owned = false;
   try{
@@ -94,9 +86,8 @@ export function initProductPage({ slug, productId }) {
   const carouselContainer = document.getElementById("carousel");
   const testimonialsContainer = document.getElementById("testimonials");
   const packageField = document.getElementById("package-field");
-  const packageSelect = form.elements["packageId"];
+  const packageList = document.getElementById("package-list");
   const quantityStepper = document.getElementById("quantity-stepper");
-  const quantityPriceEl = document.getElementById("quantity-price");
   const priceBreakdownEl = document.getElementById("price-breakdown");
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
@@ -119,17 +110,35 @@ export function initProductPage({ slug, productId }) {
     packageOptions: [],
     discountTiers: [],
     maxOrderQuantity: 20, // safe default until page-data arrives
-    quantity: 1,
-    packageId: null,
+    quantity: 1, // units: the quantity box without packages, the chosen package's quantity with them
+    packageId: null, // none chosen until the customer chooses: a product with packages is ordered by exactly one
+  };
+
+  const hasPackages = () => pricing.packageOptions.length > 0;
+  const chosenPackage = () => pricing.packageOptions.find((o) => o.id === pricing.packageId) || null;
+
+  // Items in the order: the quantity, or (items in the chosen package x how many of it). The pay-on-delivery
+  // ceiling counts these, since they are what is physically delivered.
+  const currentUnits = () => {
+    const pkg = hasPackages() ? chosenPackage() : null;
+    return pkg ? bundleQuantity(pkg) * pricing.quantity : pricing.quantity;
   };
 
   function rerenderPricing() {
-    const unitPrice = computeUnitPrice(pricing.product, pricing.packageOptions, pricing.packageId);
-    // The number beside the stepper first — that's what the customer is
-    // watching while they tap +/- — then the itemised breakdown below it.
-    renderLivePrice(quantityPriceEl, unitPrice, pricing.quantity, pricing.discountTiers);
-    renderPriceBreakdown(priceBreakdownEl, unitPrice, pricing.quantity, pricing.discountTiers);
-    renderQuantityStepper(quantityStepper, pricing.quantity, pricing.maxOrderQuantity, (newQuantity) => {
+    const pkg = hasPackages() ? chosenPackage() : null;
+    // The ceiling counts items and a package holds several, so the most of THIS package that fits is lower.
+    const maxQuantity = pkg ? Math.max(1, Math.floor(pricing.maxOrderQuantity / bundleQuantity(pkg))) : pricing.maxOrderQuantity;
+    if (pricing.quantity > maxQuantity) pricing.quantity = maxQuantity;
+
+    if (hasPackages() && !pkg) {
+      priceBreakdownEl.innerHTML = ""; // nothing chosen, nothing to price
+    } else {
+      renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
+        pkg ? { label: pkg.label, price: pkg.price ?? pricing.product.price } : null);
+    }
+    renderQuantityStepper(quantityStepper, pricing.quantity, maxQuantity, (newQuantity) => {
+      // A different quantity is a different order: an earlier attempt's idempotency key must not travel with it.
+      if (newQuantity !== pricing.quantity) clearIdempotencyKey();
       pricing.quantity = newQuantity;
       rerenderPricing();
     });
@@ -186,11 +195,13 @@ export function initProductPage({ slug, productId }) {
     pricing.product = data.product;
     pricing.packageOptions = data.product.packageOptions || [];
     pricing.discountTiers = data.discountTiers || [];
-    pricing.maxOrderQuantity = data.maxOrderQuantity;
-    pricing.packageId = pricing.packageOptions[0]?.id ?? null;
+    // Only a real ceiling replaces the default: a missing or garbled value must not turn the stepper into NaN.
+    if (Number.isInteger(data.maxOrderQuantity) && data.maxOrderQuantity >= 1) pricing.maxOrderQuantity = data.maxOrderQuantity;
+    pricing.packageId = null;
     paymentRules = parsePaymentRules(data.paymentRules);
 
-    renderPackageSelector(packageSelect, packageField, pricing.packageOptions);
+    // A product with packages is ordered by choosing one (the list comes first) and then how many (the stepper below it).
+    renderPackageSelector(packageList, packageField, pricing.packageOptions, pricing.product.price);
     rerenderPricing();
 
     // A published page already drew its gallery and testimonials. Only a page without them builds them from data.
@@ -210,7 +221,7 @@ export function initProductPage({ slug, productId }) {
       applyPageData(await getPageData(slug));
     } catch (err) {
       // No backend: the page's static content stays as it is.
-      if (quantityPriceEl) quantityPriceEl.innerHTML = "";
+      priceBreakdownEl.innerHTML = "";
     }
   }
 
@@ -218,15 +229,19 @@ export function initProductPage({ slug, productId }) {
   const startPageData = () => {
     const embedded = readEmbeddedPageData();
     if (embedded) {
-      try { applyPageData(embedded); } catch (err) { if (quantityPriceEl) quantityPriceEl.innerHTML = ""; }
+      try { applyPageData(embedded); } catch (err) { priceBreakdownEl.innerHTML = ""; }
       return;
     }
     if ("requestIdleCallback" in window) window.requestIdleCallback(loadPageDataFromApi); else setTimeout(loadPageDataFromApi, 1);
   };
 
   optional("option-lists", () => {
-    packageSelect.addEventListener("change", () => {
-      pricing.packageId = packageSelect.value;
+    packageList.addEventListener("change", (event) => {
+      if (!event.target || event.target.name !== "packageId") return;
+      pricing.packageId = event.target.value;
+      // A different choice is a different intent. The idempotency key of an earlier attempt must not travel with it:
+      // replayed, it would hand back the OLD order while the screen shows the new choice.
+      clearIdempotencyKey();
       rerenderPricing();
     });
     deliverySelect.addEventListener("change", () => {
@@ -277,7 +292,7 @@ export function initProductPage({ slug, productId }) {
    */
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
-    const decision = decideCod(chosenState, pricing.quantity, paymentRules);
+    const decision = decideCod(chosenState, currentUnits(), paymentRules);
     const unavailable = decision.allowed === false;
 
     for (const input of form.querySelectorAll('input[name="paymentMethod"]')) {
@@ -293,7 +308,7 @@ export function initProductPage({ slug, productId }) {
     }
 
     if (codHintEl) {
-      codHintEl.textContent = chosenState && paymentRules ? codHint(chosenState, pricing.quantity, paymentRules) : "";
+      codHintEl.textContent = chosenState && paymentRules ? codHint(chosenState, currentUnits(), paymentRules) : "";
     }
 
     if (paymentField?.dataset.invalid === "true" && !unavailable) setFieldError(paymentField, "");
@@ -376,11 +391,8 @@ export function initProductPage({ slug, productId }) {
     // reset cannot reach. Left alone, the stepper would read 1 next to a total
     // still priced for the quantity that was just ordered.
     pricing.quantity = 1;
-    pricing.packageId = pricing.packageOptions[0]?.id ?? null;
-    // Only when there is a package to select — pointing a <select> at a value
-    // it does not offer leaves nothing selected, which would then fail the
-    // required-field check on the customer's next submit.
-    if (pricing.packageId) packageSelect.value = pricing.packageId;
+    // reset() also unticks the package radios; the state follows, so the next order starts with nothing chosen.
+    pricing.packageId = null;
     for (const field of form.querySelectorAll(".field")) setFieldError(field, "");
     if (retryBanner) retryBanner.dataset.visible = "false";
     if (lateWarning) lateWarning.dataset.visible = "false";
@@ -400,7 +412,7 @@ export function initProductPage({ slug, productId }) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const requirePackage = pricing.packageOptions.length >= 2;
+    const requirePackage = hasPackages();
     const { valid, errors } = validateOrderForm(form, {
       maxOrderQuantity: pricing.maxOrderQuantity, requirePackage,
     });
@@ -420,7 +432,7 @@ export function initProductPage({ slug, productId }) {
     // `paymentRules` being null means "page-data never answered": stay silent
     // and let the server be the only voice.
     if (paymentRules && form.elements["paymentMethod"].value === "cod") {
-      const decision = decideCod(stateSelect?.value || "", pricing.quantity, paymentRules);
+      const decision = decideCod(stateSelect?.value || "", currentUnits(), paymentRules);
       if (!decision.allowed) {
         setFieldError(paymentField, decision.message);
         say(statusEl, decision.message);

@@ -128,7 +128,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
   if ((parsed.data.website ?? "").trim() !== "") {
     noteOrderOutcomeInBackground(c, "validation_failed");
     return c.json({
-      orderId: HELD_ORDER_ID_BASE, reference: "", status: "confirmed_cod", flaggedLate: false, packageId: parsed.data.packageId ?? null,
+      orderId: HELD_ORDER_ID_BASE, reference: "", status: "confirmed_cod", flaggedLate: false, packageId: parsed.data.packageId ?? null, packageItems: null,
       quantity: parsed.data.quantity, unitPrice: 0, subtotal: 0, discountPercent: 0, discountAmount: 0, amount: 0,
     });
   }
@@ -172,7 +172,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
           orderId: HELD_ORDER_ID_BASE + hold.held.id,
           reference: hold.held.reference,
           status: "confirmed_cod",
-          flaggedLate: view.flaggedLate, packageId: view.packageId, quantity: view.quantity, unitPrice: view.unitPrice,
+          flaggedLate: view.flaggedLate, packageId: view.packageId, packageItems: view.packageItems, quantity: view.quantity, unitPrice: view.unitPrice,
           subtotal: view.subtotal, discountPercent: view.discountPercent, discountAmount: view.discountAmount, amount: view.amount,
           checkoutUrl: undefined,
         });
@@ -228,6 +228,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
       status: order.status,
       flaggedLate: order.flaggedLate,
       packageId: order.packageId,
+      packageItems: order.packageItems ?? null,
       quantity: order.quantity,
       unitPrice: order.unitPrice,
       subtotal: order.subtotal,

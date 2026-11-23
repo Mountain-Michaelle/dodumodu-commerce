@@ -30,17 +30,65 @@ export class PaymentUnavailableError extends Error {}
  */
 export class PaymentMethodMismatchError extends Error {}
 
-type PackageOption = { id: string; label: string; price?: number };
+type PackageOption = { id: string; label: string; quantity?: number; price?: number | null };
 
-function computeUnitPrice(product: { price: number; packageOptions: unknown }, packageId: string | undefined): number {
+/** The chosen package as it is frozen on the order (orders.package_items holds it as a one-item list). */
+export type OrderLine = { id: string; label: string; quantity: number; price: number; count: number };
+
+type Selection = {
+  /** null for a product without packages (priced as unit price x quantity). */
+  lines: OrderLine[] | null;
+  /** Items in the order: the quantity itself, or (bundle size x how many) with packages. COD limits count these. */
+  units: number;
+  /** The quantity the customer set: how many of the package (or of the product). The discount tier follows it. */
+  count: number;
+  packageId: string | null;
+};
+
+/**
+ * What is being bought, decided from the product row alone. A product with packages is ordered by choosing one and
+ * how many of it; its own `price` is not used. Without packages it is unit price x quantity, as before.
+ */
+function resolveSelection(
+  product: { price: number; packageOptions: unknown },
+  input: Pick<OrderInput, "packageId" | "quantity">,
+  maxQuantity: number,
+): Selection {
+  const outOfRange = () => new InvalidQuantityError(`quantity must be an integer between 1 and ${maxQuantity}`);
+  const count = input.quantity;
+  if (!Number.isInteger(count) || count < 1 || count > maxQuantity) throw outOfRange();
   const options = (product.packageOptions as PackageOption[]) ?? [];
-  if (!packageId) {
-    if (options.length > 0) throw new PackageNotFoundError("packageId required for this product");
-    return product.price;
+
+  if (options.length === 0) {
+    if (input.packageId) throw new PackageNotFoundError(input.packageId);
+    return { lines: null, units: count, count, packageId: null };
   }
-  const chosen = options.find((o) => o.id === packageId);
-  if (!chosen) throw new PackageNotFoundError(packageId);
-  return chosen.price ?? product.price;
+
+  if (!input.packageId) throw new PackageNotFoundError("packageId required for this product");
+  const option = options.find((o) => o.id === input.packageId);
+  if (!option) throw new PackageNotFoundError(input.packageId);
+  // A package saved before bundles existed has no quantity (a bundle of one) and may have no price of its own
+  // (it then costs the product price).
+  const bundle = Number.isInteger(option.quantity) && (option.quantity as number) >= 1 ? (option.quantity as number) : 1;
+  const units = bundle * count;
+  if (units > maxQuantity) throw outOfRange();
+  return {
+    lines: [{ id: option.id, label: option.label, quantity: bundle, price: option.price ?? product.price, count }],
+    units,
+    count,
+    packageId: option.id,
+  };
+}
+
+/** The money for a resolved selection. Every figure here is server-computed; none comes from the request. */
+function priceSelection(product: { price: number }, selection: Selection, tiers: Parameters<typeof discountService.computePriceBreakdown>[2]) {
+  if (selection.lines === null) {
+    const { unitPrice, subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(product.price, selection.units, tiers);
+    return { unitPrice, subtotal, discountPercent, discountAmount, amount };
+  }
+  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines[0], selection.count, tiers);
+  // Kept so exports and older readers still have a per-item number (the average); the package in package_items is the record.
+  return { unitPrice: Math.round(subtotal / selection.units), subtotal, discountPercent, discountAmount, amount };
 }
 
 export function generateReference(): string {
@@ -108,10 +156,7 @@ export const orderService = {
       : await productsRepo.findById(db, input.productId);
     if (!product || !product.active) throw new ProductNotFoundError(String(input.productId));
 
-    const maxQuantity = parseInt(env.MAX_ORDER_QUANTITY, 10);
-    if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > maxQuantity) {
-      throw new InvalidQuantityError(`quantity must be an integer between 1 and ${maxQuantity}`);
-    }
+    const selection = resolveSelection(product, input, parseInt(env.MAX_ORDER_QUANTITY, 10));
 
     // §5.13 — pay-on-delivery is a privilege, not a default: eligible states
     // only, and only up to a bulk-quantity ceiling. Recomputed from the request
@@ -121,11 +166,11 @@ export const orderService = {
     // changed (§8.7: an order never gets re-judged after the fact).
     if (input.paymentMethod === "cod") {
       const rules = await paymentRulesRepo.get(db);
-      const decision = codPolicyService.decideCod(input.state, input.quantity, rules);
+      const decision = codPolicyService.decideCod(input.state, selection.units, rules);
       if (!decision.allowed) {
         console.log(JSON.stringify({
           event: "cod_denied", reason: decision.reason,
-          state: input.state, quantity: input.quantity,
+          state: input.state, quantity: selection.units,
         }));
         throw new CodNotAvailableError(decision.message, decision.reason);
       }
@@ -133,11 +178,9 @@ export const orderService = {
 
     // NEVER read subtotal/discountPercent/discountAmount/amount from the request. Ever. §8.1.
 
-    const unitPrice = computeUnitPrice(product, input.packageId);
-    const tiers = await discountTiersRepo.findActive(db);
-    const { subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(
-      unitPrice, input.quantity, tiers,
-    );
+    // One tier lookup, for THIS product: its own tiers, or the global ones when it has none.
+    const tiers = await discountTiersRepo.findActive(db, product.id);
+    const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
@@ -196,8 +239,9 @@ export const orderService = {
         flaggedLate,
         questionNotes: input.questionNotes ?? null,
         paymentMethod: input.paymentMethod,
-        packageId: input.packageId ?? null,
-        quantity: input.quantity,
+        packageId: selection.packageId,
+        packageItems: selection.lines,
+        quantity: selection.units,
         unitPrice,
         subtotal,
         discountPercent,
@@ -268,22 +312,18 @@ export const orderService = {
    * product, package or quantity, so a held request is refused exactly like a stored one would have been.
    */
   async previewOrder(db: Db, env: Env, input: OrderInput): Promise<{
-    reference: string; flaggedLate: boolean; packageId: string | null; quantity: number; unitPrice: number;
+    reference: string; flaggedLate: boolean; packageId: string | null; packageItems: OrderLine[] | null; quantity: number; unitPrice: number;
     subtotal: number; discountPercent: number; discountAmount: number; amount: number;
   }> {
     const product = await productsRepo.findById(db, input.productId);
     if (!product || !product.active) throw new ProductNotFoundError(String(input.productId));
-    const maxQuantity = parseInt(env.MAX_ORDER_QUANTITY, 10);
-    if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > maxQuantity) {
-      throw new InvalidQuantityError(`quantity must be an integer between 1 and ${maxQuantity}`);
-    }
-    const unitPrice = computeUnitPrice(product, input.packageId);
-    const tiers = await discountTiersRepo.findActive(db);
-    const { subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(unitPrice, input.quantity, tiers);
+    const selection = resolveSelection(product, input, parseInt(env.MAX_ORDER_QUANTITY, 10));
+    const tiers = await discountTiersRepo.findActive(db, product.id);
+    const priced = priceSelection(product, selection, tiers);
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
     return {
-      reference: generateReference(), flaggedLate, packageId: input.packageId ?? null, quantity: input.quantity,
-      unitPrice, subtotal, discountPercent, discountAmount, amount,
+      reference: generateReference(), flaggedLate, packageId: selection.packageId, packageItems: selection.lines,
+      quantity: selection.units, ...priced,
     };
   },
 };

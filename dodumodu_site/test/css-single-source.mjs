@@ -129,7 +129,7 @@ const CONTRACT = [
   [".quantity-stepper input[name=quantity]", "text-align:center"],
   [".submit-button[data-loading=true]:after", "animation:"],
   [".radio-option:has(input:checked)", "border-color"],
-  [".quantity-price-tier[data-active=true]", "font-weight:700"],
+  [".price-breakdown-tier[data-active=true]", "font-weight:700"],
 ];
 
 for (const [selector, declaration] of CONTRACT) {

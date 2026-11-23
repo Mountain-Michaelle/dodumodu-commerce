@@ -11,6 +11,17 @@ export type PriceBreakdown = {
 
 type Tier = Pick<DiscountTierRow, "minQuantity" | "discountPercent" | "active">;
 
+/** The package chosen: its price (kobo) for ONE package. How many of it is bought is the order's quantity. */
+export type PackageSpec = { price: number };
+
+export type PackageBreakdown = {
+  count: number; // how many of the package: this is what the discount tier is chosen by
+  subtotal: number;
+  discountPercent: number;
+  discountAmount: number;
+  amount: number;
+};
+
 export const discountService = {
   /**
    * Among ACTIVE tiers whose minQuantity <= quantity, use the one with the
@@ -36,5 +47,18 @@ export const discountService = {
     const discountAmount = Math.round((subtotal * discountPercent) / 100);
     const amount = subtotal - discountAmount;
     return { unitPrice, quantity, subtotal, discountPercent, discountAmount, amount };
+  },
+
+  /**
+   * A package, bought `count` times. subtotal = price x count, and the tier is chosen by `count` (the quantity the
+   * customer sees and sets), so "Buy 3, save 20%" means three of the chosen package. The percent comes off the
+   * whole subtotal and the total is the sum for the whole quantity. Same integer kobo arithmetic and rounding as
+   * computePriceBreakdown, mirrored by computePackageBreakdown in pricing.js.
+   */
+  computePackageBreakdown(pkg: PackageSpec, count: number, tiers: Tier[]): PackageBreakdown {
+    const subtotal = pkg.price * count;
+    const discountPercent = this.resolveDiscountPercent(count, tiers);
+    const discountAmount = Math.round((subtotal * discountPercent) / 100);
+    return { count, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
   },
 };

@@ -40,8 +40,8 @@ for (const sel of [
   '.quantity-stepper input[name="quantity"]{', ".price-breakdown{", ".price-breakdown:empty",
   '.submit-button[data-loading="true"]::after', ".field textarea{", '.field[data-invalid="true"]',
   ".radio-option:has(input:checked)", ".order-form{", ".field-error{",
-  ".quantity-row{", ".quantity-price{", ".quantity-price:empty", ".quantity-price-badge{",
-  '.quantity-price-tier[data-active="true"]',
+  ".quantity-row{", ".price-breakdown-badge{", '.price-breakdown-tier[data-active="true"]',
+  ".package-option", ".package-dot",
 ]) {
   ok(`CSS has ${sel}`, hasRule(sel));
 }
@@ -101,15 +101,13 @@ ok("form markup: fieldsets balanced", (formRegion.match(/<fieldset>/g) || []).le
 ok("each row holds exactly two fields and no fieldset",
   rowFields.length === 2 && rowFields.every((f) => f.length === 2) && rowMatches.every((chunk) => !chunk.includes("<fieldset")));
 
-/* Live price: the stepper and the price box must be one row, price after it. */
+/* The quantity stepper has its own row, and the old price box is gone: the price card carries it all. */
 const quantityRow = html.match(/<div class="quantity-row">([\s\S]*?)\n          <\/div>/);
-ok("quantity stepper + live price share one row", Boolean(quantityRow));
-ok("price box sits after the stepper inside that row",
-  Boolean(quantityRow) && /id="quantity-stepper"[\s\S]*id="quantity-price"/.test(quantityRow[1]));
-ok("price box is a sibling of the stepper, not nested in it",
-  Boolean(quantityRow) && /<div class="quantity-price" id="quantity-price"/.test(quantityRow[1]));
-ok("price box is announced as a labelled group",
-  /id="quantity-price"[^>]*role="group"[^>]*aria-label="[^"]+"/.test(html));
+ok("quantity stepper has its row", Boolean(quantityRow) && /id="quantity-stepper"/.test(quantityRow[1]));
+ok("the separate price box is gone from the page", !/id="quantity-price"/.test(html));
+ok("package choices are a labelled radio group, hidden until there are packages",
+  /id="package-field"[^>]*class="field field--hidden"|class="field field--hidden" id="package-field"/.test(html)
+  && /id="package-list" class="package-list" role="radiogroup" aria-labelledby="package-legend"/.test(html));
 ok("desktop row gaps are halved too",
   /\.field-row\{[^}]*gap:9px/.test(desktop) && /\.radio-group\{[^}]*gap:6px/.test(desktop));
 
@@ -225,75 +223,6 @@ quantityInput.value = "abc";
 quantityInput.dispatch("blur");
 ok("blur snaps invalid input back to 1", quantityInput.value === 1, `value=${quantityInput.value}`);
 
-/* ---------- 4b. live price beside the quantity ---------- */
-
-/* Tiers the preview block ships with (read out of the script we just ran) and
-   the same expected numbers derived independently from the page's JSON-LD. */
-const previewTiers = [...code.matchAll(/\{ minQuantity: (\d+), discountPercent: (\d+), label: (null|'[^']*') \}/g)]
-  .map((m) => ({
-    minQuantity: Number(m[1]),
-    discountPercent: Number(m[2]),
-    label: m[3] === "null" ? null : m[3].slice(1, -1),
-  }));
-ok("inline preview tiers parsed", previewTiers.length === 4, `${previewTiers.length} tiers`);
-
-const productOffer = ldJson["@graph"].find((n) => n["@type"] === "Product").offers;
-const unitPriceKobo = Math.round(Number(productOffer.price) * 100);
-ok("preview unit price comes from the page's JSON-LD offer", unitPriceKobo > 0, `${unitPriceKobo} kobo`);
-
-const nairaText = (kobo) => `₦${Math.round(kobo / 100).toLocaleString("en-NG")}`;
-const expectedAt = (quantity) => {
-  const tier = previewTiers
-    .filter((t) => t.minQuantity <= quantity)
-    .sort((a, b) => b.minQuantity - a.minQuantity)[0];
-  const subtotal = unitPriceKobo * quantity;
-  const percent = tier ? tier.discountPercent : 0;
-  const saved = Math.round((subtotal * percent) / 100);
-  return { percent, saved, total: nairaText(subtotal - saved) };
-};
-const shownTotal = () => (String(priceBox.innerHTML).match(/quantity-price-total">([^<]+)</) || [])[1] || null;
-const activeLabel = () => (String(priceBox.innerHTML).match(/data-active="true"[\s\S]*?<span>([^<]+)<\/span>/) || [])[1] || null;
-const activeCount = () => (String(priceBox.innerHTML).match(/data-active="true"/g) || []).length;
-const tierCount = () => (String(priceBox.innerHTML).match(/quantity-price-tier"/g) || []).length;
-const setQuantity = (value) => { quantityInput.value = value; quantityInput.dispatch("input"); };
-
-ok("live price renders next to the stepper on load",
-  priceBox.innerHTML.includes("quantity-price-total") && priceBox.innerHTML.includes("quantity-price-each"));
-
-ok("quantity 1: no discount badge, plain unit price", !priceBox.innerHTML.includes("quantity-price-badge")
-  && shownTotal() === expectedAt(1).total, `${shownTotal()} vs ${expectedAt(1).total}`);
-
-setQuantity("2");
-ok("quantity 2: total drops as the 10% tier applies",
-  shownTotal() === expectedAt(2).total, `${shownTotal()} vs ${expectedAt(2).total}`);
-ok("quantity 2: badge labels the discount and the amount saved",
-  priceBox.innerHTML.includes(`${expectedAt(2).percent}% off`) && priceBox.innerHTML.includes(`save ${nairaText(expectedAt(2).saved)}`));
-ok("every discount is listed and labelled", tierCount() === 3
-  && priceBox.innerHTML.includes("Every discount")
-  && previewTiers.every((t) => !t.label || priceBox.innerHTML.includes(t.label)), `${tierCount()} tiers`);
-ok("exactly the reached tier is marked active",
-  activeCount() === 1 && activeLabel() === "Buy 2, save 10%", `${activeLabel()} (${activeCount()} active)`);
-
-setQuantity("3");
-ok("quantity 3: total follows into the 20% tier",
-  shownTotal() === expectedAt(3).total && activeLabel() === "Buy 3 or 4, save 20%",
-  `${shownTotal()} vs ${expectedAt(3).total} / ${activeLabel()}`);
-
-setQuantity("5");
-ok("quantity 5: total follows into the 25% tier",
-  shownTotal() === expectedAt(5).total && activeLabel() === "Buy 5+, save 25%",
-  `${shownTotal()} vs ${expectedAt(5).total} / ${activeLabel()}`);
-ok("quantity 5: saving scales with the tier", priceBox.innerHTML.includes(`save ${nairaText(expectedAt(5).saved)}`));
-
-setQuantity("1");
-ok("stepping back down re-prices without a badge",
-  !priceBox.innerHTML.includes("quantity-price-badge") && shownTotal() === expectedAt(1).total);
-
-quantityInput.value = "";
-quantityInput.dispatch("blur");
-ok("a cleared quantity prices as 1, not as NaN", shownTotal() === expectedAt(1).total, `${shownTotal()}`);
-
-
 /* The auto-grow floor must match the CSS min-height, so read it from the CSS
    rather than hardcoding it — the two can never drift apart. It is read from
    .field textarea because that is the rule shared/styles actually ships (it
@@ -336,8 +265,6 @@ stepper.dispatch("click", { target: plusBtn });
 ok("no double increment once bundled app owns stepper", quantityInput.value === before, `value=${quantityInput.value}`);
 quantityInput.value = "4";
 quantityInput.dispatch("input");
-ok("live price stands down once the bundled app owns the page",
-  priceBox.innerHTML === "bundled-app-output", String(priceBox.innerHTML));
 ev = form.dispatch("submit");
 ok("no double submit once bundled app owns form", ev.prevented === false);
 
@@ -356,7 +283,7 @@ ok("shared form.css: desktop rows go 2-col with the wider card",
 ok("shared form.css: payment group goes horizontal on desktop", /@media \(min-width: 768px\) \{[\s\S]*?\.radio-group \{ grid-template-columns: 1fr 1fr/.test(formCss));
 ok("shared form.css: textarea floor matches the inline preview", formCss.includes(`min-height: ${textareaFloor}px`));
 ok("shared pricing.css: seamless stepper group", /\.quantity-stepper \{[\s\S]*?inline-flex[\s\S]*?overflow: hidden/.test(pricingCss));
-ok("shared pricing.css: 46px tap targets", pricingCss.includes("flex: 0 0 46px"));
+ok("shared pricing.css: 52px tap targets (the stepper must be easy to find and hit)", pricingCss.includes("flex: 0 0 52px"));
 ok("shared pricing.css: empty breakdown hidden", pricingCss.includes(".price-breakdown:empty { display: none; }"));
 
 /* Spacing parity: the built page must keep the same row rhythm as the preview. */
@@ -371,26 +298,15 @@ ok("shared form.css: row gaps match the inline preview",
 ok("shared form.css: desktop row gaps halved too", formCss.includes("gap: 9px") && formCss.includes("gap: 6px"));
 ok("shared form.css: validation line still reserves its space", formCss.includes("min-height: 1em"));
 
-/* Shared pricing.css must carry the live-price card as well. */
-ok("shared pricing.css: live price sits beside the stepper", /\.quantity-row \{[\s\S]*?flex-wrap: wrap/.test(pricingCss));
-ok("shared pricing.css: live price hidden until it has data", pricingCss.includes(".quantity-price:empty { display: none; }"));
-ok("shared pricing.css: active discount tier is marked", pricingCss.includes('.quantity-price-tier[data-active="true"]'));
-ok("shared pricing.css: discount badge", /\.quantity-price-badge \{[\s\S]*?var\(--color-success\)/.test(pricingCss));
-
-/* The preview tiers and the pricing smoke mock describe one shop, so they have
-   to agree — drift here means the page promises discounts the API won't honour
-   (or hides ones it would). */
-const smokeSource = readFileSync(new URL("./pricing.smoke.mjs", import.meta.url), "utf8");
-const smokeTiers = [...smokeSource.matchAll(/\{ minQuantity: (\d+), discountPercent: (\d+), label: (null|"[^"]*") \}/g)]
-  .map((m) => ({
-    minQuantity: Number(m[1]),
-    discountPercent: Number(m[2]),
-    label: m[3] === "null" ? null : m[3].slice(1, -1),
-  }));
-ok("preview tiers agree with the pricing smoke mock",
-  JSON.stringify(previewTiers) === JSON.stringify(smokeTiers), `${previewTiers.length} vs ${smokeTiers.length}`);
-const smokePrice = Number(smokeSource.match(/product: \{[^}]*price: (\d+)/)[1]);
-ok("page price agrees with the pricing smoke mock unit price", unitPriceKobo === smokePrice, `${unitPriceKobo} vs ${smokePrice}`);
+/* Shared pricing.css carries the price card's discount badge and ladder, and the package radios. */
+ok("shared pricing.css: the quantity row still wraps", /\.quantity-row \{[\s\S]*?flex-wrap: wrap/.test(pricingCss));
+ok("shared pricing.css: active discount tier is marked", pricingCss.includes('.price-breakdown-tier[data-active="true"]'));
+ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success\)/.test(pricingCss));
+ok("shared pricing.css: the old price box rules are gone", !pricingCss.includes(".quantity-price"));
+ok("shared pricing.css: a checked package radio fills its dot with the radio colour",
+  /\.package-radio:checked \+ \.package-dot \{[^}]*var\(--color-radio\)/.test(pricingCss));
+ok("shared pricing.css: long package names wrap and the price never does",
+  /\.package-name \{[^}]*overflow-wrap: anywhere/.test(pricingCss) && /\.package-price \{[^}]*white-space: nowrap/.test(pricingCss));
 
 /* ---------- 6. bundled renderer parity, without needing a build ----------
    `npm test` runs the jsdom smoke test against dist/, but that needs esbuild +
@@ -409,34 +325,61 @@ globalThis.document = {
     };
   },
 };
-const { renderLivePrice, renderPriceBreakdown } = await import("../shared/scripts/render.js");
-const { computePriceBreakdown, formatNaira } = await import("../shared/scripts/pricing.js");
+const { renderPriceBreakdown } = await import("../shared/scripts/render.js");
+const { computePriceBreakdown, computePackageBreakdown, formatNaira } = await import("../shared/scripts/pricing.js");
+
+const unitPriceKobo = 1500000;
+const previewTiers = [
+  { minQuantity: 1, discountPercent: 0, label: null },
+  { minQuantity: 2, discountPercent: 10, label: "Buy 2, save 10%" },
+  { minQuantity: 3, discountPercent: 20, label: "Buy 3 or 4, save 20%" },
+  { minQuantity: 5, discountPercent: 25, label: "Buy 5+, save 25%" },
+];
+const totalOf = (html) => (html.match(/data-emphasis="true">\s*<span>Total<\/span><span>([^<]+)</) || [])[1];
 
 for (const quantity of [1, 2, 3, 5, 20]) {
   const box = { innerHTML: "" };
-  const breakdown = renderLivePrice(box, unitPriceKobo, quantity, previewTiers);
+  const breakdown = renderPriceBreakdown(box, unitPriceKobo, quantity, previewTiers);
   const expected = computePriceBreakdown(unitPriceKobo, quantity, previewTiers);
-  const shown = (box.innerHTML.match(/quantity-price-total">([^<]+)</) || [])[1];
-  const badge = (box.innerHTML.match(/quantity-price-badge"[^>]*>\s*([^<]+?)\s*</) || [])[1];
+  const badge = (box.innerHTML.match(/price-breakdown-badge">([^<]+)</) || [])[1];
   const marked = (box.innerHTML.match(/data-active="true"/g) || []).length;
+  const listed = (box.innerHTML.match(/price-breakdown-tier"/g) || []).length;
 
-  ok(`bundled renderer: qty ${quantity} total matches pricing.js`,
-    breakdown.amount === expected.amount && shown === formatNaira(expected.amount), `${shown}`);
+  ok(`price card: qty ${quantity} total matches pricing.js`,
+    breakdown.amount === expected.amount && totalOf(box.innerHTML) === formatNaira(expected.amount), `${totalOf(box.innerHTML)}`);
+  ok(`price card: qty ${quantity} lists every discount`, listed === 3 && box.innerHTML.includes("Every discount"));
 
   if (expected.discountPercent > 0) {
-    ok(`bundled renderer: qty ${quantity} badge names the ${expected.discountPercent}% and the saving`,
-      Boolean(badge) && badge.startsWith(`${expected.discountPercent}% off`)
-      && badge.includes(`save ${formatNaira(expected.discountAmount)}`), badge);
-    ok(`bundled renderer: qty ${quantity} marks exactly one reached discount`, marked === 1);
+    ok(`price card: qty ${quantity} badge names the ${expected.discountPercent}% and the saving`,
+      Boolean(badge) && badge.startsWith(`${expected.discountPercent}% off`) && badge.includes(`save ${formatNaira(expected.discountAmount)}`), badge);
+    ok(`price card: qty ${quantity} marks exactly one reached discount`, marked === 1 && box.innerHTML.includes('aria-current="true"'));
   } else {
-    ok(`bundled renderer: qty ${quantity} shows no discount badge`, badge === undefined);
+    ok(`price card: qty ${quantity} shows no badge and marks no tier`, badge === undefined && marked === 0);
   }
 }
 
-ok("bundled renderer: survives a page with no price box", renderLivePrice(null, unitPriceKobo, 3, previewTiers) === null);
+// A package, bought N times: price x N, the tier chosen by N, and a Total that is the SUM for the whole quantity.
+const trio = { label: "Buy 2 get 1 free (3 bottles)", price: 3000000 };
+for (const count of [1, 2, 3, 5]) {
+  const box = { innerHTML: "" };
+  const expected = computePackageBreakdown(trio, count, previewTiers);
+  renderPriceBreakdown(box, null, count, previewTiers, trio);
+  const sum = trio.price * count - Math.round((trio.price * count * expected.discountPercent) / 100);
+  ok(`price card: ${count} x package total is the sum for the whole quantity`,
+    totalOf(box.innerHTML) === formatNaira(sum) && sum === expected.amount, totalOf(box.innerHTML));
+  ok(`price card: ${count} x package names itself, its quantity and its unit price calculation`,
+    box.innerHTML.includes(trio.label) && box.innerHTML.includes(`${formatNaira(trio.price)} &times; ${count}`));
+  ok(`price card: ${count} x package lists the unit price below the discount and above the total`,
+    box.innerHTML.indexOf("Unit price") > box.innerHTML.indexOf(expected.discountPercent > 0 ? "Discount" : "Quantity")
+    && box.innerHTML.indexOf("Unit price") < box.innerHTML.indexOf(">Total<"));
+  ok(`price card: ${count} x package badge matches its tier`,
+    (expected.discountPercent > 0) === box.innerHTML.includes("price-breakdown-badge"));
+}
+
+ok("price card: survives a page with no card", renderPriceBreakdown(null, unitPriceKobo, 3, previewTiers) === null);
 const invoice = { innerHTML: "" };
 renderPriceBreakdown(invoice, unitPriceKobo, 3, previewTiers);
-ok("bundled renderer: itemised breakdown still renders",
+ok("price card: itemised breakdown still renders",
   invoice.innerHTML.includes("Discount (20%)") && invoice.innerHTML.includes("Total"));
 
 /* ---------- 7. COD gate, delivery dates, drafts, lazy Turnstile ----------
