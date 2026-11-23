@@ -34,7 +34,23 @@ test("the shipped bundle carries the CURRENT new-order and abuse scripts (regene
 test("patching is idempotent, skips fixes a bundle already has, and refuses an ambiguous anchor", () => {
   assert.equal(patchConsoleJs(base), base);
   assert.ok(patchConsoleJs("function other(){}").includes("function other(){}"), "an unrelated bundle is not rejected");
-  assert.throws(() => patchConsoleJs(`${PATCHES[0].from};${PATCHES[0].from}`), /expected at most 1 match, found 2/);
+  const twice = `${tableHelper("n")};${tableHelper("n")}`;
+  assert.throws(() => patchConsoleJs(twice), /expected at most 1 match, found 2/);
+});
+
+// The table helper as the site build minifies it, under a caller-chosen name for the `empty` option.
+const tableHelper = (empty: string) =>
+  `function Q({columns:t,rows:s,rowKey:a,onRowClick:${empty === "o" ? "n" : "o"},empty:${empty},loading:l,caption:m,rowClass:p}){if(l)return e("div",{class:"table-state"},e("div",{class:"spinner"}));` +
+  `if(${empty})return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:${empty}.title||"Nothing here yet"}),e("p",{}))}`;
+
+test("table-empty-state reads the table helper's own names (a rebuilt site renames them) and never patches a shape it does not know", () => {
+  for (const empty of ["n", "o", "zz"]) {
+    const out = patchConsoleJs(tableHelper(empty));
+    assert.ok(out.includes(`if(${empty}&&(!s||s.length===0))return ${empty}=typeof ${empty}=="string"?{title:${empty}}:${empty},e("div"`), `${empty}: patched`);
+    assert.equal(patchConsoleJs(out), out, `${empty}: idempotent`);
+  }
+  const unknown = 'function Q({columns:t,rows:s}){if(n)return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:n.title||"Nothing here yet"}))}';
+  assert.ok(patchConsoleJs(unknown).includes(unknown), "an unrecognised signature is left exactly as it was");
 });
 test("generator writes the same bundle that is shipped", () => {
   assert.match(readFileSync(new URL("./build-admin-pages.mjs", import.meta.url), "utf8"), /patchConsoleJs/);

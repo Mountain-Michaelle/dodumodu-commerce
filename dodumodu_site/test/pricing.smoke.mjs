@@ -61,11 +61,6 @@ function readTotal() {
   return totalRow.querySelector("span:last-child").textContent;
 }
 
-// The price the customer watches beside the stepper (rendered by
-// renderLivePrice from the same API tiers the server will charge).
-const livePrice = doc.getElementById("quantity-price");
-const liveTotal = () => livePrice.querySelector(".quantity-price-total").textContent;
-
 function discountServiceFormula(unitPrice, quantity, tiers) {
   const subtotal = unitPrice * quantity;
   const applicable = tiers.filter((t) => t.minQuantity <= quantity).sort((a, b) => b.minQuantity - a.minQuantity);
@@ -82,9 +77,8 @@ function nairaOf(kobo) {
 assert.equal(quantityInput.value, "1", "quantity starts at 1");
 assert.ok(!priceBreakdown.innerHTML.includes("Discount"), "no discount line at quantity 1");
 assert.equal(readTotal(), nairaOf(discountServiceFormula(1500000, 1, MOCK_PAGE_DATA.discountTiers)));
-assert.ok(livePrice.innerHTML.includes("quantity-price-each"), "live price renders beside the stepper");
-assert.ok(!livePrice.innerHTML.includes("quantity-price-badge"), "no discount badge at quantity 1");
-assert.equal(liveTotal(), nairaOf(discountServiceFormula(1500000, 1, MOCK_PAGE_DATA.discountTiers)));
+assert.ok(priceBreakdown.innerHTML.includes("Unit price"), "the price card shows the unit price");
+assert.ok(!priceBreakdown.innerHTML.includes("price-breakdown-badge"), "no discount badge at quantity 1");
 console.log("PASS: quantity 1, no discount, total matches backend formula");
 
 // Increment to 3 — should hit the 20% tier and match discountService's formula exactly.
@@ -93,14 +87,13 @@ plusBtn.click();
 assert.equal(quantityInput.value, "3");
 assert.ok(priceBreakdown.innerHTML.includes("Discount (20%)"), "20% discount line shown at quantity 3");
 assert.equal(readTotal(), nairaOf(discountServiceFormula(1500000, 3, MOCK_PAGE_DATA.discountTiers)));
-assert.equal(liveTotal(), nairaOf(discountServiceFormula(1500000, 3, MOCK_PAGE_DATA.discountTiers)), "live total tracks the 20% tier");
-assert.ok(livePrice.innerHTML.includes("20% off") && livePrice.innerHTML.includes(`save ${nairaOf(900000)}`),
+assert.ok(priceBreakdown.innerHTML.includes("20% off") && priceBreakdown.innerHTML.includes(`save ${nairaOf(900000)}`),
   "live badge labels the discount and the exact saving");
-assert.ok(livePrice.innerHTML.includes('data-active="true" aria-current="true"><span>Buy 3 or 4, save 20%</span>'),
+assert.ok(priceBreakdown.innerHTML.includes('data-active="true" aria-current="true"><span>Buy 3 or 4, save 20%</span>'),
   "the reached tier is marked with the admin's own label");
-assert.equal((livePrice.innerHTML.match(/quantity-price-tier"/g) || []).length, 3, "every configured discount is listed");
-assert.ok(MOCK_PAGE_DATA.discountTiers.every((t) => !t.label || livePrice.innerHTML.includes(t.label)),
-  "every discount label from the API is shown next to the quantity");
+assert.equal((priceBreakdown.innerHTML.match(/price-breakdown-tier"/g) || []).length, 3, "every configured discount is listed");
+assert.ok(MOCK_PAGE_DATA.discountTiers.every((t) => !t.label || priceBreakdown.innerHTML.includes(t.label)),
+  "every discount label from the API is shown in the price card");
 console.log("PASS: quantity 3, 20% discount, total matches backend formula");
 
 // Increment to 4 — still 20% (tier covers the range), boundary check.
@@ -114,8 +107,7 @@ plusBtn.click();
 assert.equal(quantityInput.value, "5");
 assert.ok(priceBreakdown.innerHTML.includes("Discount (25%)"), "25% discount line shown at quantity 5");
 assert.equal(readTotal(), nairaOf(discountServiceFormula(1500000, 5, MOCK_PAGE_DATA.discountTiers)));
-assert.equal(liveTotal(), nairaOf(discountServiceFormula(1500000, 5, MOCK_PAGE_DATA.discountTiers)), "live total tracks the 25% tier");
-assert.ok(livePrice.innerHTML.includes('aria-current="true"><span>Buy 5+, save 25%</span>'),
+assert.ok(priceBreakdown.innerHTML.includes('aria-current="true"><span>Buy 5+, save 25%</span>'),
   "the live ladder moves the active mark to the 25% tier");
 console.log("PASS: quantity 5, 25% discount, total matches backend formula");
 

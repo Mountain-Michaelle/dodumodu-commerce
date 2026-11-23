@@ -39,8 +39,8 @@ export const products = pgTable("products", {
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
   description: text("description").notNull(),
-  price: integer("price").notNull(), // kobo, used when a package has no options
-  packageOptions: jsonb("package_options").notNull().default([]), // [{ id, label, price }]
+  price: integer("price").notNull(), // kobo. Used to order only when the product has NO packages; otherwise it mirrors the cheapest package (display/SEO)
+  packageOptions: jsonb("package_options").notNull().default([]), // [{ id, label, quantity, price }]: price is for the whole bundle of `quantity` units
   // Nullable at the column level (see migrations/0005 for why) and required by
   // productService, which is where a missing category can be explained to the
   // person who needs to fix it.
@@ -85,9 +85,14 @@ export const testimonials = pgTable("testimonials", {
 // The "global variable" for quantity discounts, made editable instead of
 // hardcoded. Resolution: among ACTIVE tiers whose minQuantity <= the order's
 // quantity, use the one with the highest minQuantity (see discountService.ts).
+//
+// product_id NULL is the global default set. A product that has tiers of its own uses ONLY those;
+// one with none falls back to the global set. Uniqueness is per scope (two partial unique indexes in
+// migration 0035), not table-wide.
 export const discountTiers = pgTable("discount_tiers", {
   id: serial("id").primaryKey(),
-  minQuantity: integer("min_quantity").notNull().unique(),
+  productId: integer("product_id").references(() => products.id, { onDelete: "cascade" }),
+  minQuantity: integer("min_quantity").notNull(),
   discountPercent: integer("discount_percent").notNull(),
   label: text("label"), // e.g. "Buy 3 or 4, save 20%" for the price-breakdown hint line
   active: boolean("active").notNull().default(true),
@@ -160,9 +165,12 @@ export const orders = pgTable("orders", {
   // Quantity + pricing breakdown. Every field below is a snapshot taken at
   // order time — none of them are ever recomputed later, even if the
   // product price or discount tiers change (§8.7).
-  packageId: text("package_id"),
-  quantity: integer("quantity").notNull().default(1),
-  unitPrice: integer("unit_price").notNull(), // kobo, price of ONE unit at order time
+  packageId: text("package_id"), // set only when exactly one package was chosen; package_items is the full record
+  // Migration 0035. The packages chosen, frozen at order time: [{ id, label, quantity, price, count }].
+  // NULL for orders without packages. `quantity` below is always the TOTAL UNITS across these.
+  packageItems: jsonb("package_items"),
+  quantity: integer("quantity").notNull().default(1), // total units ordered
+  unitPrice: integer("unit_price").notNull(), // kobo, price of ONE unit at order time (the average per unit when packages were chosen)
   subtotal: integer("subtotal").notNull(), // unitPrice * quantity, before discount
   discountPercent: integer("discount_percent").notNull().default(0), // snapshot of the tier applied
   discountAmount: integer("discount_amount").notNull().default(0), // kobo saved

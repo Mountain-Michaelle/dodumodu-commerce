@@ -27,8 +27,21 @@ export const ABUSE_MARK = "/*console-abuse*/";
 export const PATCHES = [
   {
     id: "table-empty-state",
-    from: 'if(n)return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:n.title||"Nothing here yet"})',
-    to: 'if(n&&(!s||s.length===0))return n=typeof n=="string"?{title:n}:n,e("div",{class:"table-state"},e("p",{class:"table-state-title",text:n.title||"Nothing here yet"})',
+    // Structural, like the patches below: the site build renames identifiers whenever its source changes (the rows
+    // variable stayed `s` but `empty` moved from `n` to `o`, so the old literal text silently stopped matching). The
+    // names are read from the table helper's own signature, and nothing is touched when that shape is not there.
+    applied: (js) => /if\((\w+)&&\(!(\w+)\|\|\2\.length===0\)\)return \1=typeof \1=="string"/.test(js),
+    find(js) {
+      const sig = /\{columns:\w+,rows:(\w+),rowKey:\w+,onRowClick:\w+,empty:(\w+),loading:\w+,caption:\w+,rowClass:\w+\}\)\{/.exec(js);
+      if (!sig) return null;
+      const [, rows, empty] = sig;
+      const m = new RegExp(`if\\(${empty}\\)return (\\w+)\\("div",\\{class:"table-state"\\},\\1\\("p",\\{class:"table-state-title",text:${empty}\\.title\\|\\|"Nothing here yet"\\}\\)`).exec(js);
+      if (!m) return null;
+      return {
+        from: m[0],
+        to: `if(${empty}&&(!${rows}||${rows}.length===0))return ${empty}=typeof ${empty}=="string"?{title:${empty}}:${empty},${m[1]}("div",{class:"table-state"},${m[1]}("p",{class:"table-state-title",text:${empty}.title||"Nothing here yet"})`,
+      };
+    },
   },
   {
     id: "identity-permissions",

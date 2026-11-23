@@ -57,3 +57,21 @@ export function getNextTierNudge(quantity, tiers) {
 
   return `Add 1 more to unlock ${nextTier.discountPercent}% off`;
 }
+
+// ---- Packages -------------------------------------------------------------
+// A package is a bundle sold for ONE `price` (kobo), holding `quantity` items. The customer chooses one and how many
+// of it. The total is the SUM for the whole quantity: price x count, with the discount taken off that. The tier is
+// picked by `count`, the quantity the customer sees and sets, so "Buy 3, save 20%" means three of the chosen package.
+// §8.8: the same arithmetic as discountService.computePackageBreakdown on the server.
+
+// How many items one package holds. A package saved before bundles existed has no quantity: one item.
+export function bundleQuantity(pkg) {
+  return Number.isInteger(pkg.quantity) && pkg.quantity >= 1 ? pkg.quantity : 1;
+}
+
+export function computePackageBreakdown(pkg, count, tiers) {
+  const subtotal = pkg.price * count;
+  const discountPercent = resolveDiscountPercent(count, tiers);
+  const discountAmount = Math.round((subtotal * discountPercent) / 100);
+  return { count, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
+}

@@ -515,29 +515,56 @@ adminRoute.post("/testimonials", saveTestimonial);
 // §5.12 — a small, flat, admin-editable table: the "global variable" for
 // quantity discounts. GET returns everything (active and inactive) so the
 // admin panel can show what's currently off; PUT replaces the whole set.
+// `?productId=N` addresses that product's OWN tiers (which replace the global set for it);
+// without it these are the global defaults, exactly as before.
+function tierScope(c: { req: { query(name: string): string | undefined } }): number | null | "invalid" {
+  const raw = c.req.query("productId");
+  if (raw === undefined || raw === "") return null;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : "invalid";
+}
+
 adminRoute.get("/discount-tiers", async (c) => {
+  const scope = tierScope(c);
+  if (scope === "invalid") return c.json({ error: "Invalid productId" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  return c.json({ discountTiers: await discountTiersRepo.listAll(db) });
+  return c.json({ discountTiers: await discountTiersRepo.listAll(db, scope) });
 });
 
 adminRoute.put("/discount-tiers", async (c) => {
+  const scope = tierScope(c);
+  if (scope === "invalid") return c.json({ error: "Invalid productId" }, 400);
   const body = await c.req.json().catch(() => null);
+  // An empty set is allowed for ONE product only: it means "use the global discounts again". The global set
+  // itself can never be empty (every quantity must resolve to a defined percent), and still is refused below.
+  if (scope !== null && Array.isArray(body) && body.length === 0) {
+    const db = createDb(c.env.DATABASE_URL);
+    if (!(await productsRepo.findById(db, scope))) return c.json({ error: "Product not found" }, 404);
+    await discountTiersRepo.replaceAll(db, [], scope);
+    console.log(JSON.stringify({ event: "admin_discount_tiers_cleared", by: c.get("principal").email, productId: scope }));
+    // The product's page printed its own tiers; with them gone it must print the global ones.
+    const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, { productId: scope });
+    return c.json({ discountTiers: [], republished });
+  }
   const parsed = discountTiersReplaceSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: "Invalid discount tiers", issues: parsed.error.issues.map((i) => i.message) }, 400);
   }
 
   const db = createDb(c.env.DATABASE_URL);
+  if (scope !== null && !(await productsRepo.findById(db, scope))) return c.json({ error: "Product not found" }, 404);
   const tiers = await discountTiersRepo.replaceAll(db, parsed.data.map((t) => ({
     minQuantity: t.minQuantity,
     discountPercent: t.discountPercent,
     label: t.label ?? null,
     active: t.active,
-  })));
+  })), scope);
 
-  console.log(JSON.stringify({ event: "admin_discount_tiers_updated", by: c.get("principal").email, tierCount: tiers.length }));
-  // Every published page prints these tiers: regenerate them all, or customers would see one price and be charged another.
-  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email);
+  console.log(JSON.stringify({ event: "admin_discount_tiers_updated", by: c.get("principal").email, tierCount: tiers.length, productId: scope }));
+  // Every published page prints its tiers, so a changed set must be republished or customers would see one price and be
+  // charged another. The global set reaches every page (a product with no tiers of its own prints the global ones);
+  // a product's own set reaches only that product's page.
+  const republished = await publishService.republishAffected(db, c.env, c.get("principal").email, scope === null ? undefined : { productId: scope });
   return c.json({ discountTiers: tiers, republished });
 });
 

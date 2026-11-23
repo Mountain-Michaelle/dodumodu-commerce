@@ -10,16 +10,21 @@ export const statusUpdateSchema = z.object({
   reason: z.string().trim().max(300).optional(),
 });
 
+// One package of a product: a bundle of `quantity` units sold for ONE bundle `price` (kobo). The same shape is
+// used by the admin product route, so there is a single definition of what a package may be.
+export const packageOptionSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  label: z.string().trim().min(1).max(120),
+  quantity: z.coerce.number().int().min(1).max(1000).default(1),
+  price: z.coerce.number().int().positive(),
+});
+
 export const productUpsertSchema = z.object({
   slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().min(1),
-  price: z.number().int().positive(), // kobo, used when a package has no options
-  packageOptions: z.array(z.object({
-    id: z.string().min(1),
-    label: z.string().min(1),
-    price: z.number().int().positive().optional(),
-  })).default([]),
+  price: z.number().int().positive(), // kobo, used to order only when the product has no packages
+  packageOptions: z.array(packageOptionSchema).default([]),
   seoTitle: z.string().trim().max(200).optional(),
   seoDescription: z.string().trim().max(300).optional(),
   active: z.boolean().default(true),
