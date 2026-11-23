@@ -94,3 +94,31 @@ completes the same order (same idempotency key) automatically, unless the custom
 
 **Not verified here:** real Cloudflare behaviour and real low-RAM Android devices. All checks use a fake Turnstile in real Chromium
 (including 6x CPU slowdown, which is not a memory test). Measure on the actual phone.
+
+## Staged start of the human check (Nov 23, after Android testing)
+
+Reported: on a low-end Android the check only seemed to start at Place order, was very slow, failed, and needed 3 tries.
+Cause: the whole challenge (load Cloudflare's frame, fetch its page, solve) started only once the form was complete, i.e. just before the tap;
+and after one automatic retry the check went quiet, so each further error cost the customer a manual try.
+
+Cloudflare's own guidance (developers.cloudflare.com/turnstile/get-started/client-side-rendering): load the script as early as possible so
+verification finishes before the visitor acts; `execution: "execute"` renders the widget WITHOUT running the challenge, `turnstile.execute()`
+runs it later; error codes `110600`/`110620` (timeouts), `200500` (frame did not load), `300*`/`600*` are retryable.
+
+What happens now:
+1. First interaction with the form: the small script is requested at the first idle moment (unchanged).
+2. After the first pause in typing (never between keystrokes) the widget is only LOADED (`execution: "execute"`): Cloudflare's frame and challenge page
+   download and parse while the customer keeps filling in the form. The challenge is NOT running, so no solve CPU work competes with typing.
+3. When the form is complete and quiet the challenge starts on the SAME widget (`turnstile.execute`). Place order starts it at once if it has not started.
+4. A customer who is waiting (Place order pressed) gets up to 6 automatic restarts with growing pauses on timeout/frame errors; with nobody waiting there is
+   still only one quiet retry (no battery burn). Every third restart rebuilds the frame from a clean container.
+5. The message when it takes long no longer blames the connection ("Still verifying. This can take a little longer on some phones...").
+
+Measure on the phone: open the product page with `#tsdebug` at the end of the URL (e.g. `/serum-two#tsdebug`). A small grey log under the Place order
+button lists milliseconds since page load for `script-request`, `script-loaded`, `render (staged|running)`, `execute`, `token`, `error <code>`, `reset`,
+`timeout`. Send a screenshot after a slow attempt: it separates "network/page load" (script-request -> render) from "solve" (execute -> token), which is
+the one thing the sandbox cannot show. `window.__tsLog` holds the same data without the overlay.
+
+Unverified: that Cloudflare's widget fetches its heavy resources at render time rather than at execute (the docs say only "renders the widget without
+running the challenge"). If the log shows most time between `execute` and `token`, staging cannot help further and the next lever is to complete
+the order without waiting (the server already stores it as unverified and flags it) - a policy decision for the owner.

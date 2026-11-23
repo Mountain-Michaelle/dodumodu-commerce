@@ -538,13 +538,13 @@ ok("turnstile: nothing but form focus/typing/change can start it (no observer, s
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody));
 ok("turnstile: the start waits for a pause in typing (and an idle browser) so it cannot lag keystrokes",
   /QUIET_MS/.test(turnstileCode) && /requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
-    && /later\(draw\)/.test(turnstileCode) && !/FILLED_QUIET_MS|DRAW_GAP_MS/.test(turnstileCode));
+    && /later\(draw, false\)/.test(turnstileCode) && !/FILLED_QUIET_MS|DRAW_GAP_MS/.test(turnstileCode));
 ok("turnstile: focus taken by Cloudflare's frame is handed back to the field being typed in",
   /guardFocus\(prevFocus\)/.test(turnstileCode) && /prev\.focus\(\{ preventScroll: true \}\)/.test(turnstileCode));
 ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
   /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
 ok("turnstile: drawing the widget is gated on the form being filled in, and a visible tap box is never reset",
-  /later\(draw\)/.test(turnstileCode) && /if \(!formValid\(\)\) return; \/\/ parked/.test(turnstileCode) && /if \(interactive\) return; \/\/ the tap box is up/.test(turnstileCode));
+  /later\(draw, false\)/.test(turnstileCode) && /later\(startSolve\)/.test(turnstileCode) && /execution: execMode \? "execute" : "render"/.test(turnstileCode) && /if \(!queued\.some\(runnable\)\) return; \/\/ parked/.test(turnstileCode) && /if \(interactive\) return; \/\/ the tap box is up/.test(turnstileCode));
 ok("turnstile: never forces a box open by itself (no automatic always-visible rebuild, no showBox(true) on errors/timeouts)",
   !/showBox\(true\)\s*;?\s*\n\s*if \(spend/.test(turnstileCode) && !/visibleMode = true/.test(turnstileCode) && /visibleMode = visible/.test(turnstileCode));
 ok("turnstile: a token is announced so a parked order can finish by itself, and a success is left visible for a moment",

@@ -534,7 +534,7 @@ export function initProductPage({ slug, productId }) {
   owned = true;
 
   const VERIFYING = "Please wait: completing the human verification. If a box appears above, tap it.";
-  const SLOW = "Still verifying: this is slow on your connection. Please keep this page open; if a box appears above, tap it.";
+  const SLOW = "Still verifying. This can take a little longer on some phones. Please keep this page open; if a box appears above, tap it.";
   const TAP_BOX = "Please tap the box above to finish the human verification.";
   const VERIFY_FAILED = "The human verification has not finished yet. Your details are kept. It keeps trying, and your order completes by itself when it does, or tap Place order to try again.";
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";

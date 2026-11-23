@@ -10,12 +10,14 @@ const globalListeners = [];
 let rendered = null;
 let resets = 0;
 let renders = 0;
+let executes = 0;
 const restarts = () => resets + renders; // a restart is a reset of the widget or a clean rebuild (a new widget)
 globalThis.window = {
   turnstile: {
     ready() { /* real api.js: never calls back for async/defer scripts */ },
     render(_el, opts) { rendered = opts; renders += 1; return "w1"; },
     reset() { resets += 1; input.value = ""; },
+    execute() { executes += 1; },
     remove() { /* real api.js: frees the frame */ },
   },
   addEventListener(ev) { globalListeners.push(`window:${ev}`); },
@@ -209,7 +211,7 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
   const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); }, removeEventListener() {} };
   const calls = { render: 0, remove: 0, reset: 0 };
   let opts = null; let n = 0;
-  window.turnstile = { ready() {}, render(_e, o) { calls.render += 1; opts = o; return `x${++n}`; }, remove() { calls.remove += 1; }, reset() { calls.reset += 1; } };
+  window.turnstile = { ready() {}, execute() { (window.__executes = (window.__executes || 0) + 1); }, render(_e, o) { calls.render += 1; opts = o; return `x${++n}`; }, remove() { calls.remove += 1; }, reset() { calls.reset += 1; } };
   input.value = "";
   const wait = (ms) => new Promise((r) => realSetTimeout(r, ms));
   const type = () => { for (const fn of listeners.input) fn({ type: "input" }); };
@@ -235,7 +237,7 @@ console.log("PASS  turnstile starts only on first form interaction, once, with n
     const listeners = {};
     const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); }, removeEventListener() {} };
     const c = { render: 0, opts: null, n: 0 };
-    window.turnstile = { ready() {}, render(_e, o) { c.render += 1; c.opts = o; return `u-${tag}-${++c.n}`; }, remove() {}, reset() {} };
+    window.turnstile = { ready() {}, execute() { (window.__executes = (window.__executes || 0) + 1); }, render(_e, o) { c.render += 1; c.opts = o; return `u-${tag}-${++c.n}`; }, remove() {}, reset() {} };
     input.value = "";
     mod.armTurnstile(form);
     const type = () => { for (const fn of listeners.input) fn({ type: "input" }); };
@@ -300,7 +302,7 @@ console.log("PASS  turnstile frees its widget after a token, never refreshes on 
     const listeners = {};
     const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); }, removeEventListener() {} };
     const c = { render: 0, remove: 0, reset: 0, opts: null, n: 0 };
-    window.turnstile = { ready() {}, render(_e, o) { c.render += 1; c.opts = o; return `b-${tag}-${++c.n}`; }, remove() { c.remove += 1; }, reset() { c.reset += 1; } };
+    window.turnstile = { ready() {}, execute() { (window.__executes = (window.__executes || 0) + 1); }, render(_e, o) { c.render += 1; c.opts = o; return `b-${tag}-${++c.n}`; }, remove() { c.remove += 1; }, reset() { c.reset += 1; } };
     input.value = ""; host.dataset.ready = "false"; host.firstChild = null;
     mod.armTurnstile(form, ready);
     const fire = (ev = "input") => { for (const fn of listeners[ev] || []) fn({ type: ev }); };
@@ -366,22 +368,54 @@ console.log("PASS  turnstile frees its widget after a token, never refreshes on 
     assert.equal(host.dataset.ready, "false", "a token hides it again");
   }
 
-  // (4) THE GATE: while the form is not filled in, the heavy widget is not drawn however long the customer pauses; once it is, it is drawn.
+  // (4) STAGED START. Unfinished form: after a pause in typing the widget is only LOADED (execution "execute": the slow network part is done
+  //     ahead of time) and the challenge is NOT started; once the form is complete it is started; Place order starts it at once.
   {
     let valid = false;
+    const ex = () => window.__executes || 0; window.__executes = 0;
     const t = await fresh("gate", () => valid);
+    t.fire("input"); await wait(100);
+    window.__turnstileLoaded();
+    assert.equal(t.c.render, 0, "never between keystrokes: the customer is still typing");
+    await wait(1800);
+    assert.equal(t.c.render, 1, "after a pause the widget is loaded ahead of time");
+    assert.equal(t.c.opts.execution, "execute", "...but only loaded: its challenge is not running yet");
+    assert.equal(ex(), 0, "no challenge CPU work while the form is incomplete");
     t.fire("input"); await wait(1500);
-    window.__turnstileLoaded(); await wait(2200);
-    assert.equal(t.c.render, 0, "an unfinished form: the script may be there, but the heavy widget is not drawn between keystrokes");
-    t.fire("input"); await wait(1500);
-    assert.equal(t.c.render, 0, "still unfinished after another pause");
+    assert.equal(ex(), 0, "still incomplete after another pause");
     valid = true; t.fire("change"); await wait(1500);
-    assert.equal(t.c.render, 1, "the form is filled in and quiet: now it is drawn");
-    // Place order pressed on an unfinished form still works at once.
+    assert.equal(ex(), 1, "the form is complete and quiet: the challenge starts now");
+    assert.equal(t.c.render, 1, "...on the SAME widget (no second frame)");
+    // Place order pressed on an unfinished form starts everything at once.
     const u = await fresh("gate-urgent", () => false);
     const v = u.mod.verifiedToken(500); window.__turnstileLoaded();
-    assert.equal(u.c.render, 1, "Place order bypasses the gate (the customer is waiting)");
+    assert.equal(u.c.render, 1, "Place order bypasses the pauses (the customer is waiting)");
+    assert.equal(u.c.opts.execution, "render", "...and runs the challenge immediately");
     u.c.opts.callback("t"); await v;
+    // The widget was loaded ahead and Place order is pressed: it is started at once, not drawn again.
+    const w = await fresh("gate-staged-then-urgent", () => false);
+    w.fire("input"); window.__turnstileLoaded(); await wait(1800);
+    const before = ex(), renders0 = w.c.render;
+    const x = w.mod.verifiedToken(500);
+    assert.equal(ex(), before + 1, "Place order starts the already-loaded widget immediately");
+    assert.equal(w.c.render, renders0, "...without building another frame");
+    w.c.opts.callback("t2"); await x;
+  }
+
+  // (5) A customer is waiting and the phone's link keeps dropping (frame did not load, challenge timed out): the check keeps trying,
+  //     with growing pauses, instead of giving up after one quiet retry. Nobody waiting: still one retry only.
+  {
+    const t = await fresh("persist", () => true);
+    const w = t.mod.verifiedToken(30000); window.__turnstileLoaded(); await wait(30);
+    const base = t.c.reset + t.c.render;
+    for (let i = 0; i < 3; i++) { t.c.opts["error-callback"]("200500"); await wait(1700); }
+    assert.ok(t.c.reset + t.c.render - base >= 3, `three errors while waiting -> three restarts (got ${t.c.reset + t.c.render - base})`);
+    t.c.opts.callback("tok-persist"); await w;
+    const q = await fresh("quiet", () => true);
+    q.fire("input"); window.__turnstileLoaded(); await wait(1800);
+    const base2 = q.c.reset + q.c.render;
+    for (let i = 0; i < 3; i++) { q.c.opts["error-callback"]("200500"); await wait(1700); }
+    assert.ok(q.c.reset + q.c.render - base2 <= 1, "nobody waiting: at most one quiet retry (no battery burn)");
   }
 }
 console.log("PASS  a visible box survives a tap and the watchdog; failed rounds rebuild quietly (visible only on the customer's own retry); the heavy draw waits for a filled form");
