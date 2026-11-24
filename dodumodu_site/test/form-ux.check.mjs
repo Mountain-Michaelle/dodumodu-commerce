@@ -526,31 +526,35 @@ ok("turnstile: a hint under the box is shown only when the box is",
 const orchestrateSource = readFileSync(new URL("../shared/scripts/orchestrate.js", import.meta.url), "utf8");
 const orderSchemaSource = backend("validation/orderSchema.ts");
 // (the behaviour itself, wait / send once / retry / misconfigured key, is asserted in runtime-batch1.smoke.mjs and the browser spec)
-ok("turnstile: the payload always carries the field (empty only when the site key itself is unusable), so the server decides",
-  /payload\.turnstileToken = token;/.test(orchestrateSource));
-ok("turnstile: an early tap records the order quietly under the key, waits for the token, then sends the SAME order with it",
-  /recordQuietly\(payload, idempotencyKey\)/.test(orchestrateSource) && /await verifiedToken|= verifiedToken\(\)/.test(orchestrateSource)
-    && !/tokenForSubmit|onNextToken|completeWithToken|finishWhenCheckArrives/.test(orchestrateSource));
+ok("checkout: ONE request, sent with a fresh token if there is one and without otherwise; nothing waits for the check",
+  /payload\.turnstileToken = freshToken\(\);/.test(orchestrateSource)
+    && !/verifiedToken|recordQuietly|parked|onToken|ensureToken|checkFailed|endUrgent|needsTap|VERIFYING|VERIFY_FAILED|WAIT_MS/.test(orchestrateSource));
+ok("checkout: a late token can never send another order (the thank-you navigation is final; no token listener exists)",
+  /leaving = true/.test(orchestrateSource) && /if \(busy \|\| leaving\) return/.test(orchestrateSource) && !/onToken|tokenListener/.test(orchestrateSource));
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
-const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export const checkConfigured"));
-ok("turnstile: nothing but form focus/typing/change can start it (no observer, scroll, pointer, anchor or load/idle timer)",
+const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export function resetTurnstile"));
+ok("turnstile: nothing but form focus/typing/change can start it (no observer, scroll, pointer, anchor or load timer)",
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody));
-ok("turnstile: the start waits for a pause in typing (and an idle browser) so it cannot lag keystrokes",
-  /QUIET_MS/.test(turnstileCode) && /requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
-    && /later\(draw, false\)/.test(turnstileCode) && !/FILLED_QUIET_MS|DRAW_GAP_MS/.test(turnstileCode));
-ok("turnstile: focus taken by Cloudflare's frame is handed back to the field being typed in",
-  /guardFocus\(prevFocus\)/.test(turnstileCode) && /prev\.focus\(\{ preventScroll: true \}\)/.test(turnstileCode));
+ok("turnstile: api.js is appended at once on the first interaction (no idle-callback delay) and loaded the documented way (onload=, not ready())",
+  !/requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
+    && /render=explicit&onload=__turnstileLoaded/.test(turnstileCode) && !/turnstile\.ready\(/.test(turnstileCode));
+ok("turnstile: render/execute wait for a pause in typing and for a valid form; ONE scheduler, one timer, no polling",
+  /QUIET_MS/.test(turnstileCode) && /function pump\(/.test(turnstileCode) && /execution: staged \? "execute" : "render"/.test(turnstileCode)
+    && !/setInterval\(/.test(turnstileCode) && (turnstileCode.match(/let timer\b/g) || []).length === 1
+    && !/later\(|runQueued|goUrgent|scheduleRestart|restartSolve|rebuild\(/.test(turnstileCode));
+ok("turnstile: Cloudflare owns retrying (retry:auto), and none of the old custom retry machinery is left",
+  /retry: "auto"/.test(turnstileCode) && !/AUTO_RESTARTS|MAX_WAITING_RETRIES|WAKE_GAP_MS|MAX_WAKE_DRAWS|BOX_PATIENCE_MS|FRESH_SOLVE_MS|RESTART_AFTER_ERROR_MS|STALL_MS\b|turnstile\.reset\(/.test(turnstileCode));
+ok("turnstile: errors go through ONE classification function; the broad regex is gone",
+  /export function classifyTurnstileError/.test(turnstileCode) && !/110\[0-9\]\{3\}\|4000/.test(turnstileCode) && (turnstileCode.match(/classifyTurnstileError\(/g) || []).length === 2);
+ok("turnstile: focus is handed back at most once and never against a deliberate choice (tap, Tab, or another field)",
+  /function guardFocus/.test(turnstileCode) && /one correction/.test(turnstileCode) && /pointerdown/.test(turnstileCode) && /back = t && t\.matches/.test(turnstileCode));
 ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
   /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
-ok("turnstile: drawing the widget is gated on the form being filled in, and a visible tap box is never reset",
-  /later\(draw, false\)/.test(turnstileCode) && /later\(startSolve\)/.test(turnstileCode) && /execution: execMode \? "execute" : "render"/.test(turnstileCode) && /if \(!queued\.some\(runnable\)\) return; \/\/ parked/.test(turnstileCode) && /if \(interactive\) return; \/\/ the tap box is up/.test(turnstileCode));
-ok("turnstile: never forces a box open by itself (no automatic always-visible rebuild, no showBox(true) on errors/timeouts)",
-  !/showBox\(true\)\s*;?\s*\n\s*if \(spend/.test(turnstileCode) && !/visibleMode = true/.test(turnstileCode) && /visibleMode = visible/.test(turnstileCode));
-ok("turnstile: a token is announced so a parked order can finish by itself, and a success is left visible for a moment",
-  /export const onToken/.test(turnstileCode) && /SUCCESS_LINGER_MS/.test(turnstileCode) && /onToken\(/.test(orchestrateSource) && /parked = \{/.test(orchestrateSource));
-ok("turnstile: at most one scheduling timer, no polling on keystrokes (a single tick timer; nothing per input event but a timestamp)",
-  (turnstileCode.match(/setInterval\(/g) || []).length === 1 && /let tickTimer/.test(turnstileCode));
+ok("turnstile: a box that needs the customer is shown normally and never reset; success is left visible for a moment",
+  /interaction-only/.test(turnstileCode) && /showBox\(true\)/.test(turnstileCode) && /SUCCESS_LINGER_MS/.test(turnstileCode) && !/display\s*=\s*["']none/.test(turnstileCode));
+ok("turnstile: diagnostics are off unless the page was opened with #tsdebug, and bounded",
+  /indexOf\("tsdebug"\) < 0\) return/.test(turnstileCode) && /length > 60/.test(turnstileCode));
 ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
 ok("turnstile: the box is never scrolled into view smoothly (the page must not jump)",
   !/behavior:\s*"smooth"/.test(turnstileCode));

@@ -45,11 +45,12 @@ const BUDGETS = {
   // tap box, rebuilds a failed one from a clean container, and tells the customer what to do (~0.45 KB gzipped for all of it).
   // 11.2 (was 11.0): package radios + the quantity stepper under them, priced by one shared price card (~0.4 KB gzipped).
   // 11.6 (was 11.2 on main): + the human check's one scheduler, parked-order completion on a late token and the success linger (~0.4 KB gzipped).
-  js: 11.9 * 1024,     // the whole customer bundle
+  // 10.9 (was 11.9): the human check no longer owns a restart policy, a parked-order completion or a verification wait (the order never waits for it).
+  js: 10.9 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 27.1 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 26.1 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -234,7 +235,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.faa2f350.min.js", css: "site.08300bba.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.ce4ba487.min.js", css: "site.08300bba.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

@@ -187,10 +187,12 @@ test("mobile sticky bar: pins after the benefits anchor, height matches, one rAF
 });
 
 test("Turnstile: a real cross-origin iframe is allowed by frame-src, freed after the token, and the order carries it", async () => {
-  const { ctx, page, log, violations } = await open();
+  const { ctx, page, log, violations } = await open({ cfDelay: 2500 }); // the frame stays up long enough to be inspected
   await page.locator("#order-form").scrollIntoViewIfNeeded();
   await fillForm(page); // the heavy widget is drawn once the form is filled in (never between keystrokes)
   await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 12000 });
+  await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe") !== null, null, { timeout: 4000 });
+  await page.waitForTimeout(300); // let the frame commit its navigation
   const frame = page.frames().find((f) => f.url().startsWith(CF_ORIGIN));
   assert.ok(frame, "the challenge frame loaded from the Turnstile origin");
   assert.equal(await page.$eval("#cf-turnstile iframe", (f) => f.getAttribute("sandbox")), "allow-scripts allow-same-origin", "the sandbox attribute is Cloudflare's, set from outside the application's code");
@@ -248,21 +250,18 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("early tap: stored quietly under the key while the human check runs, same order sent with the token, then the thank-you page", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 2500 });
+test("early tap: the order goes out at once without a token, the customer is thanked as soon as it is accepted, and a late token sends nothing", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 4000 });
   await fillForm(page);
-  await page.click("button[type=submit]"); // tapped long before the check can have finished
-  await page.waitForFunction(() => /completing the human verification/i.test(document.querySelector(".form-status").textContent), null, { timeout: 4000 });
-  assert.equal(await page.$eval(".submit-button", (b) => b.disabled), true, "the button shows it is working");
-  await page.waitForTimeout(1500);
-  assert.equal(log.posts.length, 1, "the order is stored quietly while the check runs");
-  assert.equal(log.posts[0].turnstileToken, "", "without a token");
-  assert.doesNotMatch(await page.textContent(".form-status"), /recorded|received|thank/i, "the customer is not told it is stored");
-  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
-  assert.equal(log.posts.length, 2, "then the token send");
-  assert.match(log.posts[1].turnstileToken, /^tok-/, "sent with the verified token");
-  assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "for the SAME order");
+  const t0 = Date.now();
+  await page.click("button[type=submit]"); // tapped long before the human check can have finished
+  await page.waitForURL("**/thank-you.html", { timeout: 3500 }); // well before the 4 s challenge: nothing waited for it
+  assert.ok(Date.now() - t0 < 3500, "the thank-you page did not wait for the optional check");
+  assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.equal(log.posts[0].turnstileToken, "", "without a token (the server classifies it)");
   assert.equal(log.orders.size, 1, "the server holds one order");
+  await page.waitForTimeout(4500); // the challenge finishes after the order was accepted: nothing is sent
+  assert.equal(log.posts.length, 1, "a late token never replays or duplicates the order");
   await ctx.close();
 });
 
