@@ -27,7 +27,8 @@ const BUDGETS = {
   page: 10.5 * 1024,   // HTML document, preview script included (CSS is linked)
   // 5.5 (was 5.3): the package radio cards (dot, selected state, narrow-phone layout, focus ring) +0.2 KB gzipped; the old quantity-price box rules left in the same change.
   // 5.6 (was 5.5): the package radio cards and the more visible quantity stepper (~0.25 KB gzipped); the old quantity price box rules left in the same change.
-  css: 5.6 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  // 5.7 (was 5.6): each package card now shows its own discount chip (~0.15 KB gzipped)
+  css: 5.7 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
   // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
   // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
@@ -234,7 +235,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.faa2f350.min.js", css: "site.08300bba.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.8d92af14.min.js", css: "site.3a28f13a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

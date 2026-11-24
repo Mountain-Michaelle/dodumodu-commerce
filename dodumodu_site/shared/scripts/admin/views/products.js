@@ -13,87 +13,165 @@ import { tierEditor } from "./settings.js";
 
 // Packages.
 //
-// A package is a bundle: a name, how many units are in it, and ONE price for the whole bundle (kobo). Once a
-// product has any, customers choose from them and the single price above is not used: the form shows it
-// read-only as the cheapest package, which is also what the server saves, so the two can never disagree.
-// Adding the same package twice is harmless (the server collapses an identical repeat); the same name with
-// different numbers is refused and named, never silently resolved.
+// A package is a bundle: a name, how many items are in it, ONE price for the whole bundle and ITS OWN discount. The
+// discount belongs to the package, so choosing another package on the storefront changes it; there is no shared table
+// behind it. Once a product has any package, the single price above is not used: the form shows it read-only as the
+// cheapest package, which is also what the server saves, so the two can never disagree. Adding the same package twice
+// is harmless (the server collapses an identical repeat); the same name with different numbers is refused and named.
+//
+// The price is typed in NAIRA (₦15,000), not kobo: typing 1500000 for ₦15,000 is the kind of slip that costs money.
+// It is converted once, when read. Each card shows what the customer will pay per package, live, so a wrong number
+// is visible before it is saved.
 const PLUS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const CLOSE_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const DISCOUNT_PRESETS = [0, 5, 10, 15, 20, 25];
 const newPackageId = () => `pk-${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, "").slice(0, 10)}`;
+const nairaText = (kobo) => (kobo % 100 === 0 ? String(kobo / 100) : (kobo / 100).toFixed(2));
 
-function packageEditor(product, form) {
-  // Packages saved before bundles existed have no quantity (a bundle of one) and may have no price of their
-  // own, in which case they cost the product price: show that number so saving never leaves a blank.
+function packageEditor(product, form, onCount) {
+  // Packages saved before bundles and discounts existed have no quantity (a bundle of one), may have no price of their
+  // own (they cost the product price) and have no discount: show those numbers so saving never leaves a blank.
   const rows = (product.packageOptions || []).map((p) => ({
-    id: p.id, label: p.label, quantity: p.quantity ?? 1, price: p.price ?? product.price ?? "",
+    id: p.id, label: p.label, quantity: String(p.quantity ?? 1),
+    price: nairaText(p.price ?? product.price ?? 0), discount: String(p.discountPercent ?? 0),
   }));
   const list = el("div", { class: "package-editor-list" });
-  const addButton = el("button", { class: "button", type: "button", "aria-label": "Add a package" },
+  const addButton = el("button", { class: "package-add", type: "button", "aria-label": "Add a package" },
     el("span", { html: PLUS_SVG }), el("span", { text: "Add package" }));
+
+  const koboOf = (r) => {
+    const n = Number(r.price);
+    return Number.isFinite(n) && n > 0 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? Math.round(n * 100) : null;
+  };
+  const percentOf = (r) => {
+    const n = Number(r.discount);
+    return r.discount !== "" && Number.isInteger(n) && n >= 0 && n <= 90 ? n : null;
+  };
+  // The first thing wrong with a row, as { field, message }, or null.
+  const problem = (r) => {
+    if (!String(r.label).trim()) return { field: "label", message: "Give the package a name" };
+    const q = Number(r.quantity);
+    if (!Number.isInteger(q) || q < 1 || q > 1000) return { field: "quantity", message: "Whole number, 1 or more" };
+    if (koboOf(r) === null) return { field: "price", message: "A price above ₦0 (kobo allowed, e.g. 15000.50)" };
+    if (percentOf(r) === null) return { field: "discount", message: "Whole percent, 0 to 90" };
+    return null;
+  };
 
   // The single price follows the cheapest package while any exist, and is editable again when none do.
   function syncPrice() {
     const priceInput = form()?.elements?.price;
-    if (!priceInput) return;
-    const prices = rows.map((r) => Number(r.price)).filter((n) => Number.isInteger(n) && n > 0);
-    priceInput.readOnly = rows.length > 0;
-    if (rows.length > 0 && prices.length) priceInput.value = String(Math.min(...prices));
+    if (priceInput) {
+      const prices = rows.map(koboOf).filter((n) => n !== null);
+      priceInput.readOnly = rows.length > 0;
+      if (rows.length > 0 && prices.length) priceInput.value = String(Math.min(...prices));
+    }
+    onCount?.(rows.length);
   }
 
   function renderRows() {
     clear(list);
     if (!rows.length) {
-      list.append(el("p", { class: "form-note", text: "No packages: customers order this product at the single price above." }));
+      list.append(el("div", { class: "package-empty" },
+        el("p", { class: "package-empty-title", text: "No packages yet" }),
+        el("p", { class: "form-note", text: "Customers order this product at the single price above. Add a package to sell bundles, each with its own price and discount." })));
     }
     rows.forEach((row, index) => {
-      const naira = el("span", { class: "package-editor-naira" });
-      const showNaira = () => { naira.textContent = Number(row.price) > 0 ? formatNaira(Number(row.price)) : ""; };
-      const field = (label, attrs, key, narrow) => el("label", { class: `package-editor-field${narrow ? " is-narrow" : ""}` },
-        el("span", { text: label }),
-        el("input", {
-          ...attrs, value: row[key],
-          oninput: (e) => { row[key] = e.target.value; if (key === "price") showNaira(); syncPrice(); },
-        }));
-      const remove = el("button", { class: "icon-button", type: "button", "aria-label": `Remove ${row.label || "package"}`,
+      const preview = el("p", { class: "package-preview", "aria-live": "polite" });
+      const errors = {};
+      const show = () => {
+        const kobo = koboOf(row); const pct = percentOf(row);
+        if (kobo !== null && pct !== null) {
+          const saved = Math.round((kobo * pct) / 100);
+          preview.textContent = pct > 0
+            ? `Customer pays ${formatNaira(kobo - saved)} per package (saves ${formatNaira(saved)})`
+            : `Customer pays ${formatNaira(kobo)} per package`;
+          preview.dataset.state = "ok";
+        } else {
+          preview.textContent = "Fill in the price and discount to see what the customer pays";
+          preview.dataset.state = "idle";
+        }
+      };
+      const mark = () => {
+        const p = problem(row);
+        for (const f of ["label", "quantity", "price", "discount"]) {
+          const bad = p && p.field === f && row.touched?.[f];
+          errors[f].textContent = bad ? p.message : "";
+          errors[f].parentNode.dataset.invalid = bad ? "true" : "false";
+        }
+      };
+      const field = (key, label, attrs, extra) => {
+        const err = el("span", { class: "package-field-error", role: "alert" });
+        errors[key] = err;
+        const input = el("input", {
+          ...attrs, value: row[key], "aria-label": `${label} for package ${index + 1}`,
+          oninput: (e) => { row[key] = e.target.value; (row.touched ||= {})[key] = true; show(); mark(); syncPrice(); if (key === "discount") highlightPreset(); },
+          onblur: () => { (row.touched ||= {})[key] = true; mark(); },
+        });
+        const wrap = el("label", { class: `package-field package-field-${key}` }, el("span", { class: "package-field-label", text: label }),
+          extra ? el("span", { class: "package-input" }, extra.before ? el("span", { class: "package-affix", text: extra.before }) : null, input, extra.after ? el("span", { class: "package-affix", text: extra.after }) : null) : input,
+          err);
+        return { wrap, input };
+      };
+
+      const name = field("label", "Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" });
+      const qty = field("quantity", "Items in package", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" });
+      const price = field("price", "Price", { type: "number", min: 0, step: "any", inputmode: "decimal", placeholder: "15000" }, { before: "₦" });
+      const disc = field("discount", "Discount", { type: "number", min: 0, max: 90, step: 1, inputmode: "numeric" }, { after: "%" });
+
+      const presets = el("div", { class: "package-presets", role: "group", "aria-label": `Discount presets for package ${index + 1}` },
+        DISCOUNT_PRESETS.map((n) => el("button", {
+          class: "package-preset", type: "button", "data-value": String(n), text: n === 0 ? "None" : `${n}%`,
+          onclick: () => { row.discount = String(n); disc.input.value = String(n); (row.touched ||= {}).discount = true; highlightPreset(); show(); mark(); syncPrice(); },
+        })));
+      function highlightPreset() {
+        for (const b of presets.querySelectorAll(".package-preset")) b.dataset.active = String(b.dataset.value === String(row.discount).trim() ? "true" : "false");
+      }
+
+      const remove = el("button", { class: "icon-button", type: "button", "aria-label": `Remove ${row.label || `package ${index + 1}`}`,
         onclick: () => { rows.splice(index, 1); renderRows(); syncPrice(); } }, el("span", { html: CLOSE_SVG }));
-      showNaira();
-      list.append(el("div", { class: "package-editor-row", "data-package-id": row.id },
-        field("Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" }, "label"),
-        field("Quantity", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" }, "quantity", true),
-        el("div", { class: "package-editor-field is-narrow" },
-          field("Price (kobo)", { type: "number", min: 1, step: 1, inputmode: "numeric" }, "price", true), naira),
-        remove));
+
+      show(); highlightPreset();
+      list.append(el("section", { class: "package-card", "data-package-id": row.id, "aria-label": `Package ${index + 1}` },
+        el("header", { class: "package-card-head" },
+          el("span", { class: "package-card-title", text: `Package ${index + 1}` }), remove),
+        el("div", { class: "package-card-grid" }, name.wrap, qty.wrap, price.wrap, disc.wrap),
+        presets, preview));
     });
   }
 
   addButton.addEventListener("click", () => {
-    rows.push({ id: newPackageId(), label: "", quantity: 1, price: "" });
+    rows.push({ id: newPackageId(), label: "", quantity: "1", price: "", discount: "0" });
     renderRows();
     syncPrice();
-    list.querySelector(".package-editor-row:last-child input")?.focus();
+    list.querySelector(".package-card:last-child input")?.focus();
   });
 
   renderRows();
   const node = el("div", { class: "form-section package-editor" },
     el("h3", { class: "detail-heading", text: "Packages" }),
-    el("p", { class: "form-note", text: "Each package is a bundle sold for one price, for example “3 bottles” for ₦40,000. Customers can tick several. Once you add one, the single price above is no longer used." }),
+    el("p", { class: "form-note", text: "Each package is a bundle with its own price and its own discount, for example “3 bottles” for ₦30,000 at 20% off. Once you add one, the single price above is no longer used." }),
     list, addButton);
 
   return {
     node,
     syncPrice,
-    // What gets saved, or the first problem found (so the admin is told before the server has to say it).
+    // What gets saved, or the first problem found (so the admin is told before the server has to say it). The card and
+    // field at fault are marked and focused.
     read() {
-      for (const r of rows) {
-        const label = String(r.label).trim();
-        const quantity = Number(r.quantity);
-        const price = Number(r.price);
-        if (!label) return { error: "Every package needs a name." };
-        if (!Number.isInteger(quantity) || quantity < 1) return { error: `“${label}” needs a quantity of 1 or more.` };
-        if (!Number.isInteger(price) || price < 1) return { error: `“${label}” needs a price greater than zero (in kobo).` };
+      for (const [i, r] of rows.entries()) {
+        const p = problem(r);
+        if (p) {
+          const label = String(r.label).trim();
+          (r.touched ||= {})[p.field] = true;
+          renderRows();
+          const card = list.children[i];
+          card?.querySelector(`.package-field-${p.field} input`)?.focus();
+          card?.querySelector(`.package-field-${p.field} .package-field-error`) && (card.querySelector(`.package-field-${p.field} .package-field-error`).textContent = p.message);
+          if (card) card.querySelector(`.package-field-${p.field}`).dataset.invalid = "true";
+          return { error: `${label ? `“${label}”` : `Package ${i + 1}`}: ${p.message}.` };
+        }
       }
-      return { packages: rows.map((r) => ({ id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: Number(r.price) })) };
+      return { packages: rows.map((r) => ({ id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: koboOf(r), discountPercent: percentOf(r) })) };
     },
   };
 }
@@ -285,7 +363,7 @@ export function productsView({ shell, identity, onNavigate }) {
           ["Category", category ? category.name : el("span", { class: "muted", text: "Uncategorised" })],
           ["Price", formatNaira(product.price)],
           ["Packages", (product.packageOptions || []).length
-            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}` })))
+            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}${p.discountPercent > 0 ? ` — ${p.discountPercent}% off` : ""}` })))
             : el("span", { class: "muted", text: "None" })],
           ["Description", product.description],
           ["Orders", String(orderCount)],
@@ -342,7 +420,9 @@ export function productsView({ shell, identity, onNavigate }) {
     const modal = openModal({ title: isNew ? "Add product" : `Edit ${product.name}`, render: () => body });
 
     let form;
-    const packages = packageEditor(product, () => form);
+    let discountsSection = null;
+    // Packages carry their own discount, so the product-wide quantity discounts only apply while there are none.
+    const packages = packageEditor(product, () => form, (count) => { if (discountsSection) discountsSection.style.display = count > 0 ? "none" : ""; });
     form = el("form", { class: "form", onsubmit: (e) => e.preventDefault() },
       fieldset({ legend: "Product", fields: [
         adminField({ name: "name", label: "Name", value: product.name }),
@@ -368,13 +448,13 @@ export function productsView({ shell, identity, onNavigate }) {
         adminField({ name: "seoDescription", label: "SEO description", value: product.seoDescription || "", type: "textarea" }),
       ] }),
       packages.node,
-      isNew ? null : el("div", { class: "form-section" },
+      isNew ? null : (discountsSection = el("div", { class: "form-section" },
         el("h3", { class: "detail-heading", text: "Quantity discounts" }),
         el("p", { class: "form-note", text: "Discounts follow the total number of items in an order. This product uses the global discounts unless you set its own here. Saved separately from the product." }),
         el("button", {
           class: "button", type: "button", text: "Set this product’s discounts",
           onclick: () => openTiers(product),
-        })),
+        }))),
       el("div", { class: "form-section" },
         el("h3", { class: "detail-heading", text: "Carousel images" }),
         isNew

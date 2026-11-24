@@ -28,7 +28,7 @@ export type ProductInput = {
   price: number;
   // A package is a bundle: `quantity` units for ONE bundle `price` (kobo). Ordering a product that
   // has packages never uses `price` above; see normalizePackages.
-  packageOptions: { id: string; label: string; quantity: number; price: number }[];
+  packageOptions: { id: string; label: string; quantity: number; price: number; discountPercent: number }[];
   categoryId: number | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -49,7 +49,7 @@ export function normalizePackages(options: ProductInput["packageOptions"]): Prod
   const byName = new Map<string, ProductInput["packageOptions"][number]>();
   const clean: ProductInput["packageOptions"] = [];
   for (const raw of options) {
-    const option = { id: raw.id.trim(), label: raw.label.trim().replace(/\s+/g, " "), quantity: raw.quantity, price: raw.price };
+    const option = { id: raw.id.trim(), label: raw.label.trim().replace(/\s+/g, " "), quantity: raw.quantity, price: raw.price, discountPercent: raw.discountPercent ?? 0 };
     if (!option.id || !option.label) {
       throw new ValidationError("Every package needs a name", { packageOptions: ["Give each package a name"] });
     }
@@ -59,12 +59,16 @@ export function normalizePackages(options: ProductInput["packageOptions"]): Prod
     if (!Number.isInteger(option.price) || option.price <= 0) {
       throw new ValidationError(`"${option.label}" needs a price greater than zero`, { packageOptions: ["Price must be a whole number of kobo"] });
     }
-    const same = (a: typeof option, b: typeof option) => a.quantity === b.quantity && a.price === b.price && a.label.toLowerCase() === b.label.toLowerCase();
+    if (!Number.isInteger(option.discountPercent) || option.discountPercent < 0 || option.discountPercent > 90) {
+      throw new ValidationError(`"${option.label}" needs a discount between 0% and 90%`, { packageOptions: ["Discount must be a whole percent from 0 to 90"] });
+    }
+    const same = (a: typeof option, b: typeof option) => a.quantity === b.quantity && a.price === b.price
+      && a.discountPercent === b.discountPercent && a.label.toLowerCase() === b.label.toLowerCase();
     const known = byId.get(option.id) ?? byName.get(option.label.toLowerCase());
     if (known) {
       if (same(known, option)) continue;
       throw new ValidationError(`There is already a package called "${known.label}" with different details`, {
-        packageOptions: [`"${known.label}" appears twice with different quantity or price`],
+        packageOptions: [`"${known.label}" appears twice with different quantity, price or discount`],
       });
     }
     byId.set(option.id, option);

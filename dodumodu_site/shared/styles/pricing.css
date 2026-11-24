@@ -239,7 +239,8 @@
 /* The shared "needs attention" mark, on the cards, since the radios themselves are not drawn. */
 .field[data-invalid="true"] .package-list .package-option { border-color: var(--color-error); color: var(--color-text); }
 
-.package-name { flex: 1 1 0%; font-size: 0.95rem; font-weight: 600; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; word-wrap: break-word; }
+.package-text { flex: 1 1 0%; min-width: 0; }
+.package-name { display: block; font-size: 0.95rem; font-weight: 600; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; word-wrap: break-word; }
 .package-price {
   flex: 0 0 auto; margin-left: 12px;
   font-size: 1rem; font-weight: 700; color: var(--color-primary-dark);
@@ -258,3 +259,15 @@
 /* Receipt line in the price card: a long package name wraps, its amount stays whole and on the right. */
 .package-line-name { min-width: 0; overflow-wrap: anywhere; }
 .package-line-amount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* This package's own discount, on its card: the customer sees what each choice earns before choosing it. */
+.package-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(47, 125, 79, 0.12);
+  color: var(--color-success);
+  font-size: 0.72rem;
+  font-weight: 700;
+}

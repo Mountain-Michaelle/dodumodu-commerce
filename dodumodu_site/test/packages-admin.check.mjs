@@ -46,70 +46,91 @@ let passed = 0;
 const ok = (name) => { passed++; console.log(`PASS  ${name}`); };
 
 /* ---------- Product form ---------- */
+const cards = (doc) => [...doc.querySelectorAll(".package-card")];
+const inputsOf = (card) => [...card.querySelectorAll("input")]; // name, items, price (naira), discount
+const typeInto = (doc, card, [label, qty, naira, pct]) => {
+  const [n, q, p, d] = inputsOf(card);
+  type(doc, n, label); type(doc, q, String(qty)); type(doc, p, String(naira)); type(doc, d, String(pct));
+};
 {
   const { doc, posted } = await open("products", { "/admin/products": { products: [], page: PAGE }, "/admin/categories": { categories: [] } });
   buttonByText(doc, "+ Add product").click();
   await sleep(30);
   const root = doc.querySelector(".package-editor");
   assert.ok(root, "the product form has a Packages section");
-  assert.match(root.textContent, /No packages/);
+  assert.match(root.textContent, /No packages yet/);
   const price = doc.querySelector("input[name=price]");
   assert.equal(price.readOnly, false, "no packages: the single price is editable");
 
   const add = buttonByText(doc, "Add package");
   assert.ok(add.querySelector("svg"), "the add button carries an SVG plus");
-  add.click(); add.click(); add.click(); // three quick clicks make three distinct rows, never one shared id
-  const rowEls = () => [...doc.querySelectorAll(".package-editor-row")];
-  assert.equal(rowEls().length, 3);
-  assert.equal(new Set(rowEls().map((r) => r.dataset.packageId)).size, 3, "every new package gets its own id");
-  ok("the + button adds a row each click, each with its own id");
+  add.click(); add.click(); add.click(); // three quick clicks make three distinct cards, never one shared id
+  assert.equal(cards(doc).length, 3);
+  assert.equal(new Set(cards(doc).map((c) => c.dataset.packageId)).size, 3, "every new package gets its own id");
+  assert.equal(inputsOf(cards(doc)[0]).length, 4, "name, items, price and DISCOUNT, all defined when the package is created");
+  ok("the + button adds a card each click, each with its own id and its own discount field");
 
-  // Fill: name, quantity, price
-  const fill = (row, name, qty, kobo) => {
-    const [n, q, p] = row.querySelectorAll("input");
-    type(doc, n, name); type(doc, q, String(qty)); type(doc, p, String(kobo));
-  };
-  fill(rowEls()[0], "1 bottle", 1, 1500000);
-  fill(rowEls()[1], "Buy 2 get 1 free", 3, 3000000);
-  fill(rowEls()[2], "Family pack", 6, 5500000);
+  // Fill them in. Prices are typed in NAIRA.
+  typeInto(doc, cards(doc)[0], ["1 bottle", 1, "15000", 0]);
+  typeInto(doc, cards(doc)[1], ["Buy 2 get 1 free", 3, "30000", 0]);
+  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.50", 10]);
   assert.equal(price.readOnly, true, "with packages, the single price is read-only");
-  assert.equal(price.value, "1500000", "...and shows the cheapest package");
-  assert.match(rowEls()[1].textContent, /₦30,000/, "each price shows what it means in naira as you type");
-  type(doc, rowEls()[0].querySelectorAll("input")[2], "1400000");
-  assert.equal(price.value, "1400000", "it follows edits to the cheapest package");
-  ok("the single price follows the cheapest package and locks while packages exist");
+  assert.equal(price.value, "1500000", "...and shows the cheapest package, in kobo as before");
+  ok("prices are typed in naira and the single price follows the cheapest package and locks");
 
-  // Refuse bad input before it leaves the browser
-  fill(rowEls()[2], "Family pack", 0, 5500000);
-  buttonByText(doc, "Create product").click(); await sleep(30);
-  assert.equal(posted.filter((p) => p.path === "/admin/products").length, 0, "a zero quantity never reaches the server");
-  assert.match(doc.body.textContent, /needs a quantity of 1 or more/);
-  fill(rowEls()[2], "", 6, 5500000);
-  buttonByText(doc, "Create product").click(); await sleep(30);
-  assert.equal(posted.filter((p) => p.path === "/admin/products").length, 0);
-  assert.match(doc.body.textContent, /Every package needs a name/);
-  fill(rowEls()[2], "Family pack", 6, 0);
-  buttonByText(doc, "Create product").click(); await sleep(30);
-  assert.equal(posted.filter((p) => p.path === "/admin/products").length, 0);
-  assert.match(doc.body.textContent, /needs a price greater than zero/);
-  ok("a bad quantity, a blank name and a zero price are each refused in the browser");
+  // One-tap discount presets set the discount and show what the customer pays
+  const second = cards(doc)[1];
+  const twenty = [...second.querySelectorAll(".package-preset")].find((b) => b.textContent === "20%");
+  twenty.click();
+  assert.equal(inputsOf(second)[3].value, "20", "the preset fills the discount field");
+  assert.equal(twenty.dataset.active, "true", "and shows as the active one");
+  assert.match(second.querySelector(".package-preview").textContent, /Customer pays ₦24,000 per package \(saves ₦6,000\)/,
+    "30,000 less 20% = 24,000, live");
+  assert.match(cards(doc)[2].querySelector(".package-preview").textContent, /₦49,500\.45 per package \(saves ₦5,500\.05\)/, "kobo are shown, never rounded away");
+  type(doc, inputsOf(second)[3], "15");
+  assert.equal(twenty.dataset.active, "false", "typing a different number un-highlights the preset");
+  assert.match(second.querySelector(".package-preview").textContent, /₦25,500/, "the preview follows typing");
+  ok("discount presets and the live 'customer pays' line work, per package, independently");
+
+  // Refuse bad input before it leaves the browser, naming the package and the field
+  const create = () => buttonByText(doc, "Create product").click();
+  const created = () => posted.filter((p) => p.path === "/admin/products").length;
+  typeInto(doc, cards(doc)[2], ["Family pack", 0, "55000", 10]);
+  create(); await sleep(30);
+  assert.equal(created(), 0, "a zero quantity never reaches the server");
+  assert.match(doc.body.textContent, /Family pack.*Whole number, 1 or more/);
+  assert.equal(cards(doc)[2].querySelector(".package-field-quantity").dataset.invalid, "true", "the field at fault is marked");
+  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000", 95]);
+  create(); await sleep(30);
+  assert.equal(created(), 0);
+  assert.match(doc.body.textContent, /Whole percent, 0 to 90/);
+  typeInto(doc, cards(doc)[2], ["", 6, "55000", 10]);
+  create(); await sleep(30);
+  assert.equal(created(), 0);
+  assert.match(doc.body.textContent, /Give the package a name/);
+  typeInto(doc, cards(doc)[2], ["Family pack", 6, "0", 10]);
+  create(); await sleep(30);
+  assert.equal(created(), 0);
+  assert.match(doc.body.textContent, /A price above ₦0/);
+  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.505", 10]);
+  create(); await sleep(30);
+  assert.equal(created(), 0, "more than two decimals of naira is refused rather than silently rounded");
+  ok("a bad quantity, discount over 90%, blank name, zero price and sub-kobo price are each refused, with the field named");
 
   // Save for real
-  fill(rowEls()[2], "Family pack", 6, 5500000);
+  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.50", 10]);
   type(doc, doc.querySelector("input[name=name]"), "Glow Serum");
   type(doc, doc.querySelector("input[name=slug]"), "glow-serum");
   type(doc, doc.querySelector("textarea[name=description]"), "d");
-  buttonByText(doc, "Create product").click(); await sleep(40);
+  create(); await sleep(40);
   const sent = posted.find((p) => p.path === "/admin/products");
   assert.ok(sent, "the product was sent");
-  assert.deepEqual(sent.body.packageOptions.map((p) => [p.label, p.quantity, p.price]),
-    [["1 bottle", 1, 1400000], ["Buy 2 get 1 free", 3, 3000000], ["Family pack", 6, 5500000]]);
-  assert.equal(sent.body.price, 1400000);
+  assert.deepEqual(sent.body.packageOptions.map((p) => [p.label, p.quantity, p.price, p.discountPercent]),
+    [["1 bottle", 1, 1500000, 0], ["Buy 2 get 1 free", 3, 3000000, 15], ["Family pack", 6, 5500050, 10]],
+    "naira become kobo exactly, and every package carries its own discount");
+  assert.equal(sent.body.price, 1500000);
   assert.ok(sent.body.packageOptions.every((p) => typeof p.id === "string" && p.id.length > 3));
-  ok("saving sends every package with its id, quantity and price, and the cheapest as the product price");
-
-  // Removing the last package unlocks the price again
-  // (a fresh form, since the modal closes on a successful save)
+  ok("saving sends each package with its id, quantity, price in kobo and its own discount");
 }
 {
   const { doc } = await open("products", { "/admin/products": { products: [], page: PAGE }, "/admin/categories": { categories: [] } });
@@ -117,9 +138,9 @@ const ok = (name) => { passed++; console.log(`PASS  ${name}`); };
   buttonByText(doc, "Add package").click();
   const price = doc.querySelector("input[name=price]");
   assert.equal(price.readOnly, true);
-  doc.querySelector(".package-editor-row .icon-button").click();
+  doc.querySelector(".package-card .icon-button").click();
   assert.equal(price.readOnly, false, "no packages left: the single price is editable again");
-  assert.match(doc.querySelector(".package-editor").textContent, /No packages/);
+  assert.match(doc.querySelector(".package-editor").textContent, /No packages yet/);
   ok("removing the last package gives the single price back");
 }
 
