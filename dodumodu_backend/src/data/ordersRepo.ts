@@ -791,7 +791,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
     // Three ways a person finds one order among thousands: they have the reference, they have
     // the phone number, or they remember the name. Each is a substring match, so a fragment from
     // anywhere in a reference or a number (the last four digits) finds it. A leading-wildcard LIKE
-    // cannot use a btree, so each field has a trigram index (migration 0035) and Postgres answers
+    // cannot use a btree, so each field has a trigram index (migration 0038) and Postgres answers
     // the OR with a bitmap union. Terms under three characters cannot use a trigram index and
     // scan, as they always did. Status is resolved to the matching enum values here, so it is
     // `status IN (...)` and not a text comparison on every row.
