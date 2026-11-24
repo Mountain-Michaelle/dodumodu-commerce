@@ -44,7 +44,7 @@ const tableHelper = (empty: string) =>
   `if(${empty})return e("div",{class:"table-state"},e("p",{class:"table-state-title",text:${empty}.title||"Nothing here yet"}),e("p",{}))}`;
 
 test("table-empty-state reads the table helper's own names (a rebuilt site renames them) and never patches a shape it does not know", () => {
-  for (const empty of ["n", "o", "zz"]) {
+  for (const empty of ["n", "o", "zz", "$e"]) {
     const out = patchConsoleJs(tableHelper(empty));
     assert.ok(out.includes(`if(${empty}&&(!s||s.length===0))return ${empty}=typeof ${empty}=="string"?{title:${empty}}:${empty},e("div"`), `${empty}: patched`);
     assert.equal(patchConsoleJs(out), out, `${empty}: idempotent`);
@@ -116,4 +116,11 @@ test("sidebar gating still refuses, and applies nothing, when the sidebar is not
   const fixture = navFixture({ el: "e", grp: "g", item: "h", title: "g" });
   assert.equal(gateNav(fixture.replace('"aria-label":"Sections"', '"aria-label":"Menu"')), null);
   assert.equal(gateNav(fixture.replace("titleFor(g){", "other(g){")), null);
+});
+
+test("route-scoped-shell and table-empty-state read minified names that contain $ (e.g. `$e`), which \\w does not match", () => {
+  const route = 'let a=ga[t]({shell:we,identity:$e,onNavigate:ba}),n=s?[]:[]';
+  const out = patchConsoleJs(route);
+  assert.ok(out.includes("window.__aaRoute"), "patched although the identity variable is `$e`");
+  assert.equal(patchConsoleJs(out), out, "and idempotent");
 });

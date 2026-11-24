@@ -30,12 +30,12 @@ export const PATCHES = [
     // Structural, like the patches below: the site build renames identifiers whenever its source changes (the rows
     // variable stayed `s` but `empty` moved from `n` to `o`, so the old literal text silently stopped matching). The
     // names are read from the table helper's own signature, and nothing is touched when that shape is not there.
-    applied: (js) => /if\((\w+)&&\(!(\w+)\|\|\2\.length===0\)\)return \1=typeof \1=="string"/.test(js),
+    applied: (js) => /if\(([\w$]+)&&\(!([\w$]+)\|\|\2\.length===0\)\)return \1=typeof \1=="string"/.test(js),
     find(js) {
-      const sig = /\{columns:\w+,rows:(\w+),rowKey:\w+,onRowClick:\w+,empty:(\w+),loading:\w+,caption:\w+,rowClass:\w+\}\)\{/.exec(js);
+      const sig = /\{columns:[\w$]+,rows:([\w$]+),rowKey:[\w$]+,onRowClick:[\w$]+,empty:([\w$]+),loading:[\w$]+,caption:[\w$]+,rowClass:[\w$]+\}\)\{/.exec(js);
       if (!sig) return null;
       const [, rows, empty] = sig;
-      const m = new RegExp(`if\\(${empty}\\)return (\\w+)\\("div",\\{class:"table-state"\\},\\1\\("p",\\{class:"table-state-title",text:${empty}\\.title\\|\\|"Nothing here yet"\\}\\)`).exec(js);
+      const m = new RegExp(`if\\(${re(empty)}\\)return ([\\w$]+)\\("div",\\{class:"table-state"\\},\\1\\("p",\\{class:"table-state-title",text:${re(empty)}\\.title\\|\\|"Nothing here yet"\\}\\)`).exec(js);
       if (!m) return null;
       return {
         from: m[0],
@@ -73,7 +73,8 @@ export const PATCHES = [
     id: "route-scoped-shell",
     applied: (js) => /let __aaK=window\.__aaRoute=/.test(js),
     find(js) {
-      const m = /let (\w+)=(\w+)\[(\w+)\]\(\{shell:(\w+),identity:(\w+),onNavigate:(\w+)\}\)/.exec(js);
+      // `[\w$]`, not `\w`: the minifier names variables like `$e`, and `$` is not a word character.
+      const m = /let ([\w$]+)=([\w$]+)\[([\w$]+)\]\(\{shell:([\w$]+),identity:([\w$]+),onNavigate:([\w$]+)\}\)/.exec(js);
       if (!m) return null;
       const [from, out, views, key, shell, ident, nav] = m;
       return {
@@ -84,6 +85,7 @@ export const PATCHES = [
   },
 ];
 
+const re = (name) => name.replace(/[$]/g, "\\$"); // a minified name may contain `$`, which means "end of input" in a pattern
 const count = (s, needle) => s.split(needle).length - 1;
 
 

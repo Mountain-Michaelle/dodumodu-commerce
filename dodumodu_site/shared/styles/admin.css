@@ -1234,6 +1234,8 @@ p:last-child { margin-bottom: 0; }
 .package-field { display: grid; gap: .25rem; min-width: 0; align-content: start; }
 .package-field-label { font-size: .75rem; font-weight: 600; color: var(--text); }
 .package-field input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; }
+.package-field > input { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); padding: 0 .625rem; font: inherit; color: var(--text); }
+.package-field > input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 .package-input { display: flex; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
 .package-input input { border: 0; border-radius: 0; flex: 1 1 auto; box-shadow: none; }
 .package-input:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
