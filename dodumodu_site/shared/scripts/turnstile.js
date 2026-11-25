@@ -6,9 +6,10 @@
 //
 // LIFECYCLE (one cycle per order that needs a token):
 //  1. NOTHING on page load, reload, scroll, or the form coming into view: no request, no timer, no observer.
-//  2. The FIRST real interaction with the order form (focus, typing, a change) loads Cloudflare's api.js, once, as an async
-//     script with `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern). It is appended
-//     at once, with no idle-callback delay, at the browser's normal script priority. turnstile.ready() is NOT used: it is not
+//  2. The customer's FIRST package selection (a `change` on the packageId radios with a value) loads Cloudflare's api.js, once, as
+//     an async script with `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern), in the
+//     background while the rest of the form is filled. Focusing or typing in a field never loads it. It is appended at once, with
+//     no idle-callback delay, with fetchPriority "low" so it never competes with rendering or the form. turnstile.ready() is NOT used: it is not
 //     for async-loaded scripts and may never call back.
 //  3. When the script has loaded, the widget is RENDERED (execution:"execute": the frame loads, the challenge does not run)
 //     at the first pause in typing. The challenge is EXECUTED when the whole form is valid, again only at a pause in typing.
@@ -307,6 +308,7 @@ function loadScript() {
   const script = document.createElement("script");
   script.src = API_SRC;
   script.async = true;
+  script.fetchPriority = "low"; // set before the element is appended: the browser reads it when it starts the fetch
   script.onerror = () => {
     script.remove?.();
     trace("script-failed", scriptTries);
@@ -325,8 +327,9 @@ function arm() {
 }
 
 /**
- * Wires the order form. The ONLY triggers are the customer focusing, typing in or changing a field. Four tiny passive
- * listeners, no observers, no scroll or pointer listener, no timer, no request until the first one fires.
+ * Wires the order form. The ONLY thing that loads the script is the customer choosing a package. Focus, typing and other changes
+ * are heard too, but only to note activity (so heavy work waits for a pause) and to let a parked step look again; they request
+ * nothing. Four tiny passive listeners, no observers, no scroll or pointer listener, no timer until something happens.
  */
 export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
@@ -338,8 +341,12 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
-    if (first) { first = false; trace("interaction"); }
-    arm();
+    // Only a package choice starts the load. arm() is a no-op once the script is loading, loaded, or waiting on its own retry,
+    // so choosing again (or another package) never loads it or draws a widget a second time.
+    if (e && e.type === "change" && t && t.name === "packageId" && t.checked && t.value) {
+      if (first) { first = false; trace("package-selected"); }
+      arm();
+    }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
   };
   for (const ev of ["focusin", "focusout", "input", "change"]) formEl.addEventListener(ev, go, { passive: true });
