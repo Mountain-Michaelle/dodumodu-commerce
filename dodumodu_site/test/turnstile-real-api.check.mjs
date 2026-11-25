@@ -11,11 +11,11 @@ const scripts = [];
 const docListeners = {};
 const counts = () => Object.values(docListeners).reduce((n, l) => n + l.length, 0);
 let activeEl = null;
-const cf = { renders: 0, executes: 0, removes: 0, resets: 0, opts: null, id: 0 };
+const cf = { renders: 0, executes: 0, removes: 0, resets: 0, opts: null, id: 0, all: [] };
 globalThis.window = {
   turnstile: {
     ready() { /* real api.js: never calls back for async scripts */ },
-    render(_el, opts) { cf.renders += 1; cf.opts = opts; return `w${++cf.id}`; },
+    render(_el, opts) { cf.renders += 1; cf.opts = opts; cf.all.push(opts); return `w${++cf.id}`; },
     execute() { cf.executes += 1; },
     remove() { cf.removes += 1; },
     reset() { cf.resets += 1; },
@@ -41,7 +41,7 @@ async function page(tag, ready) {
   const mod = await import(`../shared/scripts/turnstile.js?${tag}`);
   const listeners = {};
   const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); } };
-  Object.assign(cf, { renders: 0, executes: 0, removes: 0, resets: 0, opts: null });
+  Object.assign(cf, { renders: 0, executes: 0, removes: 0, resets: 0, opts: null, all: [] });
   scripts.length = 0; input.value = ""; host.dataset.ready = "false"; activeEl = null;
   mod.armTurnstile(form, ready);
   const fire = (ev = "input", target) => { for (const fn of listeners[ev] || []) fn({ type: ev, target }); };
@@ -296,7 +296,81 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
 }
 console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / another field respected; listeners removed");
 
-// ---- 8. Diagnostics are off for customers and bounded/safe with #tsdebug --------------------------------------------------------
+// ---- 8. Widget generations and terminal disposal (MOCKED Cloudflare: proves our guards, not Cloudflare's behaviour) ----------
+{ // 1. a token callback after the widget was removed is ignored
+  const t = await page("gen-token", () => true);
+  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  const old = cf.all[0];
+  t.mod.resetTurnstile(); // removes the widget
+  old.callback("ghost-token");
+  assert.equal(input.value, "", "a removed widget's token is never stored");
+  assert.equal(t.mod.freshToken(), "");
+  // 2. an old widget's error cannot touch a newer widget
+  t.fire("input"); await wait(50);
+  assert.equal(cf.all.length, 2, "a legitimate new cycle drew a second widget");
+  const removesBefore = cf.removes;
+  assert.equal(old["error-callback"]("110200"), true, "the old widget's error is swallowed");
+  old["unsupported-callback"]();
+  old["before-interactive-callback"]();
+  old["timeout-callback"]?.();
+  await wait(30);
+  assert.equal(cf.removes, removesBefore, "the newer widget was not removed, reset or given up on");
+  assert.notEqual(host.dataset.ready, "true", "the old widget's 'interactive' did not show a box");
+  cf.all[1].callback("fresh-token");
+  assert.equal(input.value, "fresh-token", "the newer widget still works (permanent error of the OLD widget did not poison it)");
+  // 3. an old widget's expiry cannot clear a newer token
+  old["expired-callback"]();
+  assert.equal(input.value, "fresh-token", "an old widget's expiry leaves the newer token alone");
+  assert.equal(t.mod.freshToken(), "fresh-token");
+  // 7. the normal callback stores a fresh token and removes its widget safely, and the live widget's expiry does clear it
+  await wait(30);
+  assert.equal(cf.removes, removesBefore + 1, "token stored, then the widget removed once");
+  cf.all[1]["expired-callback"]?.();
+  assert.equal(t.mod.freshToken(), "fresh-token", "the removed widget's own late expiry is ignored too: the stored token stays until its real age");
+}
+{ // 4 + 5. terminal disposal: pending script retry and a late onload create nothing
+  const t = await page("dispose", () => true);
+  t.fire("focusin");
+  assert.equal(scripts.length, 1);
+  scripts[0].onerror(); // a retry is now pending (1.5 s)
+  t.mod.disposeTurnstile();
+  await wait(1700);
+  assert.equal(scripts.length, 1, "a pending script retry cannot run after disposal");
+  window.__turnstileLoaded(); // a late onload (e.g. the first request finally arrived)
+  t.fire("input"); await wait(1500);
+  assert.equal(cf.renders, 0, "a late onload cannot start the check after the order was accepted");
+  assert.equal(scripts.length, 1, "and interaction cannot load it again");
+}
+{ // disposal also frees a live widget, drops the token and silences its callbacks
+  const t = await page("dispose-live", () => true);
+  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  const w = cf.opts;
+  w.callback("tok-d"); await wait(30);
+  t.mod.disposeTurnstile();
+  assert.equal(t.mod.freshToken(), "", "no token survives disposal");
+  w.callback("late"); w["error-callback"]("200500");
+  assert.equal(input.value, "", "a callback after disposal does nothing");
+  t.fire("input"); await wait(1500);
+  assert.equal(cf.renders, 1, "nothing is drawn again");
+  // 6. a normal reset (a failed order that may be retried) still permits a new cycle, even after a dispose in the same page
+  t.mod.resetTurnstile();
+  t.fire("input"); await wait(50);
+  assert.equal(cf.renders, 2, "reset re-enables a new cycle (also for a page restored from the back/forward cache)");
+}
+{ // 6. plain reset between two legitimate orders
+  const t = await page("reset-cycle", () => true);
+  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  cf.opts.callback("order-1"); await wait(30);
+  assert.equal(t.mod.freshToken(), "order-1");
+  t.mod.resetTurnstile();
+  t.fire("input"); await wait(50);
+  assert.equal(cf.renders, 2, "the next order that needs a token gets a new widget");
+  cf.opts.callback("order-2"); await wait(30);
+  assert.equal(t.mod.freshToken(), "order-2");
+}
+console.log("PASS  generations: stale token/error/expiry/interaction callbacks ignored; terminal disposal cancels retries and late onload; reset still allows a new cycle");
+
+// ---- 9. Diagnostics are off for customers and bounded/safe with #tsdebug --------------------------------------------------------
 {
   delete window.__tsLog;
   const t = await page("trace-off", () => true);

@@ -25,7 +25,7 @@
 //
 // FAILURES. classifyTurnstileError() is the single decision table (below). Cloudflare's own `retry:"auto"` (default interval)
 // does the retrying of transient failures; this module never resets or rebuilds a challenge that is progressing or that the
-// customer is being asked to complete. A stall watchdog only REPORTS (trace), it never destroys anything. Retries are bounded
+// customer is being asked to complete. A slow challenge is never touched: the trace timestamps (execute with no token) show a stall, nothing is reset. Retries are bounded
 // (MAX_AUTO_ERRORS per cycle, MAX_DRAWS widgets per visit, MAX_SCRIPT_TRIES script requests per visit) so a bad network
 // cannot keep a weak phone solving forever. Customers are told nothing about any of this: the order does not depend on it.
 // When Cloudflare needs a tap, its own box is shown normally (appearance:"interaction-only" only hides a check that needs none).
@@ -39,8 +39,6 @@ const TOKEN_FRESH_MS = 270_000;
 const QUIET_MS = 1200;
 // After a token, a visible box stays this long so the customer sees the check mark before the frame is removed.
 const SUCCESS_LINGER_MS = 1500;
-// Report-only: a challenge that has produced neither a token nor an error for this long is traced as stalled. Nothing is reset.
-const STALL_REPORT_MS = 30_000;
 // Cloudflare's auto-retry stops being welcome after this many errors in one cycle (about a minute at its default interval).
 const MAX_AUTO_ERRORS = 6;
 // Widgets drawn in one visit: a safety cap against rebuild loops (each widget is an iframe).
@@ -83,9 +81,12 @@ let interactive = false; // Cloudflare is showing its box and waiting for the cu
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
 let lastField = null; // the field the customer was last in
 let timer = null; // THE scheduler timer (exists only while the customer is mid-keystroke, or for the next macrotask)
-let stallTimer = null;
 let removeTimer = null;
 let stopFocusGuard = null;
+let gen = 0; // identity of the widgets rendered so far
+let activeGen = 0; // the generation allowed to change state: 0 while no widget is live (removed, reset or disposed)
+let scriptRetryTimer = null;
+let disposed = false; // terminal: the order was accepted and the page is leaving (see disposeTurnstile)
 const T0 = typeof performance !== "undefined" ? performance.now() : 0;
 
 const hostEl = () => document.getElementById("cf-turnstile");
@@ -137,7 +138,6 @@ const showBox = (visible) => { const h = hostEl(); if (h) h.dataset.ready = Stri
 export const freshToken = () => (turnstileConfigured() && tokenIsFresh() ? inputEl().value : "");
 
 /** True when this build has a bot check at all (a site key is configured). */
-export const checkConfigured = () => turnstileConfigured();
 
 // ---- The scheduler ------------------------------------------------------------------------------------------------------
 
@@ -152,42 +152,32 @@ function kick(delay = 0) {
  * valid. Both wait for a pause in typing. Parked (no timer) when there is nothing to do.
  */
 function pump() {
-  if (!turnstileConfigured() || scriptState !== "ready" || !window.turnstile) return;
+  if (disposed || !turnstileConfigured() || scriptState !== "ready" || !window.turnstile) return;
   if (typingNow()) return void kick(Math.max(50, QUIET_MS - (Date.now() - lastActivity)));
   if (widgetId === null) {
     if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || draws >= MAX_DRAWS) return;
     gaveUp = null; // "exhausted" ends here: this interaction starts a new cycle
     errors = 0;
-    return void draw();
+    try { return void renderWidget(); } catch { return void giveUp("exhausted", "render-threw"); }
   }
   if (!started && formValid()) execute();
-}
-
-function draw() {
-  try { renderWidget(); } catch (e) { giveUp("exhausted", "render-threw"); }
 }
 
 function execute() {
   if (started || widgetId === null || !window.turnstile) return;
   started = true;
   trace("execute");
-  armStallReport();
   try { window.turnstile.execute(widgetId); } catch { giveUp("exhausted", "execute-threw"); }
-}
-
-function armStallReport() {
-  clearTimeout(stallTimer);
-  stallTimer = setTimeout(() => { if (widgetId !== null && !interactive && !tokenIsFresh()) trace("stalled", `${STALL_REPORT_MS / 1000}s`); }, STALL_REPORT_MS);
 }
 
 /** Frees the widget's iframe. The token already in the form stays valid without it. */
 function removeWidget() {
   clearTimeout(removeTimer);
-  clearTimeout(stallTimer);
-  removeTimer = stallTimer = null;
+  removeTimer = null;
   if (stopFocusGuard) stopFocusGuard();
   const id = widgetId;
   widgetId = null;
+  activeGen = 0; // every callback of the removed widget is now ignored
   started = true;
   interactive = false;
   if (id !== null && window.turnstile && typeof window.turnstile.remove === "function") {
@@ -220,34 +210,26 @@ function guardFocus() {
   if (stopFocusGuard) stopFocusGuard();
   let back = lastField && document.activeElement === lastField ? lastField : null;
   let gesture = 0;
-  const mark = (e) => { if (e.type !== "keydown" ? host.contains(e.target) : e.key === "Tab") gesture = Date.now(); };
-  const onFocus = (e) => {
-    const t = e.target;
-    if (host.contains(t)) {
-      if (Date.now() - gesture < 1500) return stop(); // the customer went there on purpose
-      if (back && back.isConnected && document.activeElement !== back) { try { back.focus({ preventScroll: true }); } catch { /* gone */ } }
-      stop(); // one correction, never a second
-    } else {
-      back = t && t.matches && t.matches("input,textarea,select") ? t : null; // they chose another field: that is where focus stays
-    }
+  const give = () => { try { if (back && back.isConnected && document.activeElement !== back) back.focus({ preventScroll: true }); } catch { /* gone */ } };
+  const on = {
+    pointerdown: (e) => { if (host.contains(e.target)) gesture = Date.now(); },
+    keydown: (e) => { if (e.key === "Tab") gesture = Date.now(); },
+    focusin: (e) => {
+      const t = e.target;
+      if (!host.contains(t)) { back = t && t.matches && t.matches("input,textarea,select") ? t : null; return; } // they chose another field: that is where focus stays
+      if (Date.now() - gesture >= 1500) give(); // the customer did not go there: hand focus back, once
+      stop();
+    },
   };
-  let guardTimer = null;
+  const guardTimer = setTimeout(() => stop(), 6000);
   const stop = () => {
-    document.removeEventListener("focusin", onFocus, true);
-    document.removeEventListener("pointerdown", mark, true);
-    document.removeEventListener("touchstart", mark, true);
-    document.removeEventListener("keydown", mark, true);
+    for (const ev in on) document.removeEventListener(ev, on[ev], true);
     clearTimeout(guardTimer);
     if (stopFocusGuard === stop) stopFocusGuard = null;
   };
   stopFocusGuard = stop;
-  document.addEventListener("focusin", onFocus, true);
-  document.addEventListener("pointerdown", mark, true);
-  document.addEventListener("touchstart", mark, true);
-  document.addEventListener("keydown", mark, true);
-  guardTimer = setTimeout(stop, 6000);
-  // The frame may already hold focus when render() returns.
-  if (back && host.contains(document.activeElement)) { try { back.focus({ preventScroll: true }); } catch { /* gone */ } stop(); }
+  for (const ev in on) document.addEventListener(ev, on[ev], true);
+  if (host.contains(document.activeElement)) { give(); stop(); } // the frame already holds focus when render() returns
 }
 
 // ---- The widget -----------------------------------------------------------------------------------------------------------
@@ -259,14 +241,19 @@ function renderWidget() {
   const staged = !formValid(); // an incomplete form: load the frame now, run the challenge when the form is complete
   started = !staged;
   trace("render", staged ? "staged" : "running");
-  const id = window.turnstile.render(host, {
+  // Each widget has its own generation. Every callback below checks it first, so a late callback of a removed or replaced widget
+  // can neither store a token, clear a newer one, nor count an error against a newer widget.
+  const g = ++gen;
+  activeGen = g;
+  let id;
+  try { id = window.turnstile.render(host, {
     sitekey: host.dataset.sitekey,
     execution: staged ? "execute" : "render",
     appearance: "interaction-only", // invisible unless Cloudflare itself needs the customer; its box is then shown normally
     retry: "auto", // Cloudflare's own retry with its default interval; this module never resets a progressing challenge
     "refresh-expired": "manual", // an expired token is replaced at the next order that needs one, never on a timer
     callback(token) {
-      if (widgetId !== id && widgetId !== null) return; // a widget that was replaced
+      if (g !== activeGen) return;
       const input = inputEl();
       if (input) input.value = token;
       issuedAt = Date.now();
@@ -274,7 +261,6 @@ function renderWidget() {
       gaveUp = null;
       const sawBox = interactive;
       interactive = false;
-      clearTimeout(stallTimer);
       trace("token");
       if (!sawBox) showBox(false);
       // Out of Cloudflare's callback first, then free the iframe (after the check mark has been seen, if there was a box).
@@ -282,30 +268,28 @@ function renderWidget() {
       removeTimer = setTimeout(() => { removeTimer = null; if (tokenIsFresh()) removeWidget(); }, sawBox ? SUCCESS_LINGER_MS : 0);
     },
     "error-callback"(code) {
+      if (g !== activeGen) return true; // an old widget's error: handled, and it changes nothing
       const c = classifyTurnstileError(code);
-      trace("error", `${code} ${c.kind}`);
+      trace("error", `${code} ${c.kind} #${errors + 1}`); // the next "retry" is Cloudflare's own
       clearToken();
       interactive = false;
       if (!c.retryable) { giveUp(c.kind, String(code)); return true; }
       errors += 1;
       if (errors > MAX_AUTO_ERRORS) { giveUp("exhausted", `after ${errors - 1}`); return true; }
-      trace("retry", errors); // Cloudflare's retry:"auto" restarts the same widget; nothing is reset here
-      armStallReport();
-      return false;
+      // Cloudflare's retry:"auto" restarts the same widget; nothing is reset here
+          return false;
     },
-    "unsupported-callback"() { giveUp("config", "unsupported browser"); return true; },
-    "timeout-callback"() { trace("timeout"); interactive = false; }, // Cloudflare refreshes an unanswered box itself (refresh-timeout default)
-    "expired-callback"() { trace("expired"); clearToken(); },
+    "unsupported-callback"() { if (g !== activeGen) return true; giveUp("config", "unsupported browser"); return true; },
+    "expired-callback"() { if (g !== activeGen) return; trace("expired"); clearToken(); },
     "before-interactive-callback"() {
+      if (g !== activeGen) return;
       interactive = true;
-      clearTimeout(stallTimer);
       showBox(true);
       trace("interaction-required");
     },
-    "after-interactive-callback"() { interactive = false; },
-  });
+    "after-interactive-callback"() { if (g === activeGen) interactive = false; },
+  }); } catch (e) { activeGen = 0; throw e; }
   widgetId = id;
-  if (started) armStallReport();
   guardFocus();
 }
 
@@ -318,7 +302,7 @@ function loadScript() {
   window.__turnstileLoaded = () => {
     scriptState = "ready";
     trace("script-loaded");
-    kick();
+    if (!disposed) kick(); // a late onload after an accepted order creates nothing
   };
   const script = document.createElement("script");
   script.src = API_SRC;
@@ -327,15 +311,17 @@ function loadScript() {
     script.remove?.();
     trace("script-failed", scriptTries);
     scriptState = "failed";
-    if (scriptTries <= SCRIPT_RETRIES_AT_ONCE) setTimeout(() => { if (scriptState === "failed") loadScript(); }, 1500 * scriptTries); // dropped mobile data
+    if (scriptTries <= SCRIPT_RETRIES_AT_ONCE && !disposed) {
+      scriptRetryTimer = setTimeout(() => { scriptRetryTimer = null; if (scriptState === "failed" && !disposed) loadScript(); }, 1500 * scriptTries); // dropped mobile data
+    }
     else trace("final-failure", "script");
   };
   document.head.appendChild(script);
 }
 
 function arm() {
-  if (!turnstileConfigured()) return;
-  if (scriptState === "idle" || (scriptState === "failed" && scriptTries < MAX_SCRIPT_TRIES && scriptTries > SCRIPT_RETRIES_AT_ONCE)) loadScript();
+  if (disposed || !turnstileConfigured()) return;
+  if (scriptState === "idle" || (scriptState === "failed" && !scriptRetryTimer && scriptTries < MAX_SCRIPT_TRIES)) loadScript();
 }
 
 /**
@@ -364,12 +350,28 @@ export function armTurnstile(formEl, ready) {
  * the frame. A later order that needs a token starts a new cycle at the customer's next interaction. Also called when the page
  * comes back from the back/forward cache. Never submits anything.
  */
-export function resetTurnstile() {
+/** Shared by reset and dispose: drop the token, cancel every pending timer, free the frame (which also invalidates its callbacks). */
+function stopAll(why) {
   clearToken();
-  trace("reset");
-  clearTimeout(timer);
-  timer = null;
-  if (widgetId !== null) removeWidget();
+  trace(why);
+  for (const t of [timer, scriptRetryTimer, removeTimer]) clearTimeout(t);
+  timer = scriptRetryTimer = removeTimer = null;
+  removeWidget(); // also invalidates every callback of the widget
   gaveUp = null;
   errors = 0;
+}
+
+export function resetTurnstile() {
+  disposed = false; // reusable: a failed order may legitimately be retried, and a page restored from the back/forward cache starts over
+  stopAll("reset");
+}
+
+/**
+ * TERMINAL: the server accepted the order and the page is leaving. Same cleanup as a reset, but nothing starts again by itself: a
+ * late script onload, a pending script retry or a late widget callback does nothing. Only a page restored from the back/forward
+ * cache calls resetTurnstile() and starts over.
+ */
+export function disposeTurnstile() {
+  disposed = true;
+  stopAll("dispose");
 }

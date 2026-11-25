@@ -158,7 +158,7 @@
 <option value="tomorrow">Tomorrow</option>
 <option value="next_tomorrow">Day after tomorrow</option>
 </select>
-<div id="late-warning" class="late-warning" role="alert">
+<div id="late-warning" class="late-warning" role="status">
 <svg class="icon" aria-hidden="true"><use href="#icon-warning"></use></svg>
 It's past our same-day cutoff &mdash; we'll still note your preference, but delivery may take an extra day.
 </div>
@@ -190,9 +190,9 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <div class="cf-turnstile" id="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}" data-callback="onTurnstileToken"></div>
 <p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>
 <button type="submit" class="submit-button">Place order</button>
-<div class="form-status" role="status" aria-live="polite"></div>
-<div id="retry-banner" class="retry-banner" role="alert">
-<span>We couldn't reach the server. Check your connection and try again.</span>
+<div class="form-status" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="retry-banner" class="retry-banner" role="status">
+<span>Your details are kept. Tap Try again to send your order; it will not be placed twice.</span>
 <button type="button" id="manual-retry-button" class="manual-retry-button">Try again</button>
 </div>
 </form>

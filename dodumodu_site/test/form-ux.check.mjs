@@ -548,7 +548,7 @@ ok("turnstile: Cloudflare owns retrying (retry:auto), and none of the old custom
 ok("turnstile: errors go through ONE classification function; the broad regex is gone",
   /export function classifyTurnstileError/.test(turnstileCode) && !/110\[0-9\]\{3\}\|4000/.test(turnstileCode) && (turnstileCode.match(/classifyTurnstileError\(/g) || []).length === 2);
 ok("turnstile: focus is handed back at most once and never against a deliberate choice (tap, Tab, or another field)",
-  /function guardFocus/.test(turnstileCode) && /one correction/.test(turnstileCode) && /pointerdown/.test(turnstileCode) && /back = t && t\.matches/.test(turnstileCode));
+  /function guardFocus/.test(turnstileCode) && /hand focus back, once/.test(turnstileCode) && /pointerdown/.test(turnstileCode) && /back = t && t\.matches/.test(turnstileCode));
 ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
   /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
 ok("turnstile: a box that needs the customer is shown normally and never reset; success is left visible for a moment",

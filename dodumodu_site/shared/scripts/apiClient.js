@@ -22,11 +22,17 @@ export async function createOrder(payload, idempotencyKey) {
   try { data = await res.json(); } catch { /* non-JSON error body */ }
 
   if (!res.ok) {
-    const err = new Error(data?.error || `create-order failed: ${res.status}`);
+    // Two shapes: { error: "Sentence", fields? } and the refusal { error: "ORDER_NOT_ACCEPTED", message, retryAfterSeconds, contactUrl }.
+    // A SHOUTING_CASE `error` is a code, never text for the customer.
+    const code = /^[A-Z][A-Z0-9_]+$/.test(data?.error) ? data.error : data?.code;
+    const err = new Error(data?.message || (code ? "" : data?.error) || `create-order failed: ${res.status}`);
     err.status = res.status;
     err.fields = data?.fields;
-    err.code = data?.code;
+    err.code = code;
     err.detail = data?.detail;
+    const wait = Math.ceil(Number(res.headers?.get?.("Retry-After") ?? data?.retryAfterSeconds)); // the header is authoritative
+    err.retryAfterSeconds = wait > 0 ? wait : undefined;
+    err.contactUrl = data?.contactUrl;
     throw err;
   }
   return data;

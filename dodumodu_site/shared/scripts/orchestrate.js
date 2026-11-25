@@ -8,7 +8,7 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, resetTurnstile, trace } from "./turnstile.js";
+import { armTurnstile, freshToken, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -415,7 +415,7 @@ export function initProductPage({ slug, productId }) {
       const decision = decideCod(stateSelect?.value || "", currentUnits(), paymentRules);
       if (!decision.allowed) {
         setFieldError(paymentField, decision.message);
-        say(statusEl, decision.message);
+        say(statusEl, decision.message, "warning");
         focusFirstInvalid();
         return;
       }
@@ -424,7 +424,7 @@ export function initProductPage({ slug, productId }) {
     submitButton.disabled = true;
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
-    say(statusEl, "Placing your order...", "wait");
+    say(statusEl, "Placing your order...", "loading");
     busy = true;
 
     // ONE REQUEST. The order goes to the server now, with a fresh unused token if the optional human check already produced one
@@ -468,7 +468,7 @@ export function initProductPage({ slug, productId }) {
       report("submit", err, true);
       submitButton.disabled = false;
       submitButton.dataset.loading = "false";
-      say(statusEl, "Something went wrong. Your details are kept: tap Place order again.");
+      say(statusEl, "Something went wrong. Your details are kept: tap Place order again.", "error");
     } finally {
       busy = false;
       manualRetryButton.disabled = false;
@@ -493,7 +493,7 @@ export function initProductPage({ slug, productId }) {
     restForm();
     // The thank-you page shows this verbatim - it is the server's breakdown, never recomputed in the browser.
     try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* thank-you falls back */ }
-    resetTurnstile(); // the optional check has nothing left to do here: free its frame, drop its token
+    disposeTurnstile(); // terminal: the order is accepted. Free the frame, drop the token, cancel every pending timer and callback
     trace("navigate");
     window.location.href = "/thank-you.html";
   }
@@ -507,6 +507,12 @@ export function initProductPage({ slug, productId }) {
     }
   }
 
+  const inWords = (s) => (s < 90 ? "a minute" : `${Math.ceil(s / 60)} minutes`);
+
+  /** Worth sending again: a dropped connection, a busy service, a plain rate limit. An intentional refusal (ORDER_NOT_ACCEPTED)
+   *  and every validation or business-rule answer are final. */
+  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED");
+
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -515,11 +521,10 @@ export function initProductPage({ slug, productId }) {
         result = await createOrder(payload, idempotencyKey);
       } catch (err) {
         lastErr = err;
-        // 429 and 503 are the server asking for a retry (rate limit; verifier or database briefly unavailable).
-        if (err.status && err.status !== 429 && err.status !== 503) {
+        if (!isTransient(err)) {
           if (payload.turnstileToken) resetTurnstile();
-          // A real validation/business error - retrying won't help. The attempt is over, so the key goes too: the next
-          // submit is a new intent. The customer's input is untouched.
+          // A final answer - retrying will not change it. The attempt is over, so the key goes too: the next submit is a new
+          // intent. The customer's input is untouched.
           clearIdempotencyKey();
           if (err.fields) {
             for (const field of form.querySelectorAll(".field")) {
@@ -528,15 +533,24 @@ export function initProductPage({ slug, productId }) {
               if (message) setFieldError(field, message);
             }
           }
-          say(ui.statusEl, err.message || "Something went wrong.");
+          if (err.code === "ORDER_NOT_ACCEPTED") {
+            // The server decided, on purpose. Its own words, how long to wait if it said, and a real link to reach us.
+            const wait = err.retryAfterSeconds ? ` Please wait about ${inWords(err.retryAfterSeconds)}.` : "";
+            say(ui.statusEl, err.message + wait, "warning", { href: err.contactUrl, label: "Contact us" });
+          } else {
+            say(ui.statusEl, err.fields && err.message === "Invalid request" ? INVALID_NOTE : (err.message || "Something went wrong."), "error");
+          }
           ui.submitButton.disabled = false;
           ui.submitButton.dataset.loading = "false";
           focusFirstInvalid(); // the server named a field: take the customer to it too
           return;
         }
+        // Transient: same payload, same key. A server-given wait is respected; a long one is not waited out here.
+        if (err.retryAfterSeconds && err.retryAfterSeconds > 10) break; // a wait longer than 10 s is not waited out here
         if (attempt < 2) {
-          say(ui.statusEl, "Still trying...", "wait");
-          await new Promise((resolve) => setTimeout(resolve, [800, 1600, 3200][attempt]));
+          say(ui.statusEl, "Connection problem. Trying again...", "loading");
+          const backoff = [800, 1600, 3200][attempt];
+          await new Promise((resolve) => setTimeout(resolve, Math.max(backoff, (err.retryAfterSeconds || 0) * 1000)));
         }
         continue;
       }
@@ -548,7 +562,7 @@ export function initProductPage({ slug, productId }) {
         report("response", err, true);
         leaving = true;
         getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
-        say(ui.statusEl, CONFIRMED, "ok");
+        say(ui.statusEl, CONFIRMED, "success");
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
@@ -556,11 +570,9 @@ export function initProductPage({ slug, productId }) {
       }
       return;
     }
-    // Idempotency makes retries safe, but we still don't hammer a dead connection forever. NOTHING was recorded, so the
-    // customer's input stays exactly as it is and the same key is kept for the next try.
-    say(ui.statusEl, lastErr?.status
-      ? `${lastErr.message}${lastErr.detail ? ` (${lastErr.detail})` : ""}`
-      : lastErr ? `Could not send (${lastErr.name}).` : "");
+    // Out of automatic tries. The order may or may not have reached the server (the reply could be what was lost), which is why
+    // the same key is kept: sending it again can only ever be the SAME order. The customer's input stays exactly as it is.
+    say(ui.statusEl, lastErr?.status ? "Our service is busy right now." : "We could not reach the server.", "warning");
     ui.retryBanner.dataset.visible = "true";
     ui.submitButton.disabled = false;
     ui.submitButton.dataset.loading = "false";

@@ -69,7 +69,7 @@ after(async () => { await browser?.close(); server?.close(); });
 // frame-src must allow; solving posts nothing to the page (Turnstile hands the token to its callback).
 const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);window.__cf.run=function(){window.__cf.executes=(window.__cf.executes||0)+1;setTimeout(function(){c.callback('tok-'+Math.random())},${delay})};if(c.execution!=='execute')window.__cf.run();return 'w1'},execute:function(){window.__cf.run()},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
 
-async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, tweak } = {}) {
+async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak } = {}) {
   const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
   const page = await ctx.newPage();
   const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
@@ -91,7 +91,7 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
     : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
-  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : { error: "Busy" }) }); });
+  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : (orderBody || { error: "Busy" })) }); });
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
   if (tweak) await tweak(page);
   await page.goto(`${base}/serum-two`);
@@ -262,6 +262,57 @@ test("early tap: the order goes out at once without a token, the customer is tha
   assert.equal(log.orders.size, 1, "the server holds one order");
   await page.waitForTimeout(4500); // the challenge finishes after the order was accepted: nothing is sent
   assert.equal(log.posts.length, 1, "a late token never replays or duplicates the order");
+  await ctx.close();
+});
+
+test("an intentional 429 refusal is shown as a warning with a real link and is never retried automatically", async () => {
+  const { ctx, page, log, violations } = await open({
+    orderStatus: 429,
+    orderHeaders: { "Retry-After": "600" },
+    orderBody: { error: "ORDER_NOT_ACCEPTED", message: "We are not able to accept another order from you right now. Please try again in a few minutes.", retryAfterSeconds: 600, contactUrl: "https://wa.me/2348000000000" },
+  });
+  await fillForm(page);
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => document.querySelector(".form-status")?.dataset.tone === "warning");
+  await page.waitForTimeout(4500); // longer than the whole automatic retry schedule
+  assert.equal(log.posts.length, 1, "no automatic retry of an intentional refusal");
+  const text = await page.locator(".form-status").innerText();
+  assert.match(text, /not able to accept another order/);
+  assert.match(text, /about 10 minutes/);
+  assert.doesNotMatch(text, /ORDER_NOT_ACCEPTED/);
+  assert.equal(await page.locator(".form-status a").getAttribute("href"), "https://wa.me/2348000000000");
+  assert.equal(await page.locator("#retry-banner").getAttribute("data-visible"), "false");
+  assert.equal(await page.locator("[name=customerName]").inputValue(), "Ada Obi", "details kept");
+  assert.equal(log.navigations, 1, "no thank-you page");
+  assert.deepEqual(await violations(), [], "no CSP violations");
+  assert.deepEqual(log.console.filter((m) => m.type === "pageerror"), []);
+  await ctx.close();
+});
+
+test("message tones look different from each other, empty messages take no space, and the loading wheel respects reduced motion", async () => {
+  const { ctx, page } = await open();
+  const look = (tone) => page.evaluate((t) => {
+    const el = document.querySelector(".form-status");
+    el.dataset.tone = t; el.textContent = "Message";
+    const c = getComputedStyle(el), b = getComputedStyle(el, "::before");
+    return { color: c.color, bg: c.backgroundColor, border: c.borderTopColor, display: c.display, anim: b.animationName, content: b.content };
+  }, tone);
+  const looks = {};
+  for (const t of ["success", "warning", "error", "info", "loading"]) looks[t] = await look(t);
+  assert.equal(new Set(Object.values(looks).map((l) => l.color)).size, 5, "five distinct text colours");
+  assert.equal(new Set(Object.values(looks).map((l) => l.bg)).size, 5, "five distinct surfaces");
+  for (const t of Object.keys(looks)) assert.match(looks[t].bg, /^rgba\(.*0\.14\)$/, `${t}: translucent, not solid`);
+  assert.notEqual(looks.success.color, looks.error.color);
+  assert.notEqual(looks.warning.color, looks.error.color);
+  assert.equal(looks.loading.anim, "dm-r", "the loading message uses the existing leaf-wheel animation");
+  assert.equal(looks.error.anim, "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal((await look("loading")).anim, "none", "reduced motion stops the wheel");
+  const empty = await page.evaluate(() => { const el = document.querySelector(".form-status"); el.textContent = ""; el.removeAttribute("data-tone"); return { h: el.getBoundingClientRect().height, bg: getComputedStyle(el).backgroundColor }; });
+  assert.equal(empty.h, 0, "an empty message occupies no space");
+  assert.equal(empty.bg, "rgba(0, 0, 0, 0)");
+  const retry = await page.evaluate(() => { const b = document.getElementById("retry-banner"); b.dataset.visible = "true"; return getComputedStyle(b).backgroundColor; });
+  assert.equal(retry, looks.warning.bg, "the retry banner shares the warning look");
   await ctx.close();
 });
 

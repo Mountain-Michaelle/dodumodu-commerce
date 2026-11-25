@@ -54,7 +54,11 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 - Place order validates (form, payment method, COD eligibility), takes the tab's idempotency key, collects the payload once, and sends ONE request: with a fresh, unused token if the check already produced one, without otherwise.
 - The customer goes to the thank-you page as soon as the server accepts the order. Nothing waits for the optional check; there is no verification message, no quiet pre-record, no second send to attach a late token. A token arriving after acceptance is ignored (the page is leaving; `leaving` blocks any further submit).
 - Server classification is unchanged and internal only: token verified by Siteverify -> `verified`; no token -> `missing`; bad/expired token -> `failed`/`unverified`; check off -> `off`. An order is never marked verified just because it was accepted.
-- A real network drop retries the SAME payload under the SAME idempotency key (up to 3 tries, then the Retry banner; manual retry re-uses the key and sends a fresh token if there is one). A server rejection (400 etc.) shows the message, keeps the details, drops the spent token, and never shows a thank-you.
+- Failures (apiClient keeps the server's status, code, message, fields, Retry-After and contactUrl on the error):
+  - network drop, 503, or a plain 429: retried up to 3 times with the SAME payload and key; a server `Retry-After` is respected, and one longer than 10 s is not waited out (the customer sees the Retry banner). Final message says only what is known: "We could not reach the server." / "Our service is busy right now."
+  - an intentional refusal (`ORDER_NOT_ACCEPTED`, HTTP 429/403): never retried. Shows the server's own sentence as a warning, plus "Please wait about N minutes." if it gave a wait, plus a real link when `contactUrl` is https. The raw code is never shown.
+  - validation or any other answer (400 ...): final; message (or "check the highlighted field"), field errors, details kept, spent token dropped, never a thank-you.
+  - Manual Retry re-sends the SAME order (same key) with a fresh token if there is one.
 - Duplicates: one key per tab (sessionStorage), the in-flight guard (`busy`/`leaving`), AND the server treats an identical order arriving within 120 s as the same order. After 120 s a repeat is a genuine new order.
 - Every order stores the exact IP; the admin order modal shows it under "IP address".
 - The server stays fail-open for scripted callers; enforcing tokens is a separate decision.
@@ -80,10 +84,28 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 3. When the script reports loaded, at the first pause in typing the widget is rendered with `execution:"execute"` (frame loads, challenge does not run) if the form is incomplete, or running if it is already valid. At the next pause with a valid form it is executed once on the same widget. This staging is an UNMEASURED bet (rendering an iframe is not free on a low-memory phone); the trace separates the stages.
 4. Token: stored in the form; the widget is removed right after Cloudflare's callback returns (after 1.5 s if a box was shown). A fresh token (under 4.5 min) is reused and sent with the order; an expired/spent one never is. A new cycle starts only at the next interaction when a new token is needed.
 5. Errors go through ONE table, `classifyTurnstileError()`: config 110100/110110/110200/400020/400021/400070 (never retried), clock 200100 (never retried), transient 110600/110620/200500/300xxx/600xxx and unknown codes (Cloudflare's `retry:"auto"` retries; we never reset/rebuild a progressing challenge). Bounds: 6 errors per cycle, 4 widgets per visit, 6 script requests per visit. After a bounded failure the customer's next interaction may start one fresh cycle. The customer is told nothing: the order does not depend on it. When Cloudflare needs a tap its own box is shown normally and never reset.
-6. Stall watchdog (30 s) only writes `stalled` to the trace. Focus: handed back once, never against a tap, Tab or a different field the customer chose.
-7. Removed: AUTO_RESTARTS, MAX_WAITING_RETRIES, WAKE_GAP_MS, MAX_WAKE_DRAWS, STALL_MS (restart), BOX_PATIENCE_MS, FRESH_SOLVE_MS, RESTART_AFTER_ERROR_MS, `retry:"never"`, custom resets, the 120 s verification wait. Kept as bounds: MAX_AUTO_ERRORS, MAX_DRAWS, MAX_SCRIPT_TRIES.
+6. No watchdog resets anything: a slow challenge is left alone and the trace timestamps (execute, no token) show it. Every callback carries its widget's generation and is ignored once that widget was removed or replaced, so a late token/error/expiry cannot touch a newer widget. `disposeTurnstile()` (order accepted, page leaving) cancels the scheduler, script-retry and removal timers, frees the frame and makes a late api.js `onload` do nothing; `resetTurnstile()` (a failed order that may retry, or a page restored from bfcache) re-enables a fresh cycle. Focus: handed back once, never against a tap, Tab or a different field the customer chose.
+7. Removed: AUTO_RESTARTS, MAX_WAITING_RETRIES, WAKE_GAP_MS, MAX_WAKE_DRAWS, STALL_MS, the stall watchdog, BOX_PATIENCE_MS, FRESH_SOLVE_MS, RESTART_AFTER_ERROR_MS, `retry:"never"`, custom resets, the 120 s verification wait. Kept as bounds: MAX_AUTO_ERRORS, MAX_DRAWS, MAX_SCRIPT_TRIES.
 8. `<link rel="preconnect" href="https://challenges.cloudflare.com">` is added by the Worker only to pages whose bot check is on (and removed when it is off); the CSP already allowed the origin and is not broadened. It warms DNS+TLS; it does not make the check instant.
 
 **Measure on the phone:** open the product page with `#tsdebug`. The trail (also `window.__tsLog`; kept ONLY with `#tsdebug`, 60 rows, never names, addresses, phones, tokens or payloads) lists ms since load for `interaction`, `script-request`, `script-loaded`/`script-failed`, `render`, `execute`, `interaction-required`, `token`, `expired`, `error <code> <kind>`, `retry`, `stalled`, `final-failure`, `reset`, `submit-start`, `accepted`, `navigate`. script-request -> script-loaded is network/script; render -> execute is widget init; execute -> token is the challenge; submit-start -> accepted is the order request.
 
 **Not verified here:** real Cloudflare behaviour and real low-RAM Android devices. All checks use a fake Turnstile (jsdom and Chromium, including 6x CPU slowdown, which is not a memory test).
+
+## Customer messages: one system (Nov 24 2026)
+
+`say(el, text, tone, link)` in `shared/scripts/notice.js` is the only way storefront scripts show a message; the look is the `[data-tone]` rules in `shared/styles/form.css`.
+
+| tone | meaning | look |
+|---|---|---|
+| `success` | completed | green tint, deep green text, check marker |
+| `warning` | customer should pay attention / act | amber tint, deep amber text, "!" marker |
+| `error` | failed, or the information is invalid | red tint, deep red text, cross marker |
+| `info` | neutral guidance | blue tint, deep blue text, "i" marker |
+| `loading` | in progress | neutral tint and the existing leaf wheel (same icon as the order button); the words say what is happening |
+
+- Aliases: `ok` = success, `alert` = error, `wait` = loading. A missing/unknown tone is `error`.
+- Text is set with `textContent`; a `link` ({href, label}) becomes a real anchor only for an https URL. Empty text removes both text and tone, and a message exists only while `data-tone` is set, so nothing empty is visible or takes space.
+- Contrast of the five text colours on their tint over the page background is 6.5:1 or better (AA needs 4.5:1); the marker means colour is never the only signal. The wheel stops under `prefers-reduced-motion`.
+- Screen readers: the element supplies `role="status"` and `aria-atomic`; only `error` sets `aria-live="assertive"`, everything else is polite.
+- The retry banner and late-delivery warning share the warning look and keep their own layout; field errors use the error text colour and stay compact next to the field.
