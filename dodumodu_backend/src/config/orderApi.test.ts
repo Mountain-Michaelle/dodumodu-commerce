@@ -59,10 +59,10 @@ test("injection: unset leaves the page byte-for-byte alone; set adds exactly one
   assert.equal(injectOrderApi(html, null), html);
   const api = resolveOrderApi({ ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh" });
   const once = injectOrderApi(html, api);
-  assert.equal((once.match(/name="order-api"/g) ?? []).length, 1);
-  assert.match(once, /<head><meta name="order-api" content="\/rfdgttddj_fggfghhjh">/);
+  assert.equal((once.match(/name="rt"/g) ?? []).length, 1);
+  assert.match(once, /<head><meta name="rt" content="\/rfdgttddj_fggfghhjh">/);
   const rotated = injectOrderApi(once, resolveOrderApi({ ORDER_PUBLIC_API: "another_address_9" }));
-  assert.equal((rotated.match(/name="order-api"/g) ?? []).length, 1);
+  assert.equal((rotated.match(/name="rt"/g) ?? []).length, 1);
   assert.match(rotated, /content="\/another_address_9"/);
 });
 

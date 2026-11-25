@@ -11,8 +11,8 @@ export async function getPageData(slug) {
   return res.json();
 }
 
-// The order address is written into the page by the Worker (ORDER_PUBLIC_API) as <meta name="order-api">. Absent = the default.
-const orderPath = () => document.querySelector('meta[name="order-api"]')?.content || "/create-order";
+// The order address is written into the page by the Worker (ORDER_PUBLIC_API) as <meta name="rt">. Absent = the default.
+const orderPath = () => document.querySelector('meta[name="rt"]')?.content || "/create-order";
 
 export async function createOrder(payload, idempotencyKey) {
   const res = await fetch(`${API_BASE}${orderPath()}`, {

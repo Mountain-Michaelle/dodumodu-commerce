@@ -433,7 +433,7 @@ const refusal = (extra = {}) => ({ ok: false, status: 429, headers: { get: (k) =
 console.log("PASS  failures: refusal final + real link + no markup; 429/503/network retried with the same key, bounded, Retry-After respected; validation final");
 
 
-// 6. the order address: the page posts to <meta name="order-api"> when the Worker wrote one, and to /create-order when it did not
+// 6. the order address: the page posts to <meta name="rt"> when the Worker wrote one, and to /create-order when it did not
 {
   const plain = await boot();
   fill(plain.doc); submit(plain.doc); await sleep(80);
@@ -441,7 +441,7 @@ console.log("PASS  failures: refusal final + real link + no markup; 429/503/netw
   assert.match(plain.window.__orderUrls[0], /\/create-order$/, "no meta: the default address");
   plain.window.close();
 
-  const hidden = await boot({ mutate(w, d) { d.head.insertAdjacentHTML("afterbegin", '<meta name="order-api" content="/rfdgttddj_fggfghhjh">'); } });
+  const hidden = await boot({ mutate(w, d) { d.head.insertAdjacentHTML("afterbegin", '<meta name="rt" content="/rfdgttddj_fggfghhjh">'); } });
   fill(hidden.doc); submit(hidden.doc); await sleep(80);
   assert.equal(hidden.posts.length, 1);
   assert.match(hidden.window.__orderUrls[0], /\/rfdgttddj_fggfghhjh$/, "meta present: the configured address");

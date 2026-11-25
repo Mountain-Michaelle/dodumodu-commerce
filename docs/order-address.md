@@ -13,7 +13,7 @@ ORDER_PUBLIC_API = "rfdgttddj_fggfghhjh"      # wrangler.toml [vars], or a Worke
 
 ## How it is wired
 1. `src/config/orderApi.ts` resolves and validates the value (same idea as `ADMIN_BASE_PATH`, `src/config/adminBase.ts`).
-2. The Worker writes the active address into every storefront page it serves (`/` and product pages) as `<meta name="order-api" content="/...">`.
+2. The Worker writes the active address into every storefront page it serves (`/` and product pages) as `<meta name="rt" content="/...">`.
    A meta tag, not a script: the pages' CSP allows inline scripts only by hash. The page ETag changes with the value, so cached copies are revalidated.
 3. `apiClient.js` posts to that address, or to `/create-order` if the page has no meta.
 4. `routes/orders.ts` serves the configured address(es) only; `/create-order` becomes a generic 404 unless listed. Other POST routes are not shadowed.

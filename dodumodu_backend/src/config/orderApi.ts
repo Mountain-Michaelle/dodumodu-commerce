@@ -86,13 +86,13 @@ export function checkOrderOrigin(
 }
 
 /**
- * Adds the address to a storefront page as <meta name="order-api">. A meta tag, not a script: the pages' CSP only allows inline
+ * Adds the address to a storefront page as <meta name="rt">. A meta tag, not a script: the pages' CSP only allows inline
  * scripts by hash, and a runtime-written script would be refused. With no configured address the HTML is returned untouched.
  */
 export function injectOrderApi(html: string, api: OrderApi): string {
   if (!api) return html;
-  const tag = `<meta name="order-api" content="${api.active}">`;
-  const bare = html.replace(/<meta name="order-api" content="[^"]*">/g, "");
+  const tag = `<meta name="rt" content="${api.active}">`;
+  const bare = html.replace(/<meta name="rt" content="[^"]*">/g, "");
   return /<head[^>]*>/i.test(bare) ? bare.replace(/<head[^>]*>/i, (m) => `${m}${tag}`) : bare;
 }
 

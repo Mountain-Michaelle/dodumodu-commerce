@@ -43,7 +43,7 @@ test("ORDER_PUBLIC_API: unset leaves page and ETag untouched; set adds the addre
   assert.equal(await plain.text(), withHead["glow-serum"].html);
   const set = await a.request("/glow-serum/", {}, { ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh" });
   const body = await set.text();
-  assert.match(body, /<head><meta name="order-api" content="\/rfdgttddj_fggfghhjh">/);
+  assert.match(body, /<head><meta name="rt" content="\/rfdgttddj_fggfghhjh">/);
   const tag = set.headers.get("etag")!;
   assert.notEqual(tag, '"e1"');
   assert.equal((await a.request("/glow-serum/", { headers: { "If-None-Match": '"e1"' } }, { ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh" })).status, 200, "the old copy is not revalidated as current");
