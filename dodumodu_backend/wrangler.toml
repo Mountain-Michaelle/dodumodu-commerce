@@ -59,6 +59,13 @@ MAX_ORDER_QUANTITY = "20"
 ALLOWED_ORIGINS = "https://your-worker.workers.dev,https://your-custom-domain.com"
 OPAY_BASE_URL = "https://sandboxapi.opaycheckout.com"
 
+# OPTIONAL - hide the order endpoint. One opaque segment of 8-80 characters (A-Z a-z 0-9 _ - ~). Comma-separated: the first is the
+# address pages are given; the rest are still accepted so pages cached before a change keep working ("create-order" may be listed
+# to keep the old address alive while rotating). Unset = "/create-order", unchanged. Setting it also requires a recognised Origin
+# on order requests (ORDER_ORIGIN_CHECK = "report" logs instead of refusing, for a safe first rollout). See docs/order-address.md.
+# ORDER_PUBLIC_API = "rfdgttddj_fggfghhjh"
+# ORDER_ORIGIN_CHECK = "report"
+
 # =============================================================================
 # SECRETS - NEVER put a value for these in this file (not even a placeholder).
 # Set each one with:  wrangler secret put <NAME>

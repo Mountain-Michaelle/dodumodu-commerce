@@ -32,7 +32,7 @@ async function boot({ mutate, respond } = {}) {
   const posts = [];
   window.fetch = async (url, o) => {
     if (String(url).includes("/page-data/")) return { ok: true, json: async () => DATA };
-    if (String(url).includes("/create-order")) { const body = JSON.parse(o.body); posts.push(body); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
+    if (String(url).includes("/create-order") || String(url).includes("rfdgttddj_fggfghhjh")) { const body = JSON.parse(o.body); posts.push(body); (window.__orderUrls ??= []).push(String(url)); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
     throw new Error(`unexpected fetch ${url}`);
   };
   window.requestIdleCallback = (fn) => fn();
@@ -432,3 +432,20 @@ const refusal = (extra = {}) => ({ ok: false, status: 429, headers: { get: (k) =
 }
 console.log("PASS  failures: refusal final + real link + no markup; 429/503/network retried with the same key, bounded, Retry-After respected; validation final");
 
+
+// 6. the order address: the page posts to <meta name="order-api"> when the Worker wrote one, and to /create-order when it did not
+{
+  const plain = await boot();
+  fill(plain.doc); submit(plain.doc); await sleep(80);
+  assert.equal(plain.posts.length, 1);
+  assert.match(plain.window.__orderUrls[0], /\/create-order$/, "no meta: the default address");
+  plain.window.close();
+
+  const hidden = await boot({ mutate(w, d) { d.head.insertAdjacentHTML("afterbegin", '<meta name="order-api" content="/rfdgttddj_fggfghhjh">'); } });
+  fill(hidden.doc); submit(hidden.doc); await sleep(80);
+  assert.equal(hidden.posts.length, 1);
+  assert.match(hidden.window.__orderUrls[0], /\/rfdgttddj_fggfghhjh$/, "meta present: the configured address");
+  assert.ok(!/create-order/.test(hidden.window.__orderUrls[0]), "the word create-order is not sent");
+  hidden.window.close();
+}
+console.log("PASS  order address: default /create-order without the meta; the configured address with it");
