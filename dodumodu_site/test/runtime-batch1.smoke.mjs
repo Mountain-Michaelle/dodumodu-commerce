@@ -175,16 +175,17 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   t.window.close();
 }
 
-// 3b. token acquisition throws (bot check configured, its script cannot even be requested)
+// 3b. the optional check cannot even request its script: the order is unaffected (one tokenless request, nothing thrown into the submit)
 {
   const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; } });
   const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
-  t.doc.head.appendChild = () => { throw new Error("token boom"); };
-  submit(t.doc); await sleep(100);
-  expectRecovered("token", t, 0);
-  assert.ok(t.warnings.some((w) => /critical submit: token boom/.test(w)));
+  t.doc.head.appendChild = () => { throw new Error("script boom"); };
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "the order is sent regardless of the check");
+  assert.equal(t.posts[0].turnstileToken, "", "...without a token");
+  assert.deepEqual(t.warnings.filter((w) => /critical/.test(w)), [], "nothing critical was reported");
   t.window.close();
 }
 
@@ -220,131 +221,214 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
 }
 console.log("PASS  submission: unexpected exceptions (payload, token, response, manual retry) restore the UI, keep the key, never duplicate");
 
-/* ---------- 4. RECORD QUIETLY, THEN VERIFY: an early tap stores the order at once, the token upgrades the SAME order ---------- */
+/* ---------- 4. The order never waits for the optional human check ---------- */
 async function withCheck(opts = {}) {
   const t = await boot({
     ...opts,
     mutate(w, d) {
       d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
       w.__cfgs = [];
-      w.turnstile = { ready() {}, execute() { w.__executes = (w.__executes || 0) + 1; }, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
-      const st = w.setTimeout.bind(w);
-      w.setTimeout = (fn, ms, ...a) => st(fn, ms >= 40000 ? 700 : ms, ...a); // the 45s human-check wait, compressed for the test
+      w.turnstile = { execute() { w.__executes = (w.__executes || 0) + 1; }, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() { w.__removed = (w.__removed || 0) + 1; }, reset() { w.__resets = (w.__resets || 0) + 1; } };
     },
   });
   const status = () => t.doc.querySelector(".form-status").textContent;
   const button = t.doc.querySelector(".submit-button");
   const solve = (token) => t.window.__cfgs.at(-1).callback(token);
-  return { ...t, status, button, solve };
+  const last = () => { try { return JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")); } catch { return null; } };
+  return { ...t, status, button, solve, last };
 }
 
-// 4a. tap before the check is done: told to wait (never told it is recorded); one tokenless post under the key, then the same key with the token
+// 4a. a fresh token is already in the form: it goes out with the order, straight away
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(50);
-  assert.match(t.status(), /completing the human verification/i, "the customer is told to wait for the human check");
-  assert.equal(t.posts.length, 1, "the order is stored quietly while the check runs");
-  assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server flags it unverified)");
-  assert.doesNotMatch(t.status(), /recorded|received|thank/i, "the customer is never shown that it is stored");
-  assert.equal(t.button.disabled, true, "the button shows it is working (no second tap needed)");
-  t.solve("tok-verified"); await sleep(250);
-  assert.equal(t.posts.length, 2, "the token send follows once the check is done");
-  assert.equal(t.posts[1].turnstileToken, "tok-verified", "...carrying the token");
-  assert.equal(t.posts[1].idempotencyKey, t.posts[0].idempotencyKey, "...for the SAME order (same key), so the server upgrades it, never duplicates it");
-  assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "and the customer proceeds to the thank-you page");
-  assert.equal(t.doc.querySelector("[name='customerName']").value, "", "the form is cleared only after the order is in");
-  t.window.close();
-}
-
-// 4b. the check does not finish: order stays stored, customer told to retry, details kept, every post shares one key
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900); // the (compressed) wait runs out with no token
-  assert.equal(t.posts.length, 1, "the order was stored quietly and nothing else was sent");
-  assert.equal(t.posts[0].turnstileToken, "");
-  assert.match(t.status(), /has not finished yet/i, "the customer is told, and what to do (honest: still trying, never a hard failure)");
-  assert.equal(t.button.disabled, false, "the button is live again");
-  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
-  const key1 = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(30);
-  t.solve("tok-second"); await sleep(250);
-  assert.ok(t.posts.every((x) => x.idempotencyKey === key1), "every send is under the key chosen at the first tap: a reload or repeat can never make a second order");
-  assert.equal(t.posts.at(-1).turnstileToken, "tok-second", "the retry ends with the verified send");
-  t.window.close();
-}
-
-// 4b2. the wait gave up, then the SAME widget delivers its token: the parked order completes by itself under the same key
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900);
-  assert.match(t.status(), /has not finished yet/i);
-  const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
-  assert.equal(t.window.__cfgs.length, 1, "the working solve was not torn down and rebuilt just because the wait ended");
-  t.solve("tok-late"); await sleep(300);
-  assert.equal(t.posts.length, 2, "the late token sends the parked order");
-  assert.equal(t.posts[1].turnstileToken, "tok-late");
-  assert.equal(t.posts[1].idempotencyKey, key, "...as the SAME order");
-  assert.ok(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, "and the customer proceeds to the thank-you page without tapping again");
-  t.window.close();
-}
-
-// 4b3. a late token must NOT send an order the customer has since edited
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900);
-  t.doc.querySelector("[name='customerName']").value = "Someone Else";
-  t.solve("tok-late"); await sleep(300);
-  assert.equal(t.posts.length, 1, "an edited form is left for the customer to resubmit");
-  t.window.close();
-}
-
-// 4b4. the message never says the check failed while a token is in the form
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(50);
-  t.solve("tok-now"); await sleep(250);
-  assert.doesNotMatch(t.status(), /not finished|failed/i);
-  t.window.close();
-}
-
-// 4c. a token that is already there: no waiting at all
-{
-  const t = await withCheck();
-  fill(t.doc);
-  await sleep(1500); // typing paused: the check starts quietly in the background, as on a real visit
-  t.window.__turnstileLoaded?.(); await sleep(1100); // not urgent: drawn after the usual gap
+  await sleep(1500); // typing paused
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "the widget was drawn once, after the script loaded");
   t.solve("tok-early"); await sleep(30);
   submit(t.doc); await sleep(150);
   assert.equal(t.posts.length, 1, "with a fresh token in hand the order goes straight out");
   assert.equal(t.posts[0].turnstileToken, "tok-early");
+  assert.ok(t.last()?.reference, "and the customer is on their way to the thank-you page");
   t.window.close();
 }
 
-// 4d. the site key itself is wrong (nobody can ever pass): taking no orders at all would be worse; the order goes through
-//     without a token and the server stores it flagged as unverified
+// 4b. NO token yet: the order is sent at once without one, accepted, and the customer proceeds immediately (no waiting, no message about verification)
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(30);
-  t.window.__cfgs.at(-1)["error-callback"]("110200"); await sleep(250);
-  assert.ok(t.posts.length >= 1 && t.posts.every((x) => x.turnstileToken === ""), "a misconfigured check does not take down ordering");
-  assert.equal(new Set(t.posts.map((x) => x.idempotencyKey)).size, 1, "all under one key");
-  assert.ok(t.warnings.some((w) => /human check is not set up/.test(w)), "and the owner can see why in the console");
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "exactly one request");
+  assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
+  assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
+  assert.doesNotMatch(t.status(), /verif|human check/i, "the customer is never told to wait for, or tap, a check");
   t.window.close();
 }
-console.log("PASS  record-quietly-then-verify: stored at once, upgraded with the token under one key, no duplicate on retry");
+
+// 4c. a token that arrives AFTER the order was accepted can never send anything
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1);
+  t.solve("tok-late"); await sleep(300);
+  assert.equal(t.posts.length, 1, "a late token does not send a second order, and does not replay the first");
+  submit(t.doc); await sleep(100);
+  assert.equal(t.posts.length, 1, "the page is leaving: another tap sends nothing");
+  t.window.close();
+}
+
+// 4d. the server rejects the order: no false thank-you, details kept, token spent so a fresh one is needed, same-key rules unchanged
+{
+  const t = await withCheck({ respond: () => ({ ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) }) });
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  t.solve("tok-a"); await sleep(30);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "one request, no retry of a real rejection");
+  assert.equal(t.last(), null, "no thank-you for an order the server refused");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
+  assert.equal(t.doc.querySelector('input[name="turnstileToken"]').value, "", "the spent token is dropped");
+  assert.equal(t.button.disabled, false);
+  t.window.close();
+}
+
+// 4e. double submit (two taps / Enter twice) sends one order
+{
+  const t = await withCheck({ respond: async (n) => { await sleep(80); return { ok: true, status: 200, json: async () => OK }; } });
+  fill(t.doc);
+  submit(t.doc); submit(t.doc); submit(t.doc); await sleep(300);
+  assert.equal(t.posts.length, 1, "duplicate submissions are ignored while one is in flight");
+  t.window.close();
+}
+
+// 4f. the network drops: the SAME idempotency key (and the same payload) is retried, never a new key
+{
+  const t = await withCheck({ respond: (n) => (n <= 2 ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3);
+  assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1, "every network retry carried the same key");
+  assert.ok(t.last()?.reference);
+  t.window.close();
+}
+
+// 4g. a misconfigured site key (permanent) never blocks ordering and is not retried
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  const before = t.window.__cfgs.length;
+  assert.equal(t.window.__cfgs.at(-1)["error-callback"]("110200"), true);
+  await sleep(100);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.window.__cfgs.length, before, "a permanent error is never rebuilt or retried");
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].turnstileToken, "");
+  t.window.close();
+}
+console.log("PASS  checkout: one request, fresh token or none, accepted order proceeds at once, late token inert, rejection never thanks, same key on retries");
+
+/* ---------- 5. Refusals are final, transient failures are retried with the same key, messages tell the truth ---------- */
+const stat = (t) => t.doc.querySelector(".form-status");
+const refusal = (extra = {}) => ({ ok: false, status: 429, headers: { get: (k) => (k === "Retry-After" ? "300" : null) }, json: async () => ({ error: "ORDER_NOT_ACCEPTED", message: "We are not able to accept another order from you right now. Please try again in a few minutes.", retryAfterSeconds: 300, contactUrl: "https://wa.me/2348000000000", ...extra }) });
+
+// 5a. an intentional admission refusal: ONE request, the server's own words, the wait in plain language, a real https link, details kept
+{
+  const t = await boot({ respond: () => refusal() });
+  fill(t.doc);
+  submit(t.doc); await sleep(400);
+  assert.equal(t.posts.length, 1, "an intentional refusal is never retried");
+  const s = stat(t);
+  assert.match(s.textContent, /not able to accept another order/, "the server's own message");
+  assert.doesNotMatch(s.textContent, /ORDER_NOT_ACCEPTED/, "never the raw code");
+  assert.match(s.textContent, /wait about 5 minutes/, "the wait, in words");
+  assert.equal(s.dataset.tone, "warning");
+  assert.equal(s.getAttribute("aria-live"), "polite");
+  const a = s.querySelector("a");
+  assert.equal(a.href, "https://wa.me/2348000000000");
+  assert.equal(a.rel, "noopener noreferrer");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "false", "no automatic-retry banner for a refusal");
+  assert.equal(t.doc.querySelector(".submit-button").disabled, false);
+  t.window.close();
+}
+// 5b. a contact link that is not https (or HTML in the message) is never turned into markup
+{
+  const t = await boot({ respond: () => refusal({ contactUrl: "javascript:alert(1)", message: "<img src=x onerror=alert(1)> Sorry." }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(300);
+  const s = stat(t);
+  assert.equal(s.querySelector("a"), null, "no link for a non-https URL");
+  assert.equal(s.querySelector("img"), null, "the message is text, never HTML");
+  assert.match(s.textContent, /<img/);
+  t.window.close();
+}
+// 5c. a transient 429 (plain rate limit, short Retry-After) is retried with the same key; 503 likewise; both end in the retry banner
+{
+  const t = await boot({ respond: (n) => (n === 1 ? { ok: false, status: 429, headers: { get: () => "1" }, json: async () => ({ error: "Too many requests" }) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  const t0 = Date.now();
+  submit(t.doc); await sleep(2500);
+  assert.equal(t.posts.length, 2);
+  assert.ok(Date.now() - t0 >= 1000, "Retry-After was respected");
+  assert.equal(t.posts[0].idempotencyKey, t.posts[1].idempotencyKey, "same key");
+  t.window.close();
+}
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 503, json: async () => ({ error: "Service unavailable" }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3, "bounded: three tries");
+  assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1);
+  assert.equal(stat(t).textContent, "Our service is busy right now.", "says only what is known");
+  assert.equal(stat(t).dataset.tone, "warning");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "true");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi");
+  t.window.close();
+}
+// 5d. the network itself fails: bounded retries, honest message; a long Retry-After is not waited out
+{
+  const t = await boot({ respond: () => { throw new TypeError("Failed to fetch"); } });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3);
+  assert.equal(stat(t).textContent, "We could not reach the server.");
+  t.window.close();
+}
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 429, headers: { get: () => "120" }, json: async () => ({ error: "Slow down" }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(500);
+  assert.equal(t.posts.length, 1, "a 2-minute wait is not waited out automatically");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "true");
+  t.window.close();
+}
+// 5e. a terminal validation rejection: one request, field error, plain message, no banner
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 400, json: async () => ({ error: "Invalid request", fields: { phone: ["Enter a valid Nigerian phone number"] } }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(300);
+  assert.equal(t.posts.length, 1);
+  assert.equal(stat(t).dataset.tone, "error");
+  assert.equal(stat(t).getAttribute("aria-live"), "assertive");
+  assert.match(stat(t).textContent, /check the highlighted field/i);
+  assert.match(t.doc.querySelector('[data-field="phone"] .field-error').textContent, /valid Nigerian phone/);
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "false");
+  t.window.close();
+}
+// 5f. the checkout's own messages: loading while in flight, success after a lost-response recovery
+{
+  const t = await boot({ respond: async () => { await sleep(150); return { ok: true, status: 200, json: async () => OK }; } });
+  fill(t.doc);
+  submit(t.doc); await sleep(40);
+  assert.equal(stat(t).dataset.tone, "loading");
+  assert.equal(stat(t).textContent, "Placing your order...");
+  t.window.close();
+}
+console.log("PASS  failures: refusal final + real link + no markup; 429/503/network retried with the same key, bounded, Retry-After respected; validation final");
+

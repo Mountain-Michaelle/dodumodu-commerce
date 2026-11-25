@@ -49,16 +49,18 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
    - `iframe-added` (`sandbox`, `parent`) and `resource` records for the font URL and challenge frames.
 3. Repeat in a Guest/Incognito window with extensions off. If the problem disappears, an extension is involved.
 
-## Order submit: record quietly, then verify (current behaviour)
+## Order submit (current behaviour, Nov 24 2026): one request, no waiting for the human check
 
-- Token already there (normal): one order is sent with it, verified, then the thank-you page.
-- Token not there yet: the order is stored at once, without a token, under the tab's idempotency key, while the human check is started urgently. The customer only sees "Please wait: completing the human verification. If a box appears below, tap it." and is never told the order is stored.
-- When the token arrives, the SAME order is sent again with it; the server upgrades it to verified; thank-you page.
-- If the check does not finish in 45 s: "The human verification did not finish… tap Place order to try again". The order is already stored (flagged unverified); details stay in the form; a retry reuses the key and upgrades it.
-- Duplicates: one key per tab (sessionStorage), AND the server treats an identical order (same address, product, package, quantity, payment method, phone, name) arriving within 120 s as the same order, even from a new tab or after a reload. After 120 s a repeat is a genuine new order. No recorded address means no merging. Limit: two identical requests landing in the same instant with different keys can still race.
+- Place order validates (form, payment method, COD eligibility), takes the tab's idempotency key, collects the payload once, and sends ONE request: with a fresh, unused token if the check already produced one, without otherwise.
+- The customer goes to the thank-you page as soon as the server accepts the order. Nothing waits for the optional check; there is no verification message, no quiet pre-record, no second send to attach a late token. A token arriving after acceptance is ignored (the page is leaving; `leaving` blocks any further submit).
+- Server classification is unchanged and internal only: token verified by Siteverify -> `verified`; no token -> `missing`; bad/expired token -> `failed`/`unverified`; check off -> `off`. An order is never marked verified just because it was accepted.
+- Failures (apiClient keeps the server's status, code, message, fields, Retry-After and contactUrl on the error):
+  - network drop, 503, or a plain 429: retried up to 3 times with the SAME payload and key; a server `Retry-After` is respected, and one longer than 10 s is not waited out (the customer sees the Retry banner). Final message says only what is known: "We could not reach the server." / "Our service is busy right now."
+  - an intentional refusal (`ORDER_NOT_ACCEPTED`, HTTP 429/403): never retried. Shows the server's own sentence as a warning, plus "Please wait about N minutes." if it gave a wait, plus a real link when `contactUrl` is https. The raw code is never shown.
+  - validation or any other answer (400 ...): final; message (or "check the highlighted field"), field errors, details kept, spent token dropped, never a thank-you.
+  - Manual Retry re-sends the SAME order (same key) with a fresh token if there is one.
+- Duplicates: one key per tab (sessionStorage), the in-flight guard (`busy`/`leaving`), AND the server treats an identical order arriving within 120 s as the same order. After 120 s a repeat is a genuine new order.
 - Every order stores the exact IP; the admin order modal shows it under "IP address".
-- Turnstile restarts itself at most once after expiry (`AUTO_RESTARTS = 1`).
-- Config error (bad site key): the order goes without a token, flagged unverified.
 - The server stays fail-open for scripted callers; enforcing tokens is a separate decision.
 
 ## Human check: the "stuck, blank box" loop, and the typing hang (fixed)
@@ -75,50 +77,35 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 - the heavy widget is drawn only when every required field is valid and the customer is out of the text fields (or still for 2.5 s), or when Place order is tapped (the order is already stored, see above).
 - Not measured on a real phone from here: record a session with `docs/storefront-diagnose.js` (long tasks, heap, lifecycle) and compare.
 
-## Human check: scheduling, lifecycle and what the customer sees (Nov 2026)
+## Human check: lifecycle (Nov 24 2026, replaces the earlier scheduling/staging/restart notes)
 
-**Scheduling (one rule, `later`/`tick` in `turnstile.js`).** Cloudflare's small script is injected in the first idle moment after the
-first form interaction (low priority, no extra waiting). Drawing the widget, the heavy part, waits until the form is complete and the
-customer is not mid-keystroke (1.2 s pause inside a text field, immediately once they leave it). An incomplete form parks the step with
-no timer; the next field event looks again. Place order runs everything at once. No per-keystroke timers, no polling.
+1. Page load, scroll, view: nothing. No request, timer, observer or listener but four passive form listeners.
+2. First focus/typing/change in the order form: `api.js?render=explicit&onload=__turnstileLoaded` is appended at once (no idle-callback delay, normal priority) - exactly once. `turnstile.ready()` is not used.
+3. When the script reports loaded, at the first pause in typing the widget is rendered with `execution:"execute"` (frame loads, challenge does not run) if the form is incomplete, or running if it is already valid. At the next pause with a valid form it is executed once on the same widget. This staging is an UNMEASURED bet (rendering an iframe is not free on a low-memory phone); the trace separates the stages.
+4. Token: stored in the form; the widget is removed right after Cloudflare's callback returns (after 1.5 s if a box was shown). A fresh token (under 4.5 min) is reused and sent with the order; an expired/spent one never is. A new cycle starts only at the next interaction when a new token is needed.
+5. Errors go through ONE table, `classifyTurnstileError()`: config 110100/110110/110200/400020/400021/400070 (never retried), clock 200100 (never retried), transient 110600/110620/200500/300xxx/600xxx and unknown codes (Cloudflare's `retry:"auto"` retries; we never reset/rebuild a progressing challenge). Bounds: 6 errors per cycle, 4 widgets per visit, 6 script requests per visit. After a bounded failure the customer's next interaction may start one fresh cycle. The customer is told nothing: the order does not depend on it. When Cloudflare needs a tap its own box is shown normally and never reset.
+6. No watchdog resets anything: a slow challenge is left alone and the trace timestamps (execute, no token) show it. Every callback carries its widget's generation and is ignored once that widget was removed or replaced, so a late token/error/expiry cannot touch a newer widget. `disposeTurnstile()` (order accepted, page leaving) cancels the scheduler, script-retry and removal timers, frees the frame and makes a late api.js `onload` do nothing; `resetTurnstile()` (a failed order that may retry, or a page restored from bfcache) re-enables a fresh cycle. Focus: handed back once, never against a tap, Tab or a different field the customer chose.
+7. Removed: AUTO_RESTARTS, MAX_WAITING_RETRIES, WAKE_GAP_MS, MAX_WAKE_DRAWS, STALL_MS, the stall watchdog, BOX_PATIENCE_MS, FRESH_SOLVE_MS, RESTART_AFTER_ERROR_MS, `retry:"never"`, custom resets, the 120 s verification wait. Kept as bounds: MAX_AUTO_ERRORS, MAX_DRAWS, MAX_SCRIPT_TRIES.
+8. `<link rel="preconnect" href="https://challenges.cloudflare.com">` is added by the Worker only to pages whose bot check is on (and removed when it is off); the CSP already allowed the origin and is not broadened. It warms DNS+TLS; it does not make the check instant.
 
-**Lifecycle.** The widget is always `interaction-only`. Errors, timeouts and stalled solves restart it quietly and a bounded number of
-times; no box pops up and no "failed" wording appears while something is loading or verified. A box is forced visible only on the
-customer's own retry (tapping Place order again after a whole round did not finish). After a token, a tap box stays 1.5 s (so the
-check mark is seen), then the frame is removed. A wait is 120 s (180 s with a tap box up), not a 45 s failure; after 15 s the message
-says it is slow, after the cap it says "has not finished yet", keeps the working solve alive, and a token that arrives later
-completes the same order (same idempotency key) automatically, unless the customer edited the form meanwhile.
+**Measure on the phone:** open the product page with `#tsdebug`. The trail (also `window.__tsLog`; kept ONLY with `#tsdebug`, 60 rows, never names, addresses, phones, tokens or payloads) lists ms since load for `interaction`, `script-request`, `script-loaded`/`script-failed`, `render`, `execute`, `interaction-required`, `token`, `expired`, `error <code> <kind>`, `retry`, `stalled`, `final-failure`, `reset`, `submit-start`, `accepted`, `navigate`. script-request -> script-loaded is network/script; render -> execute is widget init; execute -> token is the challenge; submit-start -> accepted is the order request.
 
-**Server.** The order is stored and answered first; Siteverify, review labels, risk flags and abuse counters run in the background
-(`waitUntil`). `bot_check` is written with a guard (`setBotCheckIf`) so a late result never overwrites a more authoritative state.
+**Not verified here:** real Cloudflare behaviour and real low-RAM Android devices. All checks use a fake Turnstile (jsdom and Chromium, including 6x CPU slowdown, which is not a memory test).
 
-**Not verified here:** real Cloudflare behaviour and real low-RAM Android devices. All checks use a fake Turnstile in real Chromium
-(including 6x CPU slowdown, which is not a memory test). Measure on the actual phone.
+## Customer messages: one system (Nov 24 2026)
 
-## Staged start of the human check (Nov 23, after Android testing)
+`say(el, text, tone, link)` in `shared/scripts/notice.js` is the only way storefront scripts show a message; the look is the `[data-tone]` rules in `shared/styles/form.css`.
 
-Reported: on a low-end Android the check only seemed to start at Place order, was very slow, failed, and needed 3 tries.
-Cause: the whole challenge (load Cloudflare's frame, fetch its page, solve) started only once the form was complete, i.e. just before the tap;
-and after one automatic retry the check went quiet, so each further error cost the customer a manual try.
+| tone | meaning | look |
+|---|---|---|
+| `success` | completed | green tint, deep green text, check marker |
+| `warning` | customer should pay attention / act | amber tint, deep amber text, "!" marker |
+| `error` | failed, or the information is invalid | red tint, deep red text, cross marker |
+| `info` | neutral guidance | blue tint, deep blue text, "i" marker |
+| `loading` | in progress | neutral tint and the existing leaf wheel (same icon as the order button); the words say what is happening |
 
-Cloudflare's own guidance (developers.cloudflare.com/turnstile/get-started/client-side-rendering): load the script as early as possible so
-verification finishes before the visitor acts; `execution: "execute"` renders the widget WITHOUT running the challenge, `turnstile.execute()`
-runs it later; error codes `110600`/`110620` (timeouts), `200500` (frame did not load), `300*`/`600*` are retryable.
-
-What happens now:
-1. First interaction with the form: the small script is requested at the first idle moment (unchanged).
-2. After the first pause in typing (never between keystrokes) the widget is only LOADED (`execution: "execute"`): Cloudflare's frame and challenge page
-   download and parse while the customer keeps filling in the form. The challenge is NOT running, so no solve CPU work competes with typing.
-3. When the form is complete and quiet the challenge starts on the SAME widget (`turnstile.execute`). Place order starts it at once if it has not started.
-4. A customer who is waiting (Place order pressed) gets up to 6 automatic restarts with growing pauses on timeout/frame errors; with nobody waiting there is
-   still only one quiet retry (no battery burn). Every third restart rebuilds the frame from a clean container.
-5. The message when it takes long no longer blames the connection ("Still verifying. This can take a little longer on some phones...").
-
-Measure on the phone: open the product page with `#tsdebug` at the end of the URL (e.g. `/serum-two#tsdebug`). A small grey log under the Place order
-button lists milliseconds since page load for `script-request`, `script-loaded`, `render (staged|running)`, `execute`, `token`, `error <code>`, `reset`,
-`timeout`. Send a screenshot after a slow attempt: it separates "network/page load" (script-request -> render) from "solve" (execute -> token), which is
-the one thing the sandbox cannot show. `window.__tsLog` holds the same data without the overlay.
-
-Unverified: that Cloudflare's widget fetches its heavy resources at render time rather than at execute (the docs say only "renders the widget without
-running the challenge"). If the log shows most time between `execute` and `token`, staging cannot help further and the next lever is to complete
-the order without waiting (the server already stores it as unverified and flags it) - a policy decision for the owner.
+- Aliases: `ok` = success, `alert` = error, `wait` = loading. A missing/unknown tone is `error`.
+- Text is set with `textContent`; a `link` ({href, label}) becomes a real anchor only for an https URL. Empty text removes both text and tone, and a message exists only while `data-tone` is set, so nothing empty is visible or takes space.
+- Contrast of the five text colours on their tint over the page background is 6.5:1 or better (AA needs 4.5:1); the marker means colour is never the only signal. The wheel stops under `prefers-reduced-motion`.
+- Screen readers: the element supplies `role="status"` and `aria-atomic`; only `error` sets `aria-live="assertive"`, everything else is polite.
+- The retry banner and late-delivery warning share the warning look and keep their own layout; field errors use the error text colour and stay compact next to the field.

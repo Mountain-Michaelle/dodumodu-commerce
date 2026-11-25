@@ -252,7 +252,7 @@ body { overflow-anchor: none; }
 .cf-turnstile[data-ready="true"] + .cf-hint { display: block; }
 
 /* ---- Payment method hint (COD availability, driven by codRules.js) ---- */
-.cod-hint { font-size: 0.78rem; color: var(--color-text-muted); line-height: 1.4; min-height: 1em; }
+.cod-hint { font-size: 0.78rem; color: #1e3a8a; line-height: 1.4; min-height: 1em; }
 .radio-option[data-unavailable="true"] {
   opacity: 0.55;
   cursor: not-allowed;
