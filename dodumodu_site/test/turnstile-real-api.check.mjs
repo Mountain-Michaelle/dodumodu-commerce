@@ -45,25 +45,37 @@ async function page(tag, ready) {
   scripts.length = 0; input.value = ""; host.dataset.ready = "false"; activeEl = null;
   mod.armTurnstile(form, ready);
   const fire = (ev = "input", target) => { for (const fn of listeners[ev] || []) fn({ type: ev, target }); };
-  return { mod, listeners, fire };
+  const pick = (value = "p1") => fire("change", { name: "packageId", value, checked: true, matches: () => true }); // the customer chooses a package
+  return { mod, listeners, fire, pick };
 }
 
 // ---- 1. Nothing at load; the first interaction loads api.js once, at once, the documented way --------------------------------
 {
   const t0 = timerCalls;
   const t = await page("lifecycle");
-  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "the ONLY triggers are focus/input/change on the form");
+  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "four passive form listeners (activity only; only a package change loads)");
   assert.equal(scripts.length, 0, "nothing requested at page load");
   assert.equal(counts(), 0, "no document listener at load");
   assert.equal(timerCalls, t0, "no timer at load");
   await wait(300);
   assert.equal(scripts.length, 0, "and nothing starts by itself as time passes");
-  t.fire("focusin");
-  assert.equal(scripts.length, 1, "the first interaction appends api.js immediately (no idle-callback delay)");
+  // Focus, typing, and changing any other field never load it.
+  const field = { tagName: "INPUT", type: "text", name: "customerName", matches: () => true };
+  for (const ev of ["focusin", "input", "focusout"]) t.fire(ev, field);
+  t.fire("change", field);
+  t.fire("change", { name: "packageId", value: "", checked: false, matches: () => true }); // not a selection
+  t.fire("change", { name: "packageId", value: "p1", checked: false, matches: () => true }); // not a selection
+  t.fire("change", { name: "state", value: "Lagos", checked: true, matches: () => true });
+  await wait(100);
+  assert.equal(scripts.length, 0, "field focus/typing/other changes request nothing");
+  t.pick(); // the first valid package selection
+  assert.equal(scripts.length, 1, "it appends api.js immediately (no idle-callback delay)");
   assert.match(scripts[0].src, /render=explicit&onload=__turnstileLoaded/, "documented explicit loading with the onload callback");
   assert.equal(scripts[0].async, true);
-  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3]);
-  assert.equal(scripts.length, 1, "more interaction never loads it again");
+  assert.equal(scripts[0].fetchPriority, "low", "low priority, set before it is appended");
+  t.pick("p2"); t.pick("p1"); t.pick("p2"); // choosing again, or another package
+  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3], field);
+  assert.equal(scripts.length, 1, "repeated selections and typing never load it again");
   assert.equal(cf.renders, 0, "no widget until the script reports it has loaded");
   window.__turnstileLoaded();
   await wait(20);
@@ -72,13 +84,18 @@ async function page(tag, ready) {
   assert.equal(cf.opts.retry, "auto", "Cloudflare owns retrying");
   assert.equal(cf.opts["refresh-expired"], "manual");
 }
-console.log("PASS  lifecycle: nothing at load; first interaction loads api.js once via onload; widget rendered from the callback");
+t_after: {
+  await wait(30);
+  assert.equal(cf.renders, 1, "choosing packages again while it is live does not draw a second widget");
+}
+console.log("PASS  lifecycle: nothing at load or on focus/typing; the first package selection loads api.js once (low priority, async) via onload; widget rendered from the callback; repeats do nothing");
 
 // ---- 2. Staged render/execute: execute only when the form is valid; typing pauses respected -----------------------------------
 {
   let valid = false;
   const t = await page("staged", () => valid);
   const typing = { tagName: "INPUT", type: "text", matches: () => true };
+  t.pick();
   activeEl = typing;
   t.fire("input", typing);
   window.__turnstileLoaded();
@@ -101,7 +118,7 @@ console.log("PASS  lifecycle: nothing at load; first interaction loads api.js on
 }
 {
   const t = await page("valid-first", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(50);
+  t.pick(); window.__turnstileLoaded(); await wait(50);
   assert.equal(cf.opts.execution, "render", "a valid form is drawn running (nothing to stage)");
   assert.equal(cf.executes, 0);
 }
@@ -110,7 +127,7 @@ console.log("PASS  staged: render at a pause, execute once when the form is vali
 // ---- 3. Token: stored, widget removed after the callback (no race), reused while fresh, never after expiry/spend ---------------
 {
   const t = await page("token", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("tok-1");
   assert.equal(input.value, "tok-1");
   assert.equal(t.mod.freshToken(), "tok-1", "a fresh token is offered");
@@ -134,7 +151,7 @@ console.log("PASS  staged: render at a pause, execute once when the form is vali
 }
 { // a visible box is left up for the customer to see the check mark, and is never removed while the customer is being asked
   const t = await page("box", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts["before-interactive-callback"]();
   assert.equal(host.dataset.ready, "true", "Cloudflare's box is shown normally");
   t.fire("input"); t.fire("change"); await wait(1500);
@@ -164,7 +181,7 @@ console.log("PASS  classification: config / clock / transient / unknown as docum
 // ---- 5. Failures: Cloudflare retries (no custom resets); permanent errors never; bounded; recoverable --------------------------
 {
   const t = await page("errors", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   const first = cf.opts;
   for (let i = 0; i < 6; i++) assert.equal(first["error-callback"]("200500"), false, "a transient error is left to Cloudflare's retry:auto");
   await wait(100);
@@ -178,30 +195,30 @@ console.log("PASS  classification: config / clock / transient / unknown as docum
 }
 {
   const t = await page("permanent", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   assert.equal(cf.opts["error-callback"]("110200"), true);
   assert.equal(cf.removes, 1);
-  for (let i = 0; i < 5; i++) { t.fire("input"); t.fire("focusin"); }
+  for (let i = 0; i < 5; i++) { t.fire("input"); t.pick(); }
   await wait(100);
   assert.equal(cf.renders, 1, "a permanent configuration error is never retried, however much the customer types");
   assert.equal(t.mod.freshToken(), "");
 }
 {
   const t = await page("clock", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts["error-callback"]("200100");
   t.fire("input"); await wait(50);
   assert.equal(cf.renders, 1, "a wrong clock is not retried either");
 }
 { // widget cap: no rebuild loop however often it fails and the customer returns
   const t = await page("cap", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   for (let i = 0; i < 12; i++) { for (let e = 0; e < 7; e++) cf.opts?.["error-callback"]?.("300030"); t.fire("input"); await wait(30); }
   assert.ok(cf.renders <= 4, `at most 4 widgets in one visit (saw ${cf.renders})`);
 }
 { // the unsupported browser
   const t = await page("unsupported", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts["unsupported-callback"](); t.fire("input"); await wait(50);
   assert.equal(cf.renders, 1);
 }
@@ -211,6 +228,7 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
 {
   const t = await page("slow", () => false);
   const typing = { tagName: "INPUT", type: "text", matches: () => true };
+  t.pick();
   t.fire("focusin", typing);
   for (let i = 0; i < 30; i++) { activeEl = typing; t.fire("input", typing); await wait(10); } // typing while the script is still downloading
   assert.equal(scripts.length, 1, "typing while api.js downloads never requests it again");
@@ -230,7 +248,7 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
 }
 { // intermittent connection: the script request itself fails
   const t = await page("script-fail", () => true);
-  t.fire("focusin");
+  t.pick();
   scripts[0].onerror(); await wait(1600);
   assert.equal(scripts.length, 2, "a dropped script request is retried after a pause");
   scripts[1].onerror(); await wait(3100);
@@ -238,7 +256,11 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
   scripts[2].onerror(); await wait(100);
   assert.equal(scripts.length, 3, "bounded: no more automatic tries");
   t.fire("input"); await wait(20);
-  assert.equal(scripts.length, 4, "...the customer's next interaction may try again");
+  assert.equal(scripts.length, 3, "typing never retries the script");
+  t.pick("p2"); await wait(20);
+  assert.equal(scripts.length, 4, "...the customer's next package selection may try again");
+  t.pick("p1"); await wait(20);
+  assert.equal(scripts.length, 4, "a repeat while the retry is in flight adds no second script");
   window.__turnstileLoaded(); await wait(30);
   assert.equal(cf.renders, 1);
 }
@@ -252,6 +274,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (a) the frame steals focus from the field being typed in: given back, once
   {
     const t = await page("focus-auto", () => true);
+    t.pick();
     activeEl = a; t.fire("focusin", a);
     window.__turnstileLoaded(); await wait(1400);
     activeEl = frame; focused = [];
@@ -264,6 +287,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (b) the customer deliberately moved to another field: that one is never overridden
   {
     const t = await page("focus-other", () => true);
+    t.pick();
     activeEl = a; t.fire("focusin", a);
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
@@ -275,6 +299,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (c) a tap on the box is deliberate
   {
     const t = await page("focus-tap", () => true);
+    t.pick();
     activeEl = a; t.fire("focusin", a);
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
@@ -286,6 +311,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (d) Tab key navigation into the box is deliberate
   {
     const t = await page("focus-tab", () => true);
+    t.pick();
     activeEl = a; t.fire("focusin", a);
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
@@ -299,7 +325,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 // ---- 8. Widget generations and terminal disposal (MOCKED Cloudflare: proves our guards, not Cloudflare's behaviour) ----------
 { // 1. a token callback after the widget was removed is ignored
   const t = await page("gen-token", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   const old = cf.all[0];
   t.mod.resetTurnstile(); // removes the widget
   old.callback("ghost-token");
@@ -330,20 +356,20 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 { // 4 + 5. terminal disposal: pending script retry and a late onload create nothing
   const t = await page("dispose", () => true);
-  t.fire("focusin");
+  t.pick();
   assert.equal(scripts.length, 1);
   scripts[0].onerror(); // a retry is now pending (1.5 s)
   t.mod.disposeTurnstile();
   await wait(1700);
   assert.equal(scripts.length, 1, "a pending script retry cannot run after disposal");
-  window.__turnstileLoaded(); // a late onload (e.g. the first request finally arrived)
+  t.pick(); window.__turnstileLoaded(); // a late onload (e.g. the first request finally arrived)
   t.fire("input"); await wait(1500);
   assert.equal(cf.renders, 0, "a late onload cannot start the check after the order was accepted");
   assert.equal(scripts.length, 1, "and interaction cannot load it again");
 }
 { // disposal also frees a live widget, drops the token and silences its callbacks
   const t = await page("dispose-live", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   const w = cf.opts;
   w.callback("tok-d"); await wait(30);
   t.mod.disposeTurnstile();
@@ -359,7 +385,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 { // 6. plain reset between two legitimate orders
   const t = await page("reset-cycle", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("order-1"); await wait(30);
   assert.equal(t.mod.freshToken(), "order-1");
   t.mod.resetTurnstile();
@@ -374,14 +400,14 @@ console.log("PASS  generations: stale token/error/expiry/interaction callbacks i
 {
   delete window.__tsLog;
   const t = await page("trace-off", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.pick(); window.__turnstileLoaded(); await wait(30);
   assert.equal(window.__tsLog, undefined, "no trail is kept for a normal customer");
   location.hash = "#tsdebug";
   const u = await page("trace-on", () => true);
-  u.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  u.pick(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("SECRET-TOKEN-VALUE"); await wait(30);
   const events = window.__tsLog.map((r) => r[1]);
-  for (const e of ["interaction", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
+  for (const e of ["package-selected", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
   assert.ok(!JSON.stringify(window.__tsLog).includes("SECRET-TOKEN-VALUE"), "a token is never written to the trail");
   for (let i = 0; i < 100; i++) u.mod.trace("x", i);
   assert.ok(window.__tsLog.length <= 60, "bounded");

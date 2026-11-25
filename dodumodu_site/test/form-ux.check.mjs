@@ -541,10 +541,11 @@ ok("checkout: a late token can never send another order (the thank-you navigatio
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export function resetTurnstile"));
-ok("turnstile: nothing but form focus/typing/change can start it (no observer, scroll, pointer, anchor or load timer)",
+ok("turnstile: nothing but a package selection starts the script (no observer, scroll, pointer, anchor or load timer)",
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody));
-ok("turnstile: api.js is appended at once on the first interaction (no idle-callback delay) and loaded the documented way (onload=, not ready())",
-  !/requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
+ok("turnstile: api.js is appended at once on the first package selection, async + low priority set before append (no idle-callback delay), loaded the documented way (onload=, not ready())",
+  /script\.async = true/.test(turnstileCode) && /script\.fetchPriority = "low"/.test(turnstileCode)
+    && turnstileCode.indexOf("script.fetchPriority") < turnstileCode.indexOf("document.head.appendChild(script)") && !/requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
     && /render=explicit&onload=__turnstileLoaded/.test(turnstileCode) && !/turnstile\.ready\(/.test(turnstileCode));
 ok("turnstile: render/execute wait for a pause in typing and for a valid form; ONE scheduler, one timer, no polling",
   /QUIET_MS/.test(turnstileCode) && /function pump\(/.test(turnstileCode) && /execution: staged \? "execute" : "render"/.test(turnstileCode)
@@ -556,8 +557,9 @@ ok("turnstile: errors go through ONE classification function; the broad regex is
   /export function classifyTurnstileError/.test(turnstileCode) && !/110\[0-9\]\{3\}\|4000/.test(turnstileCode) && (turnstileCode.match(/classifyTurnstileError\(/g) || []).length === 2);
 ok("turnstile: focus is handed back at most once and never against a deliberate choice (tap, Tab, or another field)",
   /function guardFocus/.test(turnstileCode) && /hand focus back, once/.test(turnstileCode) && /pointerdown/.test(turnstileCode) && /back = t && t\.matches/.test(turnstileCode));
-ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
-  /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
+ok("turnstile: focus/typing/other changes never load it: only a checked packageId change calls arm(); the other events just re-check the form",
+  /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode) && /e\.type === "change" && t && t\.name === "packageId" && t\.checked && t\.value/.test(turnstileCode)
+    && (armBody.match(/\barm\(\)/g) || []).length === 1);
 ok("turnstile: a box that needs the customer is shown normally and never reset; success is left visible for a moment",
   /interaction-only/.test(turnstileCode) && /showBox\(true\)/.test(turnstileCode) && /SUCCESS_LINGER_MS/.test(turnstileCode) && !/display\s*=\s*["']none/.test(turnstileCode));
 ok("turnstile: diagnostics are off unless the page was opened with #tsdebug, and bounded",
