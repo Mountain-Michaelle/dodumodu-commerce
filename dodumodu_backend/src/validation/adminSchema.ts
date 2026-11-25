@@ -17,6 +17,8 @@ export const packageOptionSchema = z.object({
   label: z.string().trim().min(1).max(120),
   quantity: z.coerce.number().int().min(1).max(1000).default(1),
   price: z.coerce.number().int().positive(),
+  // This package's own discount, in whole percent. Capped below 100 so a slipped digit cannot make it free.
+  discountPercent: z.coerce.number().int().min(0).max(90).default(0),
 });
 
 export const productUpsertSchema = z.object({

@@ -22,9 +22,9 @@ const skip = !url ? "DATABASE_URL not set" : !/test/i.test(dbName) ? `refusing t
 
 const env = { MAX_ORDER_QUANTITY: "20", ASSIGNMENT_MODE_ENABLED: "false" } as unknown as Env;
 const PACKAGES = [
-  { id: "single", label: "1 bottle", quantity: 1, price: 1500000 },
-  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000 },
-  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000 },
+  { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountPercent: 0 },
+  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 },
+  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20 },
 ];
 
 function order(productId: number, over: Partial<OrderInput> = {}): OrderInput {
@@ -101,15 +101,24 @@ test("packages and per-product tiers against a real database", { skip }, async (
     assert.equal((await discountTiersRepo.listAll(db, other.id)).length, 0);
   });
 
-  await t.test("a package order is priced with the product's own tiers, as price x quantity, and stored with its snapshot", async () => {
-    const { order: placed } = await orderService.createOrder(db, env, order(withPackages.id, { packageId: "single", quantity: 2 }));
-    // 2 of the 15,000 package = 30,000; this product's own 40% tier at 2 (the global one would have said 10%)
-    assert.equal(placed.quantity, 2);
-    assert.equal(placed.subtotal, 3000000);
-    assert.equal(placed.discountPercent, 40);
-    assert.equal(placed.amount, 1800000, "the total for the whole quantity, after the discount");
+  await t.test("a package order uses the PACKAGE'S discount (ignoring any tier table), as price x quantity, and is stored with its snapshot", async () => {
+    // withPackages has a 40% tier of its own at 2+ units from the tests above; a package must never see it.
+    const { order: placed } = await orderService.createOrder(db, env, order(withPackages.id, { packageId: "duo", quantity: 2 }));
+    assert.equal(placed.subtotal, 5400000, "2 x 27,000");
+    assert.equal(placed.discountPercent, 10, "the duo's own 10%, not the tier's 40%");
+    assert.equal(placed.amount, 4860000, "the total for the whole quantity, after the discount");
+    assert.equal(placed.quantity, 4, "2 bottles per package x 2");
     const back = await ordersRepo.findById(db, placed.id);
-    assert.deepEqual(back?.packageItems, [{ id: "single", label: "1 bottle", quantity: 1, price: 1500000, count: 2 }]);
+    assert.deepEqual(back?.packageItems, [{ id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10, count: 2 }]);
+  });
+
+  await t.test("each package keeps its own discount when the customer switches between them", async () => {
+    const percents: number[] = [];
+    for (const packageId of ["single", "duo", "trio", "single"]) {
+      const { order: placed } = await orderService.createOrder(db, env, order(withPackages.id, { packageId, quantity: 1 }));
+      percents.push(placed.discountPercent);
+    }
+    assert.deepEqual(percents, [0, 10, 20, 0]);
   });
 
   await t.test("a later price change never touches an order already placed", async () => {
@@ -121,22 +130,20 @@ test("packages and per-product tiers against a real database", { skip }, async (
     await db.update(products).set({ packageOptions: PACKAGES as never }).where(eq(products.id, other.id));
   });
 
-  await t.test("40 simultaneous package orders: every one stored, each priced correctly, none mixed up", async () => {
+  await t.test("40 simultaneous package orders: every one stored, each priced with its own package's discount, none mixed up", async () => {
     // (package, how many): every pair stays within the pay-on-delivery item ceiling (4)
     const mix = [["single", 1], ["single", 2], ["single", 3], ["single", 4], ["duo", 1], ["duo", 2], ["trio", 1]] as const;
     const plan = Array.from({ length: 40 }, (_, i) => mix[i % mix.length]);
-    const tiers = await discountTiersRepo.findActive(db, other.id); // `other` has none of its own: the global set
     const results = await Promise.all(plan.map(([packageId, quantity]) => orderService.createOrder(db, env, order(other.id, { packageId, quantity, state: "Abuja" }))
       .then((r) => ({ packageId, quantity, order: r.order }))));
     for (const r of results) {
       const p = PACKAGES.find((x) => x.id === r.packageId)!;
-      const pct = tiers.filter((x) => x.minQuantity <= r.quantity).sort((a, b) => b.minQuantity - a.minQuantity)[0]?.discountPercent ?? 0;
       const subtotal = p.price * r.quantity;
       assert.equal(r.order.packageId, p.id);
       assert.equal(r.order.quantity, p.quantity * r.quantity, "items shipped");
       assert.equal(r.order.subtotal, subtotal);
-      assert.equal(r.order.discountPercent, pct);
-      assert.equal(r.order.amount, subtotal - Math.round((subtotal * pct) / 100));
+      assert.equal(r.order.discountPercent, p.discountPercent);
+      assert.equal(r.order.amount, subtotal - Math.round((subtotal * p.discountPercent) / 100));
     }
     const stored = await db.select({ n: orders.id }).from(orders).where(and(eq(orders.productId, other.id), eq(orders.state, "Abuja")));
     assert.equal(stored.length, 40, "all 40 stored, none lost, none doubled");
@@ -163,7 +170,7 @@ test("packages and per-product tiers against a real database", { skip }, async (
     const big = await count(withPackages.id, { packageId: "trio", quantity: 1 });
     const legacy = await count(plain.id, { quantity: 2 });
     assert.equal(big, small, `single -> ${small} queries, trio -> ${big}`);
-    assert.ok(small - legacy <= 1, `a package order should cost about what a plain one does (${small} vs ${legacy})`);
+    assert.ok(small <= legacy, `a package order needs no tier lookup, so it costs no more than a plain one (${small} vs ${legacy})`);
     assert.ok(small <= 14, `an order should cost a small, fixed number of queries (got ${small})`);
   });
 
@@ -179,9 +186,9 @@ test("packages and per-product tiers against a real database", { skip }, async (
     const saved = await productService.update(db, p.id, {
       slug: p.slug, name: p.name, description: p.description, price: 1, categoryId: null, active: false,
       packageOptions: [
-        { id: "duo", label: "2 bottles", quantity: 2, price: 2700000 },
-        { id: "duo", label: "2 bottles", quantity: 2, price: 2700000 }, // double click
-        { id: "single", label: "1 bottle", quantity: 1, price: 1500000 },
+        { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 },
+        { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 }, // double click
+        { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountPercent: 0 },
       ],
     }, null);
     assert.equal(saved.price, 1500000, "the single price is no longer what the product costs");
@@ -189,9 +196,14 @@ test("packages and per-product tiers against a real database", { skip }, async (
     await assert.rejects(() => productService.update(db, p.id, {
       slug: p.slug, name: p.name, description: p.description, price: 1, categoryId: null, active: false,
       packageOptions: [
-        { id: "a", label: "Family pack", quantity: 4, price: 5000000 },
-        { id: "b", label: "family  PACK", quantity: 4, price: 5500000 },
+        { id: "a", label: "Family pack", quantity: 4, price: 5000000, discountPercent: 10 },
+        { id: "b", label: "family  PACK", quantity: 4, price: 5000000, discountPercent: 15 }, // same name, different discount
       ],
     }, null), /different details/);
+    assert.equal((saved.packageOptions as { discountPercent: number }[]).find((p) => p.discountPercent === 10)?.discountPercent, 10, "the discount is saved with the package");
+    await assert.rejects(() => productService.update(db, p.id, {
+      slug: p.slug, name: p.name, description: p.description, price: 1, categoryId: null, active: false,
+      packageOptions: [{ id: "x", label: "Too generous", quantity: 1, price: 100000, discountPercent: 95 }],
+    }, null), /between 0% and 90%/);
   });
 });

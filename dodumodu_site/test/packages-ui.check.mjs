@@ -20,12 +20,12 @@ const TIERS = [
   { minQuantity: 5, discountPercent: 25, label: "Buy 5+, save 25%" },
 ];
 const PACKAGES = [
-  { id: "single", label: "1 bottle", quantity: 1, price: 1500000 },
-  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000 },
-  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000 },
-  { id: "family", label: "Family pack (6 bottles)", quantity: 6, price: 7000000 },
-  { id: "long", label: "Supercalifragilisticexpialidocious-family-value-pack-with-an-unbreakable-name-that-goes-on", quantity: 4, price: 9999900 },
-  { id: "evil", label: "<img src=x onerror=alert(1)>", quantity: 1, price: 100000 },
+  { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountPercent: 0 },
+  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 },
+  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20 },
+  { id: "family", label: "Family pack (6 bottles)", quantity: 6, price: 7000000, discountPercent: 25 },
+  { id: "long", label: "Supercalifragilisticexpialidocious-family-value-pack-with-an-unbreakable-name-that-goes-on", quantity: 4, price: 9999900, discountPercent: 15 },
+  { id: "evil", label: "<img src=x onerror=alert(1)>", quantity: 1, price: 100000, discountPercent: 0 },
 ];
 const pageData = (over = {}) => ({
   product: { id: 1, slug: "glow-serum", name: "Radiance Glow Serum", price: 1500000, packageOptions: PACKAGES },
@@ -35,8 +35,8 @@ const pageData = (over = {}) => ({
   discountTiers: TIERS, maxOrderQuantity: 20, ...over,
 });
 
-function expected(pkg, count, tiers = TIERS) {
-  const pct = [...tiers].sort((a, b) => b.minQuantity - a.minQuantity).find((t) => t.minQuantity <= count)?.discountPercent ?? 0;
+function expected(pkg, count) {
+  const pct = pkg.discountPercent;
   const subtotal = pkg.price * count;
   const saved = Math.round((subtotal * pct) / 100);
   return { pct, subtotal, saved, amount: subtotal - saved, maxCount: Math.max(1, Math.floor(20 / pkg.quantity)) };
@@ -121,51 +121,69 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   console.log("PASS  names are escaped everywhere, long names are kept whole");
 }
 
-/* ---------- 3. One package at quantity 1: its own price, no discount ---------- */
+/* ---------- 3. Each package carries its own discount: on its card, and in the price card when chosen ---------- */
 {
   const { doc } = await boot(pageData());
+  for (const pkg of PACKAGES) {
+    const chip = doc.querySelector(`.package-radio[value="${pkg.id}"]`).closest(".package-option").querySelector(".package-badge");
+    assert.equal(chip ? chip.textContent.trim() : null, pkg.discountPercent > 0 ? `${pkg.discountPercent}% off` : null, `${pkg.id}: the card shows its own discount (and none when it has none)`);
+  }
   for (const pkg of PACKAGES) {
     choose(doc, pkg.id);
     const e = expected(pkg, 1);
     assert.deepEqual(checked(doc), [pkg.id], "exactly one package is chosen");
     assert.equal(qtyInput(doc).value, "1");
-    assert.equal(total(doc), naira(pkg.price), `${pkg.id}: one package costs its price`);
-    assert.equal(card(doc).innerHTML.includes("price-breakdown-badge"), false, "no discount at quantity 1");
-    assert.equal((card(doc).innerHTML.match(/price-breakdown-tier"/g) || []).length, 3, "every discount is listed");
-    assert.equal(e.amount, pkg.price);
+    assert.equal(total(doc), naira(e.amount), `${pkg.id}: one package costs its price less ITS discount`);
+    const html = card(doc).innerHTML;
+    assert.equal(html.includes("price-breakdown-badge"), e.pct > 0, `${pkg.id}: badge only when this package has a discount`);
+    if (e.pct > 0) assert.ok(html.includes(`${e.pct}% off`) && html.includes(`save ${naira(e.saved)}`), `${pkg.id}: badge text`);
+    assert.equal((html.match(/price-breakdown-tier"/g) || []).length, 0, "no quantity ladder: a package has its own discount");
+    assert.ok(!html.includes("tier-nudge") && !html.includes("Every discount"), "nothing about unlocking other tiers");
   }
-  console.log("PASS  each package at quantity 1 shows exactly its own price");
+  console.log("PASS  every package shows its own discount on its card and, once chosen, in the price card");
 }
 
-/* ---------- 4. The Total is the SUM for the whole quantity, and the unit price sits below the discount ---------- */
+/* ---------- 4. Switching packages changes the discount, separately; the Total is the SUM for the quantity ---------- */
 {
   const { doc } = await boot(pageData());
-  choose(doc, "trio"); // 30,000 each
-  plus(doc).click(); // 2 -> 10%
+  choose(doc, "single");
+  assert.equal(total(doc), naira(1500000), "no discount on this one");
+  choose(doc, "duo");
+  assert.match(card(doc).innerHTML, /10% off/);
+  choose(doc, "trio");
+  assert.match(card(doc).innerHTML, /20% off/);
+  assert.equal(total(doc), naira(2400000), "30,000 less 20%");
+
+  plus(doc).click(); // 2 of the trio
   let e = expected(PACKAGES[2], 2);
   assert.equal(qtyInput(doc).value, "2");
   assert.equal(total(doc), naira(e.amount));
-  assert.equal(naira(e.amount), naira(2 * 3000000 - 600000), "2 x 30,000 less 10% = 54,000: the whole quantity, not one package");
+  assert.equal(naira(e.amount), naira(2 * 3000000 - 1200000), "2 x 30,000 less 20% = 48,000: the whole quantity, not one package");
   let html = card(doc).innerHTML;
-  assert.ok(html.includes(`save ${naira(e.saved)}`) && html.includes("10% off"), "the badge shows the discount");
+  assert.ok(html.includes("20% off") && html.includes(`save ${naira(e.saved)}`), "the quantity does not change the package's percent");
   const at = (t) => html.indexOf(t);
-  assert.ok(at("Discount (10%)") > -1 && at("Unit price") > at("Discount (10%)") && at("Unit price") < at(">Total<"),
+  assert.ok(at("Discount (20%)") > -1 && at("Unit price") > at("Discount (20%)") && at("Unit price") < at(">Total<"),
     "row order: discount, THEN the unit price calculation, THEN the total");
   assert.ok(html.includes(`${naira(3000000)} × 2`), "the unit price is shown as a calculation: price x quantity");
-  assert.ok(html.includes(`Buy 2 get 1 free (3 bottles) × 2`), "the package line names the quantity");
+  assert.ok(html.includes("Buy 2 get 1 free (3 bottles) × 2"), "the package line names the quantity");
   assert.ok(html.includes(naira(6000000)), "its line shows the subtotal for the whole quantity");
 
-  plus(doc).click(); // 3 -> 20%
-  e = expected(PACKAGES[2], 3);
+  choose(doc, "duo"); // same quantity (2), a different package: its own discount, separately
+  e = expected(PACKAGES[1], 2);
+  assert.equal(qtyInput(doc).value, "2", "the quantity is kept when switching");
   assert.equal(total(doc), naira(e.amount));
-  assert.match(card(doc).innerHTML, /20% off/);
-  assert.equal((card(doc).innerHTML.match(/data-active="true" aria-current="true"/g) || []).length, 1, "exactly one tier marked: the one reached");
-  minus(doc).click(); minus(doc).click();
-  assert.equal(total(doc), naira(3000000), "back to one package: its price");
+  assert.match(card(doc).innerHTML, /10% off/);
+  assert.ok(!/20% off/.test(card(doc).innerHTML), "the previous package's discount is gone");
+
+  choose(doc, "single");
+  assert.equal(card(doc).innerHTML.includes("price-breakdown-badge"), false, "a package without a discount shows none");
+  assert.equal(total(doc), naira(3000000), "2 x 15,000, no discount");
+
+  minus(doc).click();
   assert.equal(minus(doc).disabled, true, "the stepper floors at 1");
   qtyInput(doc).value = "5"; qtyInput(doc).dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
-  assert.equal(total(doc), naira(expected(PACKAGES[2], 5).amount), "typing a quantity works too");
-  console.log("PASS  Total is the sum for the whole quantity; unit price calculation sits below the discount");
+  assert.equal(total(doc), naira(5 * 1500000), "typing a quantity works too");
+  console.log("PASS  switching radios updates the discount separately; Total is the sum for the whole quantity");
 }
 
 /* ---------- 5. Random choices and taps never drift from the right total ---------- */
@@ -297,17 +315,21 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
       { id: "noprice", label: "No price of its own" },                  // costs the product price, holds one item
       { id: "badqty", label: "Bad quantity", quantity: "x", price: 500000 }, // a bundle of one
       { id: "nolabel", price: 700000, quantity: 2 },                    // no name at all
+      { id: "wild", label: "Wild discount", price: 100000, discountPercent: 150 }, // out of range: treated as none, never trusted
+      { id: "text", label: "Text discount", price: 100000, discountPercent: "lots" },
     ] },
     discountTiers: [], maxOrderQuantity: undefined,
   });
   const { doc, errors } = await boot(messy);
-  assert.equal(radios(doc).length, 3, "all three are listed");
+  assert.equal(radios(doc).length, 5, "all are listed");
   choose(doc, "noprice");
   assert.equal(total(doc), naira(1500000), "no price of its own: it costs the product price");
   choose(doc, "badqty");
   assert.equal(total(doc), naira(500000), "an unreadable quantity is a bundle of one");
   choose(doc, "nolabel");
   assert.equal(total(doc), naira(700000));
+  choose(doc, "wild"); assert.equal(total(doc), naira(100000), "a discount outside 0-100 is ignored, not applied");
+  choose(doc, "text"); assert.equal(total(doc), naira(100000), "an unreadable discount is none");
   for (let i = 0; i < 30; i++) plus(doc).click();
   assert.ok(Number(qtyInput(doc).value) >= 1, "the stepper still works with no configured ceiling");
   assert.deepEqual(errors.map((e) => e.message), [], "no error was raised anywhere in the page");

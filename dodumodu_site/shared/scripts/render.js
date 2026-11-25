@@ -2,7 +2,7 @@
 // this file turns it into elements. pricing.js supplies the numbers; this
 // file only lays them out.
 import {
-  computePriceBreakdown, computePackageBreakdown, formatNaira, getNextTierNudge, resolveDiscountTier,
+  computePriceBreakdown, computePackageBreakdown, packageDiscount, formatNaira, getNextTierNudge, resolveDiscountTier,
 } from "./pricing.js";
 import { srcsetFor, imageUrl, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS, intrinsicWidthFor } from "./imageUrls.js";
 
@@ -202,7 +202,10 @@ export function renderPackageSelector(container, fieldEl, packages, fallbackPric
     <label class="package-option">
       <input class="package-radio" type="radio" name="packageId" value="${escapeHtml(pkg.id)}">
       <span class="package-dot" aria-hidden="true"></span>
-      <span class="package-name">${escapeHtml(pkg.label)}</span>
+      <span class="package-text">
+        <span class="package-name">${escapeHtml(pkg.label)}</span>${packageDiscount(pkg) > 0 ? `
+        <span class="package-badge">${packageDiscount(pkg)}% off</span>` : ""}
+      </span>
       <span class="package-price">${formatNaira(pkg.price ?? fallbackPrice)}</span>
     </label>`).join("");
 }
@@ -232,13 +235,13 @@ export function renderQuantityStepper(container, quantity, maxOrderQuantity, onC
 }
 
 // The card the customer reads their price in. Its Total is the sum for the WHOLE quantity, after the discount: the
-// rows above it show how that sum is reached. For a package: the package (with its quantity) and what that comes to,
-// the quantity, the discount, then the unit price as a calculation. Without packages: unit price x quantity, as before.
-// It ends with the saving as a badge and every configured discount with the one in force marked, so the customer can
-// see what a different quantity is worth before choosing it.
+// rows above it show how that sum is reached. For a package (`pkg`: label, price, discountPercent): the package and
+// what the quantity comes to, the quantity, THAT PACKAGE'S discount, then the unit price as a calculation, then the
+// saving as a badge. Without packages: unit price x quantity with the quantity ladder (every discount, the one in
+// force marked, and what one more would unlock), as before.
 export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg = null) {
   if (!container) return null;
-  const breakdown = pkg ? computePackageBreakdown(pkg, quantity, tiers) : computePriceBreakdown(unitPrice, quantity, tiers);
+  const breakdown = pkg ? computePackageBreakdown(pkg, quantity) : computePriceBreakdown(unitPrice, quantity, tiers);
   const units = quantity;
   const row = (label, value) => `<div class="price-breakdown-row"><span>${label}</span><span>${value}</span></div>`;
 
@@ -270,12 +273,13 @@ export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg 
     rows.push(`<span class="price-breakdown-badge">${breakdown.discountPercent}% off &middot; save ${formatNaira(breakdown.discountAmount)}</span>`);
   }
 
-  const nudge = getNextTierNudge(units, tiers);
+  // A package carries its own discount, so there is no quantity ladder to climb or to list.
+  const nudge = pkg ? null : getNextTierNudge(units, tiers);
   if (nudge) {
     rows.push(`<div class="tier-nudge"><svg class="icon"><use href="#icon-check"></use></svg> ${escapeHtml(nudge)}</div>`);
   }
 
-  const labelledTiers = tiers
+  const labelledTiers = (pkg ? [] : tiers)
     .filter((t) => t.discountPercent > 0 && t.label)
     .sort((a, b) => a.minQuantity - b.minQuantity);
   if (labelledTiers.length) {

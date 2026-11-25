@@ -59,9 +59,10 @@ export function getNextTierNudge(quantity, tiers) {
 }
 
 // ---- Packages -------------------------------------------------------------
-// A package is a bundle sold for ONE `price` (kobo), holding `quantity` items. The customer chooses one and how many
-// of it. The total is the SUM for the whole quantity: price x count, with the discount taken off that. The tier is
-// picked by `count`, the quantity the customer sees and sets, so "Buy 3, save 20%" means three of the chosen package.
+// A package is a bundle sold for ONE `price` (kobo), holding `quantity` items, with its OWN `discountPercent` set by
+// the admin when the package was created. The customer chooses one and how many of it. The total is the SUM for the
+// whole quantity: price x count, with the package's percent taken off that. Nothing here reads the tier table: the
+// same percent applies at any quantity, and choosing another package changes it.
 // §8.8: the same arithmetic as discountService.computePackageBreakdown on the server.
 
 // How many items one package holds. A package saved before bundles existed has no quantity: one item.
@@ -69,9 +70,14 @@ export function bundleQuantity(pkg) {
   return Number.isInteger(pkg.quantity) && pkg.quantity >= 1 ? pkg.quantity : 1;
 }
 
-export function computePackageBreakdown(pkg, count, tiers) {
+// A package saved before discounts existed has none. Anything outside 0-100 is treated as none rather than trusted.
+export function packageDiscount(pkg) {
+  return Number.isInteger(pkg.discountPercent) && pkg.discountPercent >= 0 && pkg.discountPercent <= 100 ? pkg.discountPercent : 0;
+}
+
+export function computePackageBreakdown(pkg, count) {
   const subtotal = pkg.price * count;
-  const discountPercent = resolveDiscountPercent(count, tiers);
+  const discountPercent = packageDiscount(pkg);
   const discountAmount = Math.round((subtotal * discountPercent) / 100);
   return { count, subtotal, discountPercent, discountAmount, amount: subtotal - discountAmount };
 }

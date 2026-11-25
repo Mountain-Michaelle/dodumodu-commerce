@@ -132,7 +132,7 @@ export function initProductPage({ slug, productId }) {
       priceBreakdownEl.innerHTML = ""; // nothing chosen, nothing to price
     } else {
       renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
-        pkg ? { label: pkg.label, price: pkg.price ?? pricing.product.price } : null);
+        pkg ? { label: pkg.label, price: pkg.price ?? pricing.product.price, discountPercent: pkg.discountPercent } : null);
     }
     renderQuantityStepper(quantityStepper, pricing.quantity, maxQuantity, (newQuantity) => {
       // A different quantity is a different order: an earlier attempt's idempotency key must not travel with it.
