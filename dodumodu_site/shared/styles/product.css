@@ -250,6 +250,10 @@ body { overflow-anchor: none; }
 .cf-turnstile[data-ready="true"] { min-height: 65px; margin: 8px 0 4px; }
 .cf-hint { display: none; margin: 0 0 12px; font-size: 0.85rem; text-align: center; color: var(--color-text-muted); }
 .cf-turnstile[data-ready="true"] + .cf-hint { display: block; }
+/* Turnstile's normal widget is 300px wide, but a 360px phone leaves the form only ~297px (320px phone: ~260px): the box was clipped, and
+   Cloudflare draws a narrower, taller layout in a container under 300px. On small screens the host takes most of the form's side
+   padding (never the card edge) and centres the box, so it keeps its natural size. */
+@media (max-width: 400px) { .cf-turnstile[data-ready] { margin-inline: -12px; max-width: none; display: flex; justify-content: center; } }
 
 /* ---- Payment method hint (COD availability, driven by codRules.js) ---- */
 .cod-hint { font-size: 0.78rem; color: #1e3a8a; line-height: 1.4; min-height: 1em; }
