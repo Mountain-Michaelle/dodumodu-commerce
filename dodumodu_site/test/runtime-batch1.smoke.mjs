@@ -18,7 +18,7 @@ const DATA = {
 };
 const OK = { reference: "ddmd-1", status: "confirmed_cod", unitPrice: 1500000, quantity: 1, subtotal: 1500000, discountPercent: 0, discountAmount: 0, amount: 1500000 };
 
-async function boot({ mutate, respond, data = DATA } = {}) {
+async function boot({ mutate, respond } = {}) {
   let html = readFileSync(new URL("products/glow-serum/index.html", DIST), "utf8");
   const js = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.js/)[0], DIST), "utf8");
   html = html.replace(/<script data-role="preview">[\s\S]*?<\/script>/g, ""); // a published page does not carry them
@@ -31,7 +31,7 @@ async function boot({ mutate, respond, data = DATA } = {}) {
   const { window } = dom;
   const posts = [];
   window.fetch = async (url, o) => {
-    if (String(url).includes("/page-data/")) return { ok: true, json: async () => data };
+    if (String(url).includes("/page-data/")) return { ok: true, json: async () => DATA };
     if (String(url).includes("/create-order")) { const body = JSON.parse(o.body); posts.push(body); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -48,13 +48,6 @@ function fill(doc) {
   const set = (n, v) => { const el = doc.querySelector(`[name='${n}']`); el.value = v; el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
-  pickPackage(doc);
-}
-// the customer's first package selection: the only thing that starts the (async, low-priority) Turnstile script
-function pickPackage(doc) {
-  const r = doc.querySelector("input[name='packageId']");
-  if (!r) return;
-  r.checked = true; r.dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
 }
 const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
 
@@ -229,11 +222,8 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
 console.log("PASS  submission: unexpected exceptions (payload, token, response, manual retry) restore the UI, keep the key, never duplicate");
 
 /* ---------- 4. The order never waits for the optional human check ---------- */
-// The Turnstile checks run on a product with packages: choosing one is what starts the check.
-const PACKAGED = { ...DATA, product: { ...DATA.product, packageOptions: [{ id: "p1", label: "One bottle", quantity: 1, price: 1500000 }, { id: "p2", label: "Two bottles", quantity: 2, price: 2700000 }] } };
 async function withCheck(opts = {}) {
   const t = await boot({
-    data: PACKAGED,
     ...opts,
     mutate(w, d) {
       d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";

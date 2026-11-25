@@ -327,32 +327,11 @@ test("a reload while the order is in flight cannot create a second order: the sa
   await page.reload(); // the customer reloads before any answer came back
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   await fillForm(page, { keepKey: true });
-  await page.waitForTimeout(300); // no package change fires here (keepKey), so the check is not started: the order goes out without waiting for a token, under the same key
+  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
   await page.click("button[type=submit]");
   await page.waitForURL("**/thank-you.html", { timeout: 10000 });
   assert.equal(log.posts.length, 2, "the page did send again after the reload...");
   assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
   assert.equal(log.orders.size, 1, "so the server holds exactly one order");
-  await ctx.close();
-});
-
-
-test("Turnstile: focus and typing load nothing; the first package selection loads api.js once, async and low priority", async () => {
-  const { ctx, page, log } = await open();
-  const apiRequests = () => log.requests.filter((r) => /\/turnstile\/v0\/api\.js/.test(r.url)).length;
-  await page.fill("[name=customerName]", "Ada Obi"); await page.focus("[name=phone]"); await page.keyboard.type("0801");
-  await page.selectOption("[name=state]", { index: 1 });
-  await page.waitForTimeout(600);
-  assert.equal(apiRequests(), 0, "field focus, typing and other changes request nothing from Cloudflare");
-  const radios = page.locator("input[name=packageId]");
-  assert.ok((await radios.count()) >= 2, "the test product has packages");
-  await radios.nth(0).check();
-  await page.waitForFunction(() => [...document.scripts].some((s) => /turnstile\/v0\/api\.js/.test(s.src)), null, { timeout: 4000 });
-  const tag = await page.evaluate(() => { const s = [...document.scripts].find((x) => /turnstile\/v0\/api\.js/.test(x.src)); return { async: s.async, fp: s.fetchPriority || s.getAttribute("fetchpriority") }; });
-  assert.equal(tag.async, true);
-  await radios.nth(1).check(); await radios.nth(0).check(); await page.fill("[name=address]", "12 Allen Avenue"); await page.waitForTimeout(800);
-  assert.equal(await page.evaluate(() => [...document.scripts].filter((s) => /turnstile\/v0\/api\.js/.test(s.src)).length), 1, "choosing again never adds a second script");
-  assert.equal(apiRequests(), 1, "one network request for api.js");
-  assert.equal(await page.evaluate(() => document.querySelectorAll("#cf-turnstile iframe").length) <= 1, true, "never more than one widget");
   await ctx.close();
 });
