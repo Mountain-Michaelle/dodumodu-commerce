@@ -52,6 +52,9 @@ jobs:
         working-directory: dodumodu_site
         run: npm run build
       - name: Generate backend static modules
+        env:
+          # Build-only reserved origin; this job never deploys the generated output.
+          SITE_URL: https://example.com
         run: npm run build:site
       - name: Run storefront unit and build regression suite
         working-directory: dodumodu_site
