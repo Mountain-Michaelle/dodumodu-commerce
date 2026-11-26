@@ -19,7 +19,7 @@ export type WebhookOutcome =
   | { kind: "applied"; order: OrderRow }
   | { kind: "no_op"; order: OrderRow };
 
-export type CheckoutSubject = Pick<OrderRow, "id" | "idempotencyKey" | "reference" | "amount" | "currency" | "customerEmail">;
+export type CheckoutSubject = Pick<OrderRow, "id" | "idempotencyKey" | "reference" | "amount" | "currency" | "customerEmail" | "status">;
 
 /**
  * Creates or resumes the single active attempt for an order. The provider and
