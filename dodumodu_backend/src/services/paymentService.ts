@@ -122,25 +122,19 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     }
     if (verifiedStatus === "success" || verifiedStatus === "failed") {
       const target = verifiedStatus === "success" ? "paid" : "failed";
-      await db.update(paymentAttempts).set({
-        status: verifiedStatus === "success" ? "succeeded" : "failed",
-        providerTransactionId: transactionId,
+      await ordersRepo.applyPaymentResult(db, {
+        attemptId: attempt.id,
+        orderId: order.id,
+        provider: attempt.provider as "paystack" | "opay",
+        reference: attempt.reference,
+        amountKobo: attempt.amountKobo,
+        currency: attempt.currency,
+        target,
+        transactionId,
         providerDomain,
-        lastVerifiedAt: new Date(),
-        succeededAt: verifiedStatus === "success" ? new Date() : null,
-        initializationLeaseUntil: null,
-        updatedAt: new Date(),
-      }).where(eq(paymentAttempts.id, attempt.id));
-      const transition = await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "payment_attempt_recovery");
-      if (transition.applied || order.status === target || (target === "paid" && order.status === "delivered")) {
-        await enqueuePaymentNotification(db, order as OrderRow, target);
-      } else if (verifiedStatus === "success") {
-        await db.insert(paymentAuditEvents).values({
-          orderId: order.id, paymentAttemptId: attempt.id, provider: attempt.provider,
-          eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
-          detail: { reference: attempt.reference, transactionId, orderStatus: order.status },
-        });
-      }
+        source: "payment_attempt_recovery",
+        currentOrderStatus: order.status,
+      });
       return undefined;
     }
     // A pending/unknown provider result is not permission to re-initialize.
