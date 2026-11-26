@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import type { LivePage } from "../services/livePage";
 import { injectTurnstile, stripTurnstile } from "../services/turnstileInjection";
 import { botCheckEnabled } from "../services/botCheckSwitch";
+import { resolveOrderApi, injectOrderApi, orderApiEtagTag } from "../config/orderApi";
 
 export type PrerenderedProduct = { html: string; etag: string; publishId: number; publishRef: string };
 
@@ -28,9 +29,11 @@ export function productPageHandler(getPage: (env: Env, slug: string) => Promise<
     const on = await botCheckEnabled(c.env, c.req.param("slug") ?? "");
     const injectedPage = on ? injectTurnstile(entry.html, c.env?.TURNSTILE_SITE_KEY) : null;
     const strippedPage = on ? null : stripTurnstile(entry.html);
-    const html = injectedPage?.html ?? strippedPage?.html ?? entry.html;
-    const etag = injectedPage?.injected ? entry.etag.replace(/"$/, '-t"')
-      : strippedPage?.stripped ? entry.etag.replace(/"$/, '-n"') : entry.etag;
+    // The configured order address (ORDER_PUBLIC_API) is handed to the page the same way; unset = page and ETag untouched.
+    const orderApi = resolveOrderApi(c.env ?? {});
+    const html = injectOrderApi(injectedPage?.html ?? strippedPage?.html ?? entry.html, orderApi);
+    const etag = (injectedPage?.injected ? entry.etag.replace(/"$/, '-t"')
+      : strippedPage?.stripped ? entry.etag.replace(/"$/, '-n"') : entry.etag).replace(/"$/, `${orderApiEtagTag(orderApi)}"`);
     // The snapshot is immutable, so the ETag changes iff content changed.
     if (c.req.header("if-none-match") === etag) return c.body(null, 304);
     return c.html(html, 200, {

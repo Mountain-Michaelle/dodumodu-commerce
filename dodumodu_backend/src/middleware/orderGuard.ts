@@ -40,7 +40,7 @@ function readIp(c: Context<{ Bindings: Env; Variables: Vars }>): string | null {
 // Kept from the limiter this replaces: a body cap is cheap defence against a huge
 // payload arriving before any other check runs, and losing it in the move would be
 // a silent regression.
-type Vars = {
+export type OrderGuardVars = {
   parsedBody: unknown;
   prefetchedOrder?: OrderRow | null;
   /** The verified address, or null. */
@@ -52,6 +52,7 @@ type Vars = {
   /** A coarse label such as "Chrome 120 · Android", or null. Never the raw User-Agent. */
   browser?: string | null;
 };
+type Vars = OrderGuardVars;
 
 // The order-form abuse guard - the SINGLE abuse authority for this endpoint.
 //

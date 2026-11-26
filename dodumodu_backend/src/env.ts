@@ -130,6 +130,14 @@ export type Env = {
    * Validated by resolveAdminBasePath in src/config/adminBase.ts.
    */
   ADMIN_BASE_PATH: string;
+  /**
+   * Optional. The opaque address the storefront posts orders to instead of "/create-order": one segment of 8-80 characters
+   * (A-Z a-z 0-9 _ - ~), e.g. "rfdgttddj_fggfghhjh". Comma-separated: the first is the active address, the rest are still accepted
+   * (rotation overlap). Unset = "/create-order", unchanged. Setting it also turns on the Origin gate. See src/config/orderApi.ts.
+   */
+  ORDER_PUBLIC_API?: string;
+  /** Optional. "report" logs a refused Origin but lets the order through (safe rollout); anything else enforces. Only used with ORDER_PUBLIC_API. */
+  ORDER_ORIGIN_CHECK?: string;
   /** Test-only: allows X-Test-IP to override the client IP. Exists only in .dev.vars. */
   ALLOW_TEST_IP: string;
 

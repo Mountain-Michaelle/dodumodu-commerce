@@ -6,6 +6,8 @@
 import { isSchemaBehind } from "./shared/schemaDrift";
 import { Hono, type Context, type Next } from "hono";
 import { cors } from "hono/cors";
+import { isOriginAllowed } from "./originAllowed";
+import { resolveOrderApi, injectOrderApi } from "./config/orderApi";
 import type { Env } from "./env";
 import { apiRateLimit, adminRateLimit, adminWriteRateLimit } from "./middleware/rateLimit";
 import { catalogRoute } from "./routes/catalog";
@@ -41,17 +43,7 @@ import { securityHeaders } from "./middleware/securityHeaders";
  * the Cloudflare Pages preview domain; everything else must match exactly, so a
  * new origin has to be added here on purpose rather than inherited.
  */
-export function isOriginAllowed(origin: string, allowedOrigins: string | undefined): boolean {
-  if (!origin) return false;
-  const entries = (allowedOrigins ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
-  return entries.some((entry) => {
-    if (entry.startsWith("*.")) {
-      const suffix = entry.slice(1); // "*.pages.dev" -> ".pages.dev"
-      return origin.length > suffix.length && origin.endsWith(suffix);
-    }
-    return origin === entry;
-  });
-}
+export { isOriginAllowed };
 
 export const app = new Hono<{ Bindings: Env }>();
 
@@ -246,7 +238,7 @@ app.get("/", async (c) => {
   const flagship = await livePage(c.env, "glow-serum").catch(() => null);
   const page = flagship?.html ?? site.INDEX_HTML;
   const on = await botCheckEnabled(c.env, "glow-serum");
-  return c.html(on ? injectTurnstile(page, c.env.TURNSTILE_SITE_KEY).html : stripTurnstile(page).html);
+  return c.html(injectOrderApi(on ? injectTurnstile(page, c.env.TURNSTILE_SITE_KEY).html : stripTurnstile(page).html, resolveOrderApi(c.env)));
 });
 
 // Root-level product pages: /:slug serves the prerendered snapshot captured at

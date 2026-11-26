@@ -131,6 +131,8 @@ const env: Env = {
   AUTH_FROM_EMAIL: process.env.AUTH_FROM_EMAIL ?? "auth@example.com",
   ORDER_BACKUP_EMAIL: process.env.ORDER_BACKUP_EMAIL ?? "",
   ADMIN_BASE_PATH: process.env.ADMIN_BASE_PATH ?? "/admin",
+  ORDER_PUBLIC_API: process.env.ORDER_PUBLIC_API,
+  ORDER_ORIGIN_CHECK: process.env.ORDER_ORIGIN_CHECK,
 
   // The only local-only values in the whole Env: real bindings on the Worker.
   MEDIA_BUCKET: localBucket(mediaRoot),

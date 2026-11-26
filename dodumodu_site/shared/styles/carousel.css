@@ -43,10 +43,8 @@
 .carousel-dots {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0; /* each dot button is its own 24px touch target */
 }
-
-.carousel-dots { gap: 0; }
 
 /* A 24x24 touch target (WCAG 2.5.8) drawn as the same small dot: the button is the target, ::before is the picture. */
 .carousel-dot {
