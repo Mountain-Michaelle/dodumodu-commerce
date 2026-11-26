@@ -102,6 +102,20 @@ export type Env = {
   MAX_ORDER_QUANTITY: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
+  /** Active provider is deliberately opt-in; absent configuration preserves legacy OPay behaviour. */
+  PAYMENT_DEFAULT_PROVIDER?: string;
+  /** Comma-separated provider IDs allowed for new checkout attempts. */
+  PAYMENT_ENABLED_PROVIDERS?: string;
+  /** Paystack API secret; server-only Worker secret. */
+  PAYSTACK_SECRET_KEY?: string;
+  /** Current Paystack webhook signing secret (whsec_...). */
+  PAYSTACK_WEBHOOK_SECRET?: string;
+  /** Expected Paystack verification domain, preventing test/live environment confusion. */
+  PAYSTACK_EXPECTED_DOMAIN?: "test" | "live";
+  /** Optional trusted callback URL configured on the server, never supplied by the browser. */
+  PAYSTACK_CALLBACK_URL?: string;
+  /** Deprecated X-Paystack-Signature compatibility; enable only during a controlled migration. */
+  PAYSTACK_ALLOW_LEGACY_SIGNATURE?: string;
   /** OPay API root, e.g. the sandbox or production host. */
   OPAY_BASE_URL: string;
   /**

@@ -4,7 +4,7 @@ ALTER TABLE orders
   ADD COLUMN IF NOT EXISTS customer_email TEXT;
 
 CREATE TABLE IF NOT EXISTS payment_attempts (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
   provider TEXT NOT NULL CHECK (provider IN ('paystack', 'opay', 'monnify', 'flutterwave')),
   reference TEXT NOT NULL UNIQUE,
@@ -39,7 +39,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_attempts_provider_transaction
   WHERE provider_transaction_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payment_webhook_events (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   provider TEXT NOT NULL CHECK (provider IN ('paystack', 'opay', 'monnify', 'flutterwave')),
   event_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
@@ -61,9 +61,9 @@ CREATE INDEX IF NOT EXISTS idx_payment_webhook_events_work
   WHERE processing_status IN ('pending', 'retry');
 
 CREATE TABLE IF NOT EXISTS payment_audit_events (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   order_id INTEGER REFERENCES orders(id) ON DELETE RESTRICT,
-  payment_attempt_id BIGINT REFERENCES payment_attempts(id) ON DELETE RESTRICT,
+  payment_attempt_id INTEGER REFERENCES payment_attempts(id) ON DELETE RESTRICT,
   provider TEXT,
   event_type TEXT NOT NULL,
   outcome TEXT NOT NULL,
@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS idx_payment_audit_order_created
   ON payment_audit_events(order_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS payment_outbox (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   event_key TEXT NOT NULL UNIQUE,
   event_type TEXT NOT NULL,
   payload JSONB NOT NULL,
