@@ -70,6 +70,69 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject):
   }
   if (attempt.status === "pending" && attempt.checkoutUrl) return attempt.checkoutUrl;
 
+  // An expired initialization lease or unknown result is an ambiguous network
+  // outcome. Verify the SAME immutable reference before considering any retry;
+  // never create a second provider session just because the response was lost.
+  const expiredInitialization = attempt.status === "initializing"
+    && (!attempt.initializationLeaseUntil || attempt.initializationLeaseUntil.getTime() <= Date.now());
+  if (!attempt.checkoutUrl && (attempt.status === "unknown" || expiredInitialization)) {
+    let verifiedStatus: "success" | "failed" | "pending" | "unknown" = "unknown";
+    let transactionId: string | null = null;
+    let providerDomain: string | null = null;
+    if (attempt.provider === "paystack") {
+      const provider = createPaymentProviderRegistry(env).get("paystack");
+      if (!provider) throw new PaymentProviderError("The pinned Paystack adapter is unavailable.", "not_configured", false);
+      const verified = await provider.verify(attempt.reference);
+      if (verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+        || verified.currency !== attempt.currency
+        || (env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== env.PAYSTACK_EXPECTED_DOMAIN)) {
+        throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
+      }
+      verifiedStatus = verified.status;
+      transactionId = verified.transactionId;
+      providerDomain = verified.providerDomain;
+    } else if (attempt.provider === "opay") {
+      const verified = await opayClient.getPaymentStatus(env, attempt.reference);
+      if (verified && verified.reference === attempt.reference
+        && verified.amount === attempt.amountKobo && verified.currency === attempt.currency) {
+        verifiedStatus = verified.status === "SUCCESS" ? "success"
+          : verified.status === "FAILED" ? "failed" : "pending";
+      }
+    }
+    if (verifiedStatus === "success" || verifiedStatus === "failed") {
+      const target = verifiedStatus === "success" ? "paid" : "failed";
+      await db.update(paymentAttempts).set({
+        status: verifiedStatus === "success" ? "succeeded" : "failed",
+        providerTransactionId: transactionId,
+        providerDomain,
+        lastVerifiedAt: new Date(),
+        succeededAt: verifiedStatus === "success" ? new Date() : null,
+        initializationLeaseUntil: null,
+        updatedAt: new Date(),
+      }).where(eq(paymentAttempts.id, attempt.id));
+      const transition = await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "payment_attempt_recovery");
+      if (transition.applied || order.status === target || (target === "paid" && order.status === "delivered")) {
+        await enqueuePaymentNotification(db, order as OrderRow, target);
+      } else if (verifiedStatus === "success") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: attempt.provider,
+          eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
+          detail: { reference: attempt.reference, transactionId, orderStatus: order.status },
+        });
+      }
+      return undefined;
+    }
+    // A pending/unknown provider result is not permission to re-initialize.
+    await db.update(paymentAttempts).set({
+      status: "unknown",
+      failureCode: "provider_session_unknown",
+      lastVerifiedAt: new Date(),
+      initializationLeaseUntil: null,
+      updatedAt: new Date(),
+    }).where(eq(paymentAttempts.id, attempt.id));
+    return undefined;
+  }
+
   const now = new Date();
   const [claimed] = await db.update(paymentAttempts).set({
     status: "initializing",
