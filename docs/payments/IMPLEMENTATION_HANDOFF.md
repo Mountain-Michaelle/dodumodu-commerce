@@ -9,7 +9,7 @@ This is an implementation handoff for programmer verification and code correctio
 - Customer email is validated for `pay_now`, persisted on the order and included in the customer’s own order-creation response so the thank-you page can securely request a retry. COD remains email-optional.
 - New online checkout defaults to Paystack. New OPay initialization is disabled; historical OPay webhook and status verification remain.
 - Order persistence precedes provider initialization. A payment attempt is inserted first with provider, unique reference, idempotency key, amount and currency snapshots.
-- A single active attempt per order is enforced by the database partial unique index. Sequential retry attempts are created only after a prior attempt is terminally failed/cancelled, with a fresh cryptographic reference and idempotency key.
+- A single active attempt per order is enforced by the database partial unique index. Sequential retry attempts are created only after a prior attempt is terminally failed/cancelled, with a fresh cryptographic reference and idempotency key. An order-locked reservation function serializes retries against late payment results, and a DB trigger makes provider/reference/amount/currency snapshots immutable.
 - Ambiguous provider initialization outcomes are verified against the same reference. They are not blindly re-initialized, avoiding accidental duplicate sessions/charges.
 - Added an email-verified, rate-limited `POST /paystack/retry` endpoint. The thank-you page displays backend-confirmed pending/success/failed state and offers a retry only after a terminal failed attempt.
 - Paystack webhook and callback processing resolve orders through the exact immutable payment-attempt reference. Redirect query values are never trusted as proof of payment.
@@ -29,8 +29,9 @@ Apply in order with the repository migration runner:
 1. `dodumodu_backend/migrations/0040_payment_gateway_foundation.sql` — customer email, payment attempts, webhook inbox, audit and outbox tables/indexes.
 2. `dodumodu_backend/migrations/0041_payment_job_leases.sql` — recoverable inbox/outbox lease columns and indexes.
 3. `dodumodu_backend/migrations/0042_atomic_payment_result.sql` — atomic PostgreSQL payment-result function.
+4. `dodumodu_backend/migrations/0043_reserve_payment_attempt.sql` — order-locked attempt reservation and immutable snapshot trigger.
 
-Migration 0042 is required before deploying code that calls `ordersRepo.applyPaymentResult`.
+Migrations 0042 and 0043 are required before deploying code that calls the atomic payment-result and attempt-reservation functions.
 
 ## Required deployment configuration
 
@@ -44,7 +45,7 @@ Set server-side Worker vars/secrets only:
 - `PAYSTACK_CALLBACK_URL` — API `/paystack/callback`
 - `RECONCILE_CRON_SECRET` — strong random secret
 
-Configure the Paystack dashboard webhook to `/paystack-webhook`. Configure a trusted scheduler to POST `/process-payment-jobs` with header `x-cron-secret: <RECONCILE_CRON_SECRET>`. This job processes up to 20 webhook inbox rows, 25 stale orders and 20 outbox rows per invocation.
+Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger invokes `/process-payment-jobs` internally every five minutes. Each bounded run processes up to 20 OPay inbox rows, 20 rows per enabled registered provider, 25 stale orders and 20 outbox rows.
 
 Do not use live credentials or real customer charges for testing.
 
@@ -58,18 +59,20 @@ npm run typecheck
 npm test
 npm run test:ui
 npm run test:storefront:browser
+npm run test:db
 npx wrangler deploy --dry-run
 ```
 
-The updated GitHub workflow performs storefront install/build, generated backend module build, storefront tests, full backend typecheck, backend tests, UI/browser tests and Worker dry-run. Inspect the latest run on this branch; do not infer success from a queued or cancelled run.
+The updated GitHub workflow performs storefront install/build, generated backend module build, storefront tests, full backend typecheck/unit tests, applies migrations to disposable PostgreSQL, runs the DB-backed suite, and performs UI/browser tests plus Worker dry-run. Inspect the latest run on this branch; do not infer success from a queued or cancelled run.
 
 Still required:
-- Apply migrations 0040–0042 to a disposable database and verify schema parity.
-- Add/run DB-backed concurrency tests for duplicate initialization, active-attempt uniqueness, concurrent callback/webhook, database outage, inbox/outbox lease expiry, and late/duplicate successful attempts.
+- Apply migrations 0040–0043 to a disposable PostgreSQL database and verify schema parity.
+- Run `src/payments/paymentResult.db.spec.ts`, which covers concurrent confirmation, late/duplicate success, sequential retries, active-attempt uniqueness, retry-versus-late-success serialization, immutable snapshots and stale failure events.
+- Add further failure-injection coverage for database outages and inbox/outbox lease expiry.
 - Verify OPay legacy webhook/status behavior against existing outstanding transaction fixtures.
 - Test Paystack refund/dispute events and operator workflow with realistic signed fixtures.
 - Complete a Paystack sandbox checkout, callback, webhook and reconciliation cycle.
-- Confirm the actual deployed callback URL, webhook URL, CORS/origin configuration, scheduler and secrets.
+- Confirm the actual deployed callback URL, webhook URL, CORS/origin configuration, Cron Trigger and secrets.
 
 ## Known architectural boundary
 
