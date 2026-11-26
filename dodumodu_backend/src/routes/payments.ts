@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
-import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts } from "../schema";
+import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { resolvePaymentProvider } from "../payments/registry";
 
@@ -52,6 +52,137 @@ async function sendSection511Alert(env: Env, event: string, detail: Record<strin
       }),
     );
   }
+}
+
+/** Processes a bounded batch of authenticated Paystack inbox records. */
+async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: Env, limit = 20) {
+  const provider = resolvePaymentProvider({
+    ...env,
+    PAYMENT_DEFAULT_PROVIDER: "paystack",
+    PAYMENT_ENABLED_PROVIDERS: "paystack",
+  });
+  const now = new Date();
+  const due = await db.select().from(paymentWebhookEvents).where(and(
+    eq(paymentWebhookEvents.provider, "paystack"),
+    inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+    lte(paymentWebhookEvents.nextAttemptAt, now),
+    or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, now)),
+  )).orderBy(asc(paymentWebhookEvents.id)).limit(limit);
+
+  let processed = 0;
+  let retried = 0;
+  let deadLettered = 0;
+  for (const item of due) {
+    const leaseUntil = new Date(Date.now() + 30_000);
+    const [claimed] = await db.update(paymentWebhookEvents).set({
+      processingStatus: "processing",
+      attemptCount: item.attemptCount + 1,
+      leaseUntil,
+    }).where(and(
+      eq(paymentWebhookEvents.id, item.id),
+      inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+      or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, new Date())),
+    )).returning();
+    if (!claimed) continue;
+
+    const retry = async (code: string) => {
+      const count = claimed.attemptCount;
+      const terminal = count >= 8;
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: terminal ? "dead_letter" : "retry",
+        lastErrorCode: code,
+        leaseUntil: null,
+        nextAttemptAt: new Date(Date.now() + Math.min(3_600_000, 30_000 * (2 ** Math.min(count, 7)))),
+        processedAt: terminal ? new Date() : null,
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      if (terminal) deadLettered += 1;
+      else retried += 1;
+    };
+
+    try {
+      const event = provider.parseWebhook(JSON.stringify(item.payload));
+      if (!event) {
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", lastErrorCode: "invalid_event_payload",
+          leaseUntil: null, processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      const order = await ordersRepo.findByReference(db, event.reference);
+      if (!order) {
+        await retry("order_not_found");
+        continue;
+      }
+      const [attempt] = await db.select().from(paymentAttempts)
+        .where(eq(paymentAttempts.reference, event.reference)).limit(1);
+      if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, provider: "paystack",
+          eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
+          detail: { reference: event.reference, attemptFound: Boolean(attempt) },
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", lastErrorCode: "payment_attempt_not_pinned_to_paystack",
+          leaseUntil: null, processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      const verified = await provider.verify(event.reference);
+      const matches = verified.reference === attempt.reference
+        && verified.amountKobo === attempt.amountKobo
+        && verified.currency === attempt.currency
+        && attempt.amountKobo === order.amount
+        && attempt.currency === order.currency
+        && (!env.PAYSTACK_EXPECTED_DOMAIN || verified.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
+      if (!matches) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+          eventType: "payment_verification_mismatch", outcome: "manual_review",
+          detail: { reference: event.reference, amountMatches: verified.amountKobo === attempt.amountKobo,
+            currencyMatches: verified.currency === attempt.currency, referenceMatches: verified.reference === attempt.reference },
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", lastErrorCode: "verification_mismatch",
+          leaseUntil: null, processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      if (verified.status === "success" || verified.status === "failed") {
+        const target = verified.status === "success" ? "paid" : "failed";
+        const transition = await ordersRepo.applyStatusTransition(
+          db, order.id, "awaiting_payment", target, "paystack_webhook_retry",
+        );
+        await db.update(paymentAttempts).set({
+          status: verified.status === "success" ? "succeeded" : "failed",
+          providerTransactionId: verified.transactionId,
+          providerDomain: verified.providerDomain,
+          lastVerifiedAt: new Date(),
+          succeededAt: verified.status === "success" ? new Date() : null,
+          updatedAt: new Date(),
+        }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
+        if (transition.applied) {
+          await db.insert(paymentOutbox).values({
+            eventKey: `payment:${order.id}:${target}`,
+            eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
+            payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
+          }).onConflictDoNothing();
+        }
+      } else {
+        await retry("provider_status_not_terminal");
+        continue;
+      }
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", processedAt: new Date(), leaseUntil: null, lastErrorCode: null,
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      processed += 1;
+    } catch {
+      await retry("inbox_processing_error");
+    }
+  }
+  return { selected: due.length, processed, retried, deadLettered };
 }
 
 export const paymentsRoute = new Hono<{ Bindings: Env }>();
