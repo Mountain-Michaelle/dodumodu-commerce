@@ -59,21 +59,25 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     const active = created ? null : (await db.select().from(paymentAttempts)
       .where(and(eq(paymentAttempts.orderId, order.id), inArray(paymentAttempts.status, ["created", "initializing", "pending", "unknown"])))
       .orderBy(desc(paymentAttempts.id)).limit(1))[0] ?? null;
-    attempt = created ?? active ?? undefined;
-    if (!attempt) {
+    const reserved = created ?? active;
+    if (!reserved) {
       throw new PaymentProviderError("The payment attempt could not be reserved. Please retry.", "http_error", true);
     }
     if (isRetry && order.status === "failed") {
       await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
     }
+    return reserved;
   };
 
-  if (!attempt) await createAttempt(false);
+  if (!attempt) attempt = await createAttempt(false);
   else if (allowNewAttempt && (attempt.status === "failed" || attempt.status === "cancelled")) {
     if (order.status === "paid" || order.status === "delivered") {
       throw new PaymentProviderError("This order has already been paid.", "mismatch", false);
     }
-    await createAttempt(true);
+    attempt = await createAttempt(true);
+  }
+  if (!attempt) {
+    throw new PaymentProviderError("The payment attempt could not be reserved. Please retry.", "http_error", true);
   }
 
   // A persisted attempt is immutable: do not silently change its amount,
