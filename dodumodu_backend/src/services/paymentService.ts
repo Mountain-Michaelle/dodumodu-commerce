@@ -497,4 +497,5 @@ export const paymentService = {
       }
     }
     return { checked: stale.length, repaired, alerts };
-  }};
+  },
+};
