@@ -8,6 +8,7 @@ on:
       - "dodumodu_backend/**"
       - "dodumodu_site/shared/scripts/**"
       - "dodumodu_site/products/**"
+      - "dodumodu_site/thank-you.html"
       - ".github/workflows/payment-migration-checks.yml"
   pull_request:
     paths:
@@ -44,6 +45,8 @@ jobs:
           --types node,@cloudflare/workers-types
           src/payments/types.ts src/payments/paystack.ts src/payments/registry.ts
           src/payments/paystack.test.ts
+      - name: Run full backend TypeScript check
+        run: npm run typecheck
       - name: Run backend unit and migration tests
         run: npm test
       - name: Run storefront and admin UI unit tests
