@@ -82,3 +82,143 @@ test("webhook parser normalizes successful charge events without trusting missin
     currency: "NGN",
   });
 });
+
+
+test("initializes Paystack checkout with server-calculated kobo and a stable reference", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedInit: RequestInit | undefined;
+  globalThis.fetch = async (input, init) => {
+    capturedUrl = String(input);
+    capturedInit = init;
+    return new Response(JSON.stringify({
+      status: true,
+      data: {
+        authorization_url: "https://checkout.paystack.com/test-access",
+        access_code: "access-test",
+        reference: "ddmd-test-12345678",
+      },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const result = await createPaystackProvider(env).initialize({
+      reference: "ddmd-test-12345678",
+      amountKobo: 125050,
+      currency: "NGN",
+      customerEmail: "Buyer@Example.com",
+      metadata: { orderReference: "ddmd-test-12345678", orderId: 42 },
+    });
+    assert.equal(capturedUrl, "https://api.paystack.co/transaction/initialize");
+    assert.equal(capturedInit?.method, "POST");
+    assert.equal(new Headers(capturedInit?.headers).get("Authorization"), `Bearer ${API_SECRET}`);
+    const body = JSON.parse(String(capturedInit?.body)) as Record<string, unknown>;
+    assert.equal(body.email, "buyer@example.com");
+    assert.equal(body.amount, "125050");
+    assert.equal(body.currency, "NGN");
+    assert.equal(body.reference, "ddmd-test-12345678");
+    assert.deepEqual(result, {
+      provider: "paystack",
+      reference: "ddmd-test-12345678",
+      providerReference: "ddmd-test-12345678",
+      checkoutUrl: "https://checkout.paystack.com/test-access",
+      accessCode: "access-test",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("refuses invalid customer email and unsafe amounts before making a network request", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const provider = createPaystackProvider(env);
+    await assert.rejects(() => provider.initialize({
+      reference: "ddmd-test-12345678", amountKobo: 100, currency: "NGN",
+      customerEmail: "not-an-email", metadata: {},
+    }), /valid customer email/);
+    await assert.rejects(() => provider.initialize({
+      reference: "ddmd-test-12345678", amountKobo: Number.MAX_SAFE_INTEGER + 1, currency: "NGN",
+      customerEmail: "buyer@example.com", metadata: {},
+    }), /invalid payment amount/);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("verifies a transaction using the escaped reference and normalizes its server response", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  globalThis.fetch = async (input) => {
+    capturedUrl = String(input);
+    return new Response(JSON.stringify({
+      status: true,
+      data: {
+        id: 987654, domain: "test", status: "success",
+        reference: "ddmd-test-12345678", amount: 125050, currency: "ngn",
+      },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const result = await createPaystackProvider(env).verify("ddmd-test-12345678");
+    assert.equal(capturedUrl, "https://api.paystack.co/transaction/verify/ddmd-test-12345678");
+    assert.deepEqual(result, {
+      provider: "paystack",
+      reference: "ddmd-test-12345678",
+      providerReference: "ddmd-test-12345678",
+      transactionId: "987654",
+      amountKobo: 125050,
+      currency: "NGN",
+      status: "success",
+      providerDomain: "test",
+      rawStatus: "success",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("rejects verification responses from the wrong Paystack environment", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    status: true,
+    data: {
+      id: 1, domain: "live", status: "success",
+      reference: "ddmd-test-12345678", amount: 100, currency: "NGN",
+    },
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+  try {
+    await assert.rejects(
+      () => createPaystackProvider(env).verify("ddmd-test-12345678"),
+      /wrong account environment/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("treats provider HTTP errors as errors and never leaks response content", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ message: "sensitive account details" }),
+    { status: 503 },
+  );
+  try {
+    await assert.rejects(
+      () => createPaystackProvider(env).verify("ddmd-test-12345678"),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /HTTP 503/);
+        assert.doesNotMatch(error.message, /sensitive account details/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
