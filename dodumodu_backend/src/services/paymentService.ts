@@ -227,8 +227,8 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
   const [finalAttempt] = await db.select().from(paymentAttempts)
     .where(eq(paymentAttempts.id, attempt.id)).limit(1);
   const finalOrder = await ordersRepo.findById(db, order.id);
-  if (!finalAttempt || finalAttempt.status === "cancelled"
-    || !finalOrder || finalOrder.status === "paid" || finalOrder.status === "delivered") {
+  if (!finalAttempt || !["pending", "initializing", "unknown"].includes(finalAttempt.status)
+    || !finalOrder || (finalOrder.status !== "awaiting_payment" && finalOrder.status !== "failed")) {
     return undefined;
   }
   return checkoutUrl;
