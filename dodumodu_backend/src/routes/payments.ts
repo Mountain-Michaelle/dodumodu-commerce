@@ -339,10 +339,6 @@ paymentsRoute.post("/opay-callback", async (c) => {
       console.log(JSON.stringify({
         event: "payment_amount_mismatch_flagged", reference: outcome.order.reference,
       }));
-      await sendSection511Alert(c.env, "payment_amount_mismatch_flagged", {
-        reference: outcome.order.reference,
-        orderId: outcome.order.id,
-      });
       return c.json({ received: true });
     case "applied":
       console.log(JSON.stringify({
