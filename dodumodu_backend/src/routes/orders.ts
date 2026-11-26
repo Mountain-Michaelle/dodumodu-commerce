@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { orderGuard, type OrderGuardVars, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
-import { orderSchema } from "../validation/orderSchema";
+import { orderCreateSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
@@ -135,7 +135,7 @@ async function orderAddressGate(c: Context<{ Bindings: Env; Variables: OrderGuar
 
 const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars }>) => {
   const body = c.get("parsedBody");
-  const parsed = orderSchema.safeParse(body);
+  const parsed = orderCreateSchema.safeParse(body);
   if (!parsed.success) {
     // A malformed body is an INPUT QUALITY problem, not proof of abuse. It is
     // recorded so the shadow report can show how much traffic fails to parse, and
