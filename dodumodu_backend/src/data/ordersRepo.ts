@@ -210,7 +210,7 @@ export const ordersRepo = {
     input: {
       attemptId: number | null;
       orderId: number;
-      provider: "paystack" | "opay";
+      provider: string;
       reference: string;
       amountKobo: number;
       currency: string;
