@@ -193,12 +193,29 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     // A timeout is ambiguous: the provider may have created the session. Keep
     // the same reference and verify it before any future initialization retry.
     const definiteFailure = error instanceof PaymentProviderError && !error.retryable;
-    await db.update(paymentAttempts).set({
-      status: definiteFailure ? "failed" : "unknown",
-      initializationLeaseUntil: null,
-      failureCode: error instanceof PaymentProviderError ? error.code : "initialization_error",
-      updatedAt: new Date(),
-    }).where(eq(paymentAttempts.id, attempt.id)).catch(() => undefined);
+    if (definiteFailure) {
+      await ordersRepo.applyPaymentResult(db, {
+        attemptId: attempt.id,
+        orderId: order.id,
+        provider: attempt.provider,
+        reference: attempt.reference,
+        amountKobo: attempt.amountKobo,
+        currency: attempt.currency,
+        target: "failed",
+        transactionId: null,
+        providerDomain: null,
+        source: "provider_initialization_failed",
+        currentOrderStatus: order.status,
+        failureCode: error.code,
+      });
+    } else {
+      await db.update(paymentAttempts).set({
+        status: "unknown",
+        initializationLeaseUntil: null,
+        failureCode: error instanceof PaymentProviderError ? error.code : "initialization_error",
+        updatedAt: new Date(),
+      }).where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, "initializing"))).catch(() => undefined);
+    }
     throw error;
   }
 
