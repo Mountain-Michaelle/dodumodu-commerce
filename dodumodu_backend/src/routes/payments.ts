@@ -133,6 +133,30 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
         deadLettered += 1;
         continue;
       }
+      if (event.eventType.startsWith("refund.") || event.eventType.startsWith("charge.dispute.")) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+          eventType: event.eventType, outcome: "manual_review",
+          detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        processed += 1;
+        continue;
+      }
+      if (event.eventType !== "charge.success" && event.eventType !== "charge.failed") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+          eventType: "unsupported_webhook_event", outcome: "ignored",
+          detail: { originalEventType: event.eventType, reference: event.reference },
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        processed += 1;
+        continue;
+      }
       const verified = await provider.verify(event.reference);
       const matches = verified.reference === attempt.reference
         && verified.amountKobo === attempt.amountKobo
@@ -305,6 +329,28 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       return c.json({ received: true, reviewRequired: true });
     }
 
+    if (event.eventType.startsWith("refund.") || event.eventType.startsWith("charge.dispute.")) {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+        eventType: event.eventType, outcome: "manual_review",
+        detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
+      });
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, reviewRequired: true });
+    }
+    if (event.eventType !== "charge.success" && event.eventType !== "charge.failed") {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+        eventType: "unsupported_webhook_event", outcome: "ignored",
+        detail: { originalEventType: event.eventType, reference: event.reference },
+      });
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true });
+    }
     const verified = await provider.verify(event.reference);
     const matches = verified.reference === attempt.reference
       && verified.amountKobo === attempt.amountKobo
