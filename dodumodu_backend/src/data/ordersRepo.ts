@@ -1,6 +1,6 @@
 import { eq, and, asc, sql, like, lt, lte, gte, ne, inArray, or, desc, count, type SQL } from "drizzle-orm";
 import type { Db } from "../db";
-import { categories, orders, orderStatusHistory, products, spamFlags } from "../schema";
+import { categories, orders, orderStatusHistory, products, spamFlags, paymentAttempts } from "../schema";
 import { updatedAtBucketCondition } from "../shared/versionGuard";
 import { likePattern } from "../shared/listQuery";
 import { lagosDayStart } from "../abuse/orderEvidence";
@@ -231,6 +231,33 @@ export const ordersRepo = {
     )`);
     const order = await this.findById(db, input.orderId);
     return { applied: Boolean(order && order.status !== input.currentOrderStatus), order };
+  },
+
+  async reservePaymentAttempt(
+    db: Db,
+    input: {
+      orderId: number;
+      provider: string;
+      reference: string;
+      idempotencyKey: string;
+      amountKobo: number;
+      currency: string;
+      retry: boolean;
+      leaseUntil: Date;
+    },
+  ) {
+    // The function locks the order row and serializes attempt creation against
+    // a late webhook/callback success. The partial unique index remains a
+    // second line of defence for one active attempt per order.
+    await db.execute(sql`SELECT reserve_payment_attempt(
+      ${input.orderId}, ${input.provider}, ${input.reference}, ${input.idempotencyKey},
+      ${input.amountKobo}, ${input.currency}, ${input.retry}, ${input.leaseUntil}
+    )`);
+    const [attempt] = await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.orderId, input.orderId))
+      .orderBy(desc(paymentAttempts.id)).limit(1);
+    if (!attempt) throw new Error("Payment attempt reservation did not produce a row.");
+    return attempt;
   },
 
   async incrementRetryCount(db: Db, orderId: number) {
