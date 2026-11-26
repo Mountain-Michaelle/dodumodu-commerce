@@ -90,7 +90,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
   if (attempt.status === "succeeded" || attempt.status === "failed" || attempt.status === "cancelled" || attempt.status === "overpaid") {
     return undefined;
   }
-  if (attempt.status === "pending" && attempt.checkoutUrl) return attempt.checkoutUrl;
+  if (attempt.checkoutUrl && ["pending", "unknown", "initializing"].includes(attempt.status)) return attempt.checkoutUrl;
 
   // An expired initialization lease or unknown result is an ambiguous network
   // outcome. Verify the SAME immutable reference before considering any retry;
