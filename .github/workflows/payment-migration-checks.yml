@@ -85,8 +85,8 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
       - name: Install Playwright for browser regression tests
         run: |
-          npm install --no-save --package-lock=false playwright
-          npx playwright install chromium
+          npm install --global playwright
+          playwright install chromium
       - name: Run complete backend regression suite against disposable PostgreSQL
         run: npm run test:db
         env:
@@ -95,6 +95,6 @@ jobs:
       - name: Run storefront and admin UI unit tests
         run: npm run test:ui
       - name: Run storefront browser regression tests
-        run: npm run test:storefront:browser
+        run: NODE_PATH="$(npm root -g)" npm run test:storefront:browser
       - name: Check Worker bundle
         run: npx wrangler deploy --dry-run
