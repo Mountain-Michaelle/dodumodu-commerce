@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
-import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox } from "../schema";
+import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { resolvePaymentProvider } from "../payments/registry";
 
