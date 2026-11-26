@@ -70,7 +70,11 @@ BEGIN
     BEGIN
       UPDATE payment_attempts
         SET status = v_attempt_status,
-            provider_transaction_id = CASE WHEN v_attempt_status = 'overpaid' THEN provider_transaction_id ELSE COALESCE(p_transaction_id, provider_transaction_id) END,
+            provider_transaction_id = CASE
+              WHEN v_attempt_status = 'overpaid' OR (p_target = 'failed' AND v_attempt.status = 'succeeded')
+                THEN provider_transaction_id
+              ELSE COALESCE(p_transaction_id, provider_transaction_id)
+            END,
             provider_domain = COALESCE(p_provider_domain, provider_domain),
             last_verified_at = now(),
             succeeded_at = CASE WHEN v_attempt_status IN ('succeeded', 'overpaid') THEN COALESCE(succeeded_at, now()) ELSE succeeded_at END,
@@ -119,7 +123,8 @@ BEGIN
   END IF;
 
   IF (p_target = 'paid' AND v_order_status IN ('paid', 'delivered'))
-    OR (p_target = 'failed' AND v_order_status = 'failed') THEN
+    OR (p_target = 'failed' AND v_order_status = 'failed'
+      AND (p_attempt_id IS NULL OR v_attempt_status <> 'succeeded')) THEN
     INSERT INTO payment_outbox(event_key, event_type, payload)
       SELECT
         'payment:' || id::text || ':' || p_target,
