@@ -915,6 +915,21 @@ export function ordersView({ shell, identity }) {
             : el("span", { class: "muted", text: "Not delivered" })],
         ]),
 
+        el("h3", { class: "detail-heading", text: "Payment attempts" }),
+        (Array.isArray(data.paymentAttempts) ? data.paymentAttempts : []).length === 0
+          ? el("p", { class: "muted", text: "No recorded payment attempts. Historical OPay payments may predate the attempt ledger." })
+          : (data.paymentAttempts || []).map((attempt) => el("div", { class: "detail-block" },
+            definitionList([
+              ["Provider", attempt.provider],
+              ["Attempt status", attempt.status],
+              ["Payment reference", el("code", { class: "reference", text: attempt.reference })],
+              ["Amount", `${attempt.amountKobo} ${attempt.currency} minor units`],
+              ["Provider transaction", attempt.providerTransactionId || el("span", { class: "muted", text: "Not returned" })],
+              ["Provider environment", attempt.providerDomain || el("span", { class: "muted", text: "Not available" })],
+              ["Last verified", attempt.lastVerifiedAt ? formatDateTime(attempt.lastVerifiedAt) : el("span", { class: "muted", text: "Not verified" })],
+              ["Failure code", attempt.failureCode || el("span", { class: "muted", text: "None" })],
+            ]))),
+
         // The spam panel sits ABOVE the history, and only when a flag is active: an
         // unflagged order shows no section at all rather than an empty one.
         // Evidence first: whether this is a returning customer or a possible duplicate
