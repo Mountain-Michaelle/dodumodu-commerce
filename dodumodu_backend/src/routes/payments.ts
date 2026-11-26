@@ -158,9 +158,11 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     }
 
     const verified = await provider.verify(event.reference);
-    const matches = verified.reference === order.reference
-      && verified.amountKobo === order.amount
-      && verified.currency === order.currency
+    const matches = verified.reference === attempt.reference
+      && verified.amountKobo === attempt.amountKobo
+      && verified.currency === attempt.currency
+      && attempt.amountKobo === order.amount
+      && attempt.currency === order.currency
       && (!c.env.PAYSTACK_EXPECTED_DOMAIN || verified.providerDomain === c.env.PAYSTACK_EXPECTED_DOMAIN);
 
     if (!matches) {
@@ -184,6 +186,11 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       const transition = await ordersRepo.applyStatusTransition(
         db, order.id, "awaiting_payment", target, "paystack_webhook",
       );
+      await db.update(paymentAttempts).set({
+        status: target === "paid" ? "succeeded" : "failed",
+        providerTransactionId: verified.transactionId, providerDomain: verified.providerDomain,
+        lastVerifiedAt: new Date(), succeededAt: target === "paid" ? new Date() : null, updatedAt: new Date(),
+      }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
       if (transition.applied) {
         await db.insert(paymentAuditEvents).values({
           orderId: order.id,
