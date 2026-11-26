@@ -8,7 +8,7 @@ export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) 
   const get = (name) => formEl.elements[name]?.value?.trim() || "";
 
   if (get("customerName").length < 2) errors.customerName = "Enter your full name";
-  if (get("paymentMethod") === "pay_now" && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(get("customerEmail"))) {
+  if (get("paymentMethod") === "pay_now" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(get("customerEmail"))) {
     errors.customerEmail = "Enter a valid email address for online payment";
   }
   if (!PHONE_RE.test(get("phone"))) errors.phone = "Enter a valid phone number";
