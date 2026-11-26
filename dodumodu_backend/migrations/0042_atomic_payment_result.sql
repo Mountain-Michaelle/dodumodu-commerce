@@ -57,7 +57,7 @@ BEGIN
 
   IF p_attempt_id IS NOT NULL THEN
     IF p_target = 'paid' THEN
-      IF v_order_status NOT IN ('awaiting_payment', 'failed') AND v_attempt_status <> 'succeeded' THEN
+      IF v_order_status NOT IN ('awaiting_payment', 'failed') AND v_attempt_status NOT IN ('succeeded', 'overpaid') THEN
         v_attempt_status := 'overpaid';
         v_duplicate_success := TRUE;
       ELSE
@@ -70,7 +70,7 @@ BEGIN
     BEGIN
       UPDATE payment_attempts
         SET status = v_attempt_status,
-            provider_transaction_id = COALESCE(p_transaction_id, provider_transaction_id),
+            provider_transaction_id = CASE WHEN v_attempt_status = 'overpaid' THEN provider_transaction_id ELSE COALESCE(p_transaction_id, provider_transaction_id) END,
             provider_domain = COALESCE(p_provider_domain, provider_domain),
             last_verified_at = now(),
             succeeded_at = CASE WHEN v_attempt_status IN ('succeeded', 'overpaid') THEN COALESCE(succeeded_at, now()) ELSE succeeded_at END,
