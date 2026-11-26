@@ -208,7 +208,7 @@ export const orderService = {
     let checkoutUrl: string | undefined;
     if (input.paymentMethod === "pay_now") {
       try {
-        checkoutUrl = await paymentService.createCheckout(env, { reference, amount, currency: "NGN" });
+        checkoutUrl = await paymentService.createCheckout(env, { reference, amount, currency: "NGN", customerEmail: input.customerEmail ?? null });
       } catch (e) {
         logError("payment_checkout_failed", e, { reference });
         throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
