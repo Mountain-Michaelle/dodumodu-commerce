@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
@@ -253,7 +253,6 @@ paymentsRoute.get("/paystack/callback", async (c) => {
       lastVerifiedAt: new Date(), succeededAt: target === "paid" ? new Date() : null, updatedAt: new Date(),
     }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
   }
-  const latest = await ordersRepo.findById(db, order.id);
   const destination = new URL("/thank-you.html", c.env.SITE_URL);
   destination.searchParams.set("reference", order.reference);
   return c.redirect(destination.toString(), 303);
