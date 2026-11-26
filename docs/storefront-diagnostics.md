@@ -109,3 +109,27 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 - Contrast of the five text colours on their tint over the page background is 6.5:1 or better (AA needs 4.5:1); the marker means colour is never the only signal. The wheel stops under `prefers-reduced-motion`.
 - Screen readers: the element supplies `role="status"` and `aria-atomic`; only `error` sets `aria-live="assertive"`, everything else is polite.
 - The retry banner and late-delivery warning share the warning look and keep their own layout; field errors use the error text colour and stay compact next to the field.
+
+## What the evidence tab records about the human check
+
+The storefront sends `checkSignal` with the order: a note on what really happened with the check. The server stores it as a
+risk flag (allowlist; unknown values are ignored and never reject an order; only when the product has the check on, only for a new order).
+
+| signal | flag | meaning |
+|---|---|---|
+| auto | check_auto | a token was issued and no box was ever shown |
+| clicked | check_clicked | the box was shown and the customer completed it |
+| refused | check_refused | the box was shown, untouched, and the 10 s countdown ended |
+| stalled | check_stalled | the customer interacted but no token arrived in time |
+| failed_click | check_failed_click | the customer interacted and Cloudflare then reported a failure (no reload, no retry) |
+| none | check_none | no box and no token within the 10 s wait: stays unverified |
+| script | check_script | Cloudflare's script could not load |
+| error | check_error | Cloudflare reported an error and nothing else explains it |
+
+Timing: Place order waits up to 10 s for the check. If the box appears (before or during that wait) a fresh 10 s window starts with a
+one-second countdown ("Please tick the box above within Ns"). Then the order is sent regardless. A failed click shows
+"Stay calm, submitting your order..." and sends at once. Nothing here blocks the order.
+
+Trust: these are client-reported notes. The admin shows "Auto verified" / "Verified by click" only when `bot_check` is `verified`
+(Cloudflare confirmed the token server-side). "Clicked" is inferred (focus moving into Cloudflare's frame, or the interaction ending):
+Cloudflare does not expose clicks.

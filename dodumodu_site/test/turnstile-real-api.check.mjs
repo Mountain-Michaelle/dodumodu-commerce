@@ -13,7 +13,11 @@ const docListeners = {};
 const counts = () => Object.values(docListeners).reduce((n, l) => n + l.length, 0);
 let activeEl = null;
 const cf = { renders: 0, executes: 0, removes: 0, resets: 0, opts: null, id: 0, all: [] };
+const winListeners = {};
+const blurWindow = () => { for (const fn of winListeners.blur || []) fn({ type: "blur" }); };
 globalThis.window = {
+  addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+  removeEventListener(ev, fn) { winListeners[ev] = (winListeners[ev] || []).filter((f) => f !== fn); },
   turnstile: {
     ready() { /* real api.js: never calls back for async scripts */ },
     render(_el, opts) { cf.renders += 1; cf.opts = opts; cf.all.push(opts); return `w${++cf.id}`; },
@@ -537,4 +541,119 @@ console.log("PASS  idle: the widget is drawn from an idle slot (500 ms bound) or
   assert.equal(t.mod.canAwaitToken(), false);
 }
 console.log("PASS  waitForToken: immediate when fresh, released by token/failure/disposal, bounded, scrolls only for a waiting submit");
+// ---- 11. checkSignal + the box window: what really happened, accurately -------------------------------------------------------
+const startPage = async (tag) => { const t = await page(tag, () => true); t.phone(); window.__turnstileLoaded(); for (let i = 0; i < 100 && !(cf.opts && cf.opts.callback); i++) await wait(20); return t; }; // waits for the idle-drawn widget (slow machines too)
+const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); }; // a click inside Cloudflare's frame: the page loses focus to the frame
+{
+  const t = await startPage("sig-auto");
+  cf.opts.callback("tok"); await wait(5);
+  assert.equal(t.mod.checkSignal(), "auto", "a token with no box ever shown is an auto verification");
+}
+{
+  const t = await startPage("sig-clicked");
+  cf.opts["before-interactive-callback"](); await clickBox();
+  cf.opts["after-interactive-callback"](); cf.opts.callback("tok"); await wait(5);
+  assert.equal(t.mod.checkSignal(), "clicked", "a token after the box is a click verification");
+}
+{
+  const t = await startPage("sig-none");
+  assert.equal(t.mod.checkSignal(), "none", "no box and no token yet: none");
+}
+{
+  // box shown while waiting: the 10 s wait is replaced by a fresh box window with a countdown; the timeout then means refused
+  const t = await startPage("sig-refused");
+  const ticks = [];
+  const t0 = Date.now();
+  const w = t.mod.waitForToken(120, { boxMs: 2300, onCountdown: (n) => ticks.push(n) });
+  await wait(60);
+  cf.opts["before-interactive-callback"]();
+  assert.deepEqual(ticks, [3], "the countdown starts the moment the box appears (rounded up)");
+  await wait(150); // beyond the original 120 ms: the first timer was cancelled
+  assert.equal(ticks.length >= 1, true);
+  const got = await w;
+  assert.equal(got, "");
+  assert.ok(Date.now() - t0 >= 2300, "waited the whole box window, not just the first timeout");
+  assert.ok(ticks.length >= 2 && ticks.every((n, i) => i === 0 || n <= ticks[i - 1]), `countdown only goes down (${ticks})`);
+  assert.equal(t.mod.checkSignal(), "refused", "box shown, never touched, countdown over");
+}
+{
+  // box already up when Place order is tapped: the box window starts at once
+  const t = await startPage("sig-box-first");
+  cf.opts["before-interactive-callback"]();
+  const ticks = [];
+  const w = t.mod.waitForToken(5000, { boxMs: 150, onCountdown: (n) => ticks.push(n) });
+  assert.deepEqual(ticks, [1]);
+  assert.equal(await w, "");
+  assert.equal(t.mod.checkSignal(), "refused");
+}
+{
+  // a click that Cloudflare then reports as failed: no reload, no retry, released at once, and it is called a failed click
+  const t = await startPage("sig-failed");
+  cf.opts["before-interactive-callback"]();
+  const w = t.mod.waitForToken(5000, { boxMs: 5000 });
+  await clickBox();
+  const rendersBefore = cf.renders, scriptsBefore = scripts.length, resetsBefore = cf.resets, t0 = Date.now();
+  const r = cf.opts["error-callback"]("300030");
+  assert.equal(r, true, "handled: Cloudflare's own auto-retry is not allowed to run");
+  assert.equal(await w, "");
+  assert.ok(Date.now() - t0 < 100, "released at once");
+  assert.equal(t.mod.checkSignal(), "failed_click");
+  assert.equal(t.mod.canAwaitToken(), false, "nothing waits for another try");
+  t.fire("input"); t.phone(); await wait(40);
+  assert.equal(cf.renders, rendersBefore, "no new widget is drawn after a failed click (no reload)");
+  assert.equal(cf.resets, resetsBefore);
+  assert.equal(scripts.length, scriptsBefore);
+  assert.equal(cf.removes >= 1, true, "the failed box is removed");
+  const t1 = Date.now();
+  assert.equal(await t.mod.waitForToken(5000), "");
+  assert.ok(Date.now() - t1 < 50, "a second tap does not wait");
+  t.mod.resetTurnstile();
+  assert.equal(t.mod.checkSignal(), "none", "a reset (e.g. a rejected order) starts a clean check state");
+}
+{
+  // an error with the box shown but never touched is NOT a failed click
+  const t = await startPage("sig-err-box");
+  cf.opts["before-interactive-callback"]();
+  assert.equal(cf.opts["error-callback"]("300030"), false, "Cloudflare's retry proceeds");
+  assert.notEqual(t.mod.checkSignal(), "failed_click");
+  assert.equal(t.mod.checkSignal(), "error");
+}
+{
+  // error with no box at all
+  const t = await startPage("sig-err");
+  cf.opts["error-callback"]("110200");
+  assert.equal(t.mod.checkSignal(), "error");
+}
+{
+  // interacted with the box but no token in time
+  const t = await startPage("sig-stalled");
+  cf.opts["before-interactive-callback"](); await clickBox();
+  const w = t.mod.waitForToken(50, { boxMs: 100 });
+  assert.equal(await w, "");
+  assert.equal(t.mod.checkSignal(), "stalled");
+}
+{
+  // the script never loads
+  const t = await page("sig-script", () => true);
+  t.phone();
+  scripts[0].onerror(); await wait(5);
+  assert.equal(t.mod.checkSignal(), "script", "the script request failed and no token exists: reported as script unavailable");
+  host.dataset.sitekey = "0x4AAAAAAAtestkey";
+}
+{
+  // the check is not configured: no claim at all
+  host.dataset.sitekey = "";
+  const t = await page("sig-off", () => true);
+  assert.equal(t.mod.checkSignal(), "");
+  host.dataset.sitekey = "0x4AAAAAAAtestkey";
+}
+{
+  // a customer who is holding a fresh token never sees the box window nor a countdown
+  const t = await startPage("sig-have");
+  cf.opts.callback("tok"); await wait(5);
+  const ticks = [];
+  assert.equal(await t.mod.waitForToken(5000, { onCountdown: (n) => ticks.push(n) }), "tok");
+  assert.deepEqual(ticks, []);
+}
+console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_click / none / error, box window + countdown, no reload after a failed click");
 process.exit(0);

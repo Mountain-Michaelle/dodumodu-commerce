@@ -8,7 +8,7 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, waitForToken, canAwaitToken, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
+import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -437,11 +437,14 @@ export function initProductPage({ slug, productId }) {
       const idempotencyKey = getOrCreateIdempotencyKey();
       if (!freshToken() && canAwaitToken()) {
         say(statusEl, "Securing order...", "loading");
-        const waited = await waitForToken(10000);
-        if (!waited) say(statusEl, "Submitting order...", "loading");
+        // 10 s for the check; if Cloudflare shows its box, a fresh 10 s with a light countdown. Never an error, never a retry.
+        const waited = await waitForToken(10000, { onCountdown: (n) => say(statusEl, `Please tick the box above within ${n}s`, "info") });
+        if (checkSignal() === "failed_click") say(statusEl, "Stay calm, submitting your order...", "loading");
+        else if (!waited) say(statusEl, "Submitting order...", "loading");
       }
       const payload = collectOrderPayload(form, productId);
       payload.turnstileToken = freshToken();
+      payload.checkSignal = checkSignal(); // what really happened with the check, for the evidence tab (a note; the server never trusts it)
       lastAttemptPayload = payload;
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
@@ -490,7 +493,6 @@ export function initProductPage({ slug, productId }) {
 
   /** The order is recorded and nothing more is needed: leave for the thank-you page. */
   function finishOrder(result) {
-    trace("accepted");
     leaving = true;
     clearIdempotencyKey();
     // The order exists: the draft of the same details must not come back on the next visit and fill a second order.
@@ -501,7 +503,6 @@ export function initProductPage({ slug, productId }) {
     // The thank-you page shows this verbatim - it is the server's breakdown, never recomputed in the browser.
     try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* thank-you falls back */ }
     disposeTurnstile(); // terminal: the order is accepted. Free the frame, drop the token, cancel every pending timer and callback
-    trace("navigate");
     window.location.href = "/thank-you.html";
   }
 
@@ -529,7 +530,7 @@ export function initProductPage({ slug, productId }) {
       } catch (err) {
         lastErr = err;
         if (!isTransient(err)) {
-          if (payload.turnstileToken) resetTurnstile();
+          if (payload.turnstileToken || payload.checkSignal === "failed_click") resetTurnstile();
           // A final answer - retrying will not change it. The attempt is over, so the key goes too: the next submit is a new
           // intent. The customer's input is untouched.
           clearIdempotencyKey();

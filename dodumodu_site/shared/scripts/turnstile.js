@@ -97,12 +97,16 @@ const waiters = new Set(); // Place order calls waiting in waitForToken; each ta
 let gen = 0; // identity of the widgets rendered so far
 let activeGen = 0; // the generation allowed to change state: 0 while no widget is live (removed, reset or disposed)
 let scriptRetryTimer = null;
+let boxSeen = false; // Cloudflare showed its box in this check cycle
+let clicked = false; // the customer interacted with the box (inferred: focus moved into Cloudflare's frame, or the interaction ended)
+let sawError = false; // Cloudflare reported an error in this cycle
+let stopClickWatch = null;
 let disposed = false; // terminal: the order was accepted and the page is leaving (see disposeTurnstile)
 const T0 = typeof performance !== "undefined" ? performance.now() : 0;
 
 const hostEl = () => document.getElementById("cf-turnstile");
 const inputEl = () => document.querySelector('input[name="turnstileToken"]');
-const turnstileConfigured = () => Boolean(hostEl()?.dataset.sitekey);
+const turnstileConfigured = () => { const h = hostEl(); return Boolean(h && h.dataset.sitekey); };
 
 /**
  * Timing trail (window.__tsLog), ONLY when the page was opened with #tsdebug: for everyone else this returns at once and keeps
@@ -112,11 +116,11 @@ const turnstileConfigured = () => Boolean(hostEl()?.dataset.sitekey);
 export function trace(event, detail) {
   try {
     if (location.hash.indexOf("tsdebug") < 0) return;
-    const log = (window.__tsLog ||= []);
+    const log = window.__tsLog || (window.__tsLog = []);
     log.push([Math.round(performance.now() - T0), event, detail === undefined ? "" : String(detail).slice(0, 40)]);
     if (log.length > 60) log.shift();
     let pre = document.getElementById("ts-debug");
-    if (!pre) { pre = document.createElement("pre"); pre.id = "ts-debug"; pre.style.cssText = "font:11px/1.3 monospace;white-space:pre-wrap;margin:4px 0;color:#555"; hostEl()?.parentNode?.appendChild(pre); }
+    if (!pre) { pre = document.createElement("pre"); pre.id = "ts-debug"; pre.style.cssText = "font:11px monospace;white-space:pre-wrap;color:#555"; hostEl().parentNode.appendChild(pre); }
     pre.textContent = log.map((r) => r.join(" ")).join("\n");
   } catch { /* diagnostics must never break the check */ }
 }
@@ -134,7 +138,7 @@ function typingNow() {
 }
 
 function tokenIsFresh() {
-  return Boolean(inputEl()?.value) && Date.now() - issuedAt < TOKEN_FRESH_MS;
+  return Boolean((inputEl() || 0).value) && Date.now() - issuedAt < TOKEN_FRESH_MS;
 }
 
 function clearToken() {
@@ -166,12 +170,13 @@ function pump() {
   if (disposed || !turnstileConfigured() || scriptState !== "ready" || !window.turnstile) return;
   if (typingNow()) return void kick(Math.max(50, QUIET_MS - (Date.now() - lastActivity)));
   if (widgetId === null) {
-    if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || draws >= MAX_DRAWS) return;
+    if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || gaveUp === "failed_click" || draws >= MAX_DRAWS) return;
     // Drawing the frame is the heavy step on a weak phone: wait for an idle moment (a customer who pressed Place order is not made to).
     if (!renderDue && waiters.size === 0) return void scheduleRender();
     renderDue = false;
     gaveUp = null; // "exhausted" ends here: this interaction starts a new cycle
     errors = 0;
+    boxSeen = clicked = sawError = false;
     try { return void renderWidget(); } catch { return void giveUp("exhausted", "render-threw"); }
   }
   if (!started && formValid()) execute();
@@ -196,38 +201,70 @@ function cancelRender() {
 /** Hands the token (or "" when there will be none) to every Place order that is waiting, once. */
 function releaseWaiters(value) { for (const w of [...waiters]) w(value); }
 
-function scrollToBox() { try { hostEl()?.scrollIntoView?.({ behavior: "smooth", block: "center" }); } catch { /* cosmetic */ } }
+function scrollToBox() { try { hostEl().scrollIntoView({ behavior: "smooth", block: "center" }); } catch { /* cosmetic */ } }
 
 /** Whether a token can still arrive: a site key exists, the page is not leaving, and the check has not given up for good. */
 export function canAwaitToken() {
-  return turnstileConfigured() && !disposed && gaveUp !== "config" && gaveUp !== "clock" && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+  return turnstileConfigured() && !disposed && gaveUp !== "config" && gaveUp !== "clock" && gaveUp !== "failed_click" && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+}
+
+/**
+ * What really happened with the check, for the order's evidence (never shown to the customer, never trusted by the server as proof):
+ *  auto       a token was issued and no box was ever shown
+ *  clicked    the box was shown and the customer completed it
+ *  refused    the box was shown and the customer did not touch it before the countdown ended
+ *  stalled    the box was shown, the customer interacted, but no token arrived in time
+ *  failed_click  the customer interacted with the box and Cloudflare then reported a failure (no reload, no retry)
+ *  none       no box and no token within the wait
+ *  script     Cloudflare's script could not be loaded
+ *  error      Cloudflare reported an error (or gave up) and nothing else explains it
+ * "" when this build has no bot check. Call it after waitForToken() settles.
+ */
+export function checkSignal() {
+  if (!turnstileConfigured()) return "";
+  if (gaveUp === "failed_click") return "failed_click";
+  if (freshToken()) return boxSeen ? "clicked" : "auto";
+  if (boxSeen) return clicked ? "stalled" : sawError ? "error" : "refused";
+  return scriptState === "failed" ? "script" : sawError || gaveUp ? "error" : "none";
 }
 
 /**
  * Resolves with a fresh token as soon as there is one, or "" after timeoutMs (default 10 s) or as soon as it is certain none will
  * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (autofill, a form
- * with no phone entry), and if Cloudflare asks the customer to tick its box while this waits, the box is scrolled into view.
+ * with no phone entry). If Cloudflare asks the customer to tick its box (before or while this waits), the wait is restarted ONCE
+ * with a fresh boxMs (default 10 s) window, the box is scrolled into view and opts.onCountdown(secondsLeft) is called now and then
+ * once a second (the only interval, and only during that window). Total bound: timeoutMs + boxMs.
  */
-export function waitForToken(timeoutMs = 10000) {
+export function waitForToken(timeoutMs = 10000, opts = {}) {
   const have = freshToken();
   if (have) return Promise.resolve(have);
   if (!canAwaitToken()) return Promise.resolve("");
+  const boxMs = opts.boxMs || 10000;
   return new Promise((resolve) => {
-    let done = false;
-    let to = null;
-    const finish = (value) => { if (done) return; done = true; clearTimeout(to); waiters.delete(finish); resolve(value || ""); };
-    to = setTimeout(() => { trace("submit-wait-timeout"); finish(""); }, timeoutMs);
+    let done, boxed, to, tick;
+    const finish = (value) => { if (done) return; done = true; clearTimeout(to); clearInterval(tick); waiters.delete(finish); resolve(value || ""); };
+    const box = () => {
+      if (done || boxed) return;
+      boxed = true;
+      clearTimeout(to);
+      const end = Date.now() + boxMs;
+      const say = () => { try { opts.onCountdown(Math.ceil((end - Date.now()) / 1000) || 1); } catch { /* cosmetic */ } };
+      to = setTimeout(finish, boxMs);
+      tick = setInterval(say, 1000);
+      say();
+      scrollToBox();
+    };
+    finish.box = box;
+    to = setTimeout(finish, timeoutMs);
     waiters.add(finish);
-    trace("submit-wait");
-    if (interactive) scrollToBox();
-    try { arm(); kick(); } catch { trace("submit-wait-start-failed"); finish(""); } // a script that cannot even be requested: nothing to wait for
+    if (interactive) box();
+    try { arm(); kick(); } catch { finish(); } // a script that cannot even be requested: nothing to wait for
   });
 }
 
 function execute() {
   if (started || widgetId === null || !window.turnstile) return;
   started = true;
-  trace("execute");
   try { window.turnstile.execute(widgetId); } catch { giveUp("exhausted", "execute-threw"); }
 }
 
@@ -236,6 +273,7 @@ function removeWidget() {
   clearTimeout(removeTimer);
   removeTimer = null;
   if (stopFocusGuard) stopFocusGuard();
+  if (stopClickWatch) stopClickWatch();
   const id = widgetId;
   widgetId = null;
   activeGen = 0; // every callback of the removed widget is now ignored
@@ -294,6 +332,17 @@ function guardFocus() {
   if (host.contains(document.activeElement)) { give(); stop(); } // the frame already holds focus when render() returns
 }
 
+/**
+ * Cloudflare gives no "clicked" event. Clicking inside its cross-origin frame moves focus into the frame, which the page sees as
+ * the window losing focus while document.activeElement is the frame. That, or the end of the interaction, is what "clicked" means.
+ */
+function watchClick() {
+  if (stopClickWatch) stopClickWatch();
+  const on = () => setTimeout(() => { if (hostEl().contains(document.activeElement)) clicked = true; }, 0);
+  window.addEventListener("blur", on);
+  stopClickWatch = () => { window.removeEventListener("blur", on); stopClickWatch = null; };
+}
+
 // ---- The widget -----------------------------------------------------------------------------------------------------------
 
 function renderWidget() {
@@ -334,6 +383,8 @@ function renderWidget() {
       if (g !== activeGen) return true; // an old widget's error: handled, and it changes nothing
       const c = classifyTurnstileError(code);
       trace("error", `${code} ${c.kind} #${errors + 1}`); // the next "retry" is Cloudflare's own
+      sawError = true;
+      if (boxSeen && clicked) { giveUp("failed_click", String(code)); return true; } // a person acted and it failed: no reload, no retry
       clearToken();
       interactive = false;
       if (!c.retryable) { giveUp(c.kind, String(code)); return true; }
@@ -343,15 +394,16 @@ function renderWidget() {
           return false;
     },
     "unsupported-callback"() { if (g !== activeGen) return true; giveUp("config", "unsupported browser"); return true; },
-    "expired-callback"() { if (g !== activeGen) return; trace("expired"); clearToken(); },
+    "expired-callback"() { if (g !== activeGen) return; clearToken(); },
     "before-interactive-callback"() {
       if (g !== activeGen) return;
-      interactive = true;
+      interactive = boxSeen = true;
+      try { watchClick(); } catch { /* best effort: without it a failed box is still never retried, only not called a click */ }
       showBox(true);
       trace("interaction-required");
-      if (waiters.size) scrollToBox(); // a Place order is waiting on this tick: bring the box into view
+      for (const w of [...waiters]) if (w.box) w.box(); // a Place order is waiting: restart its wait with the box window, scroll to it
     },
-    "after-interactive-callback"() { if (g === activeGen) interactive = false; },
+    "after-interactive-callback"() { if (g === activeGen) { interactive = false; clicked = true; } },
   }); } catch (e) { activeGen = 0; throw e; }
   widgetId = id;
   guardFocus();
@@ -372,7 +424,7 @@ function loadScript() {
   script.src = API_SRC;
   script.async = true;
   script.onerror = () => {
-    script.remove?.();
+    if (script.remove) script.remove();
     trace("script-failed", scriptTries);
     scriptState = "failed";
     if (scriptTries <= SCRIPT_RETRIES_AT_ONCE && !disposed) {
@@ -396,14 +448,13 @@ export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
   armed = true;
   isReady = typeof ready === "function" ? ready : null;
-  if (!formEl?.addEventListener) return;
-  let first = true;
+  if (!formEl || !formEl.addEventListener) return;
   const go = (e) => {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
     if (e && e.type === "change" && t && t.name === "phone" && String(t.value || "").replace(/\D/g, "").length >= 8) {
-      if (first) { first = false; trace("phone-entered"); }
+      trace("phone-entered");
       arm();
     }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
@@ -426,6 +477,7 @@ function stopAll(why) {
   removeWidget(); // also invalidates every callback of the widget
   gaveUp = null;
   errors = 0;
+  boxSeen = clicked = sawError = false;
   releaseWaiters("");
 }
 

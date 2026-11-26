@@ -276,6 +276,7 @@ async function withCheck(opts = {}) {
   await sleep(400);
   assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
+  assert.equal(t.posts[0].checkSignal, "none", "evidence: no challenge appeared and no token arrived");
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
   assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
@@ -292,6 +293,7 @@ async function withCheck(opts = {}) {
   t.solve("tok-in-time"); await sleep(60);
   assert.equal(t.posts.length, 1, "released by the token, not by the timeout");
   assert.equal(t.posts[0].turnstileToken, "tok-in-time");
+  assert.equal(t.posts[0].checkSignal, "auto", "evidence: a token with no box shown");
   t.window.close();
 }
 
@@ -306,10 +308,11 @@ async function withCheck(opts = {}) {
   assert.equal(scrolled, 0, "while the customer is still on the form, the page is left where it is");
   submit(t.doc); await sleep(20);
   assert.equal(scrolled, 1, "Place order while the box is up brings it into view");
-  assert.equal(t.status(), "Securing order...");
+  assert.match(t.status(), /^Please tick the box above within \d+s$/, "and the countdown starts at once");
   t.solve("tok-ticked"); await sleep(60);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].turnstileToken, "tok-ticked");
+  assert.equal(t.posts[0].checkSignal, "clicked", "evidence: box shown, then a token");
   t.window.close();
 }
 
@@ -325,6 +328,65 @@ async function withCheck(opts = {}) {
   assert.equal(t.window.__cfgs.length, 1, "the check was started by Place order");
   t.solve("tok-started-late"); await sleep(60);
   assert.equal(t.posts[0].turnstileToken, "tok-started-late");
+  t.window.close();
+}
+
+// 4b5. the box appears while waiting: a fresh window with a light countdown; not completed -> the order goes out as "refused"
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(20);
+  assert.equal(t.status(), "Securing order...");
+  t.window.__cfgs.at(-1)["before-interactive-callback"](); await sleep(20);
+  assert.match(t.status(), /^Please tick the box above within \d+s$/, "a light countdown, nothing else");
+  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "info");
+  assert.equal(t.posts.length, 0, "still waiting for the customer");
+  await sleep(450);
+  assert.equal(t.posts.length, 1, "countdown over: the order is submitted");
+  assert.equal(t.posts[0].turnstileToken, "");
+  assert.equal(t.posts[0].checkSignal, "refused", "evidence: challenge shown, not completed");
+  assert.ok(t.last()?.reference, "straight to the thank-you page");
+  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false");
+  t.window.close();
+}
+
+// 4b6. a click that fails: no reload, no retry, "Stay calm, submitting your order...", straight to the order, recorded as failed_click
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  const drawn = t.window.__cfgs.length;
+  const host = t.doc.getElementById("cf-turnstile");
+  const frame = t.doc.createElement("iframe"); host.appendChild(frame);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  submit(t.doc); await sleep(20);
+  assert.match(t.status(), /^Please tick the box above/);
+  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true, attributes: true });
+  frame.focus(); t.window.dispatchEvent(new t.window.Event("blur")); await sleep(10); // the customer clicked inside Cloudflare's frame
+  t.window.__cfgs.at(-1)["error-callback"]("300030");
+  await sleep(40);
+  assert.ok(seen.some((m) => m.startsWith("Stay calm, submitting your order")), `messages: ${JSON.stringify(seen)}`);
+  await sleep(100);
+  assert.equal(t.posts.length, 1, "submitted at once, not after the countdown");
+  assert.equal(t.posts[0].checkSignal, "failed_click");
+  assert.equal(t.posts[0].turnstileToken, "");
+  assert.equal(t.window.__cfgs.length, drawn, "the widget was NOT drawn again (no reload)");
+  assert.ok(t.last()?.reference, "straight to the thank-you page");
+  t.window.close();
+}
+
+// 4b7. an error before the customer touched anything does not claim a click
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  t.window.__cfgs.at(-1)["error-callback"]("300030");
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.notEqual(t.posts[0].checkSignal, "failed_click");
+  assert.equal(t.posts[0].checkSignal, "error");
   t.window.close();
 }
 

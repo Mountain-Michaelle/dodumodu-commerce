@@ -551,7 +551,8 @@ ok("turnstile: api.js is appended at once (no delay) when started, and loaded th
     && /render=explicit&onload=__turnstileLoaded/.test(turnstileCode) && !/turnstile\.ready\(/.test(turnstileCode));
 ok("turnstile: render/execute wait for a pause in typing and for a valid form; ONE scheduler, one timer, no polling",
   /QUIET_MS/.test(turnstileCode) && /function pump\(/.test(turnstileCode) && /execution: staged \? "execute" : "render"/.test(turnstileCode)
-    && !/setInterval\(/.test(turnstileCode) && (turnstileCode.match(/let timer\b/g) || []).length === 1
+    && (turnstileCode.match(/setInterval\(/g) || []).length === 1 && /tick = setInterval\(say, 1000\)/.test(turnstileCode) // the ONLY interval: the 1 s countdown while a Place order waits on the box
+    && (turnstileCode.match(/let timer\b/g) || []).length === 1
     && !/later\(|runQueued|goUrgent|scheduleRestart|restartSolve|rebuild\(/.test(turnstileCode));
 ok("turnstile: Cloudflare owns retrying (retry:auto), and none of the old custom retry machinery is left",
   /retry: "auto"/.test(turnstileCode) && !/AUTO_RESTARTS|MAX_WAITING_RETRIES|WAKE_GAP_MS|MAX_WAKE_DRAWS|BOX_PATIENCE_MS|FRESH_SOLVE_MS|RESTART_AFTER_ERROR_MS|STALL_MS\b|turnstile\.reset\(/.test(turnstileCode));
@@ -568,8 +569,8 @@ ok("turnstile: diagnostics are off unless the page was opened with #tsdebug, and
 ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
 ok("turnstile: the page only scrolls to the box for a Place order that is waiting on it (never from under a customer who is typing)",
   (turnstileCode.match(/behavior:\s*"smooth"/g) || []).length === 1 && /function scrollToBox/.test(turnstileCode)
-    && /if \(waiters\.size\) scrollToBox\(\)/.test(turnstileCode) && /if \(interactive\) scrollToBox\(\)/.test(turnstileCode)
-    && (turnstileCode.match(/scrollToBox\(\)/g) || []).length === 3);
+    && /if \(interactive\) box\(\)/.test(turnstileCode) && /w\.box\(\)/.test(turnstileCode)
+    && (turnstileCode.match(/scrollToBox\(\)/g) || []).length === 2); // the definition and the one call inside the waiter's box window
 ok("orders: the page never reads a bot-check status from the response and never asks for a second submit",
   !/botCheck|turnstile_failed|Tap Place order|once more/.test(orchestrateSource));
 ok("orders: one idempotency key per order, chosen before the wait and reused by every retry and by a reload in the same tab",
