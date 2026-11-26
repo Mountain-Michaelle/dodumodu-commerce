@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
-import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox } from "../schema";
+import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox, orders } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
 import type { PaymentProviderId } from "../payments/types";
@@ -39,6 +39,18 @@ async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20
   let processed = 0;
   let retried = 0;
   let deadLettered = 0;
+  const references = [...new Set(due.map((item) => item.paymentReference).filter((value): value is string => Boolean(value)))];
+  const attemptRows = references.length
+    ? await db.select().from(paymentAttempts).where(inArray(paymentAttempts.reference, references))
+    : [];
+  const attemptByReference = new Map(attemptRows.map((attempt) => [attempt.reference, attempt]));
+  const orderIds = [...new Set(attemptRows.map((attempt) => attempt.orderId))];
+  const conditions = [];
+  if (orderIds.length) conditions.push(inArray(orders.id, orderIds));
+  if (references.length) conditions.push(inArray(orders.reference, references));
+  const orderRows = conditions.length ? await db.select().from(orders).where(or(...conditions)) : [];
+  const orderById = new Map(orderRows.map((order) => [order.id, order]));
+  const orderByReference = new Map(orderRows.map((order) => [order.reference, order]));
 
   for (const item of due) {
     const leaseUntil = new Date(Date.now() + 30_000);
@@ -67,11 +79,8 @@ async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20
     }
 
     try {
-      const [attempt] = await db.select().from(paymentAttempts)
-        .where(eq(paymentAttempts.reference, reference)).limit(1);
-      const order = attempt
-        ? await ordersRepo.findById(db, attempt.orderId)
-        : await ordersRepo.findByReference(db, reference);
+      const attempt = attemptByReference.get(reference);
+      const order = attempt ? orderById.get(attempt.orderId) : orderByReference.get(reference);
       if (!order) {
         await retryInboxRow(db, item.id, claimed.attemptCount, "order_not_found", countResult);
         continue;
@@ -139,6 +148,16 @@ async function processRegisteredProviderInboxBatch(
   let retried = 0;
   let deadLettered = 0;
   const countResult = (kind: "retried" | "deadLettered") => { if (kind === "retried") retried += 1; else deadLettered += 1; };
+  const references = [...new Set(due.map((item) => item.paymentReference).filter((value): value is string => Boolean(value)))];
+  const attemptRows = references.length
+    ? await db.select().from(paymentAttempts).where(inArray(paymentAttempts.reference, references))
+    : [];
+  const attemptByReference = new Map(attemptRows.map((attempt) => [attempt.reference, attempt]));
+  const orderIds = [...new Set(attemptRows.map((attempt) => attempt.orderId))];
+  const orderRows = orderIds.length
+    ? await db.select().from(orders).where(inArray(orders.id, orderIds))
+    : [];
+  const orderById = new Map(orderRows.map((order) => [order.id, order]));
 
   for (const item of due) {
     const leaseUntil = new Date(Date.now() + 30_000);
@@ -161,13 +180,12 @@ async function processRegisteredProviderInboxBatch(
         deadLettered += 1;
         continue;
       }
-      const [attempt] = await db.select().from(paymentAttempts)
-        .where(eq(paymentAttempts.reference, event.reference)).limit(1);
+      const attempt = attemptByReference.get(event.reference);
       if (!attempt) {
         await retry("payment_attempt_not_found");
         continue;
       }
-      const order = await ordersRepo.findById(db, attempt.orderId);
+      const order = orderById.get(attempt.orderId);
       if (!order) {
         await retry("order_not_found");
         continue;
