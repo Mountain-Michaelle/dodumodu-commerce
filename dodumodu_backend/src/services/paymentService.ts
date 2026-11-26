@@ -104,7 +104,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     const registeredProvider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
     if (registeredProvider) {
       const verified = await registeredProvider.verify(attempt.reference);
-      if (verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+      if (verified.provider !== attempt.provider || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
         || verified.currency !== attempt.currency
         || (attempt.provider === "paystack" && env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== env.PAYSTACK_EXPECTED_DOMAIN)) {
         throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
@@ -182,6 +182,10 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
         customerEmail: order.customerEmail ?? "",
         metadata: { orderReference: order.reference, orderId: order.id },
       });
+      if (initialized.provider !== attempt.provider || initialized.reference !== attempt.reference
+        || !/^https:\/\//i.test(initialized.checkoutUrl)) {
+        throw new PaymentProviderError("The provider returned an invalid checkout session.", "invalid_response", true);
+      }
       checkoutUrl = initialized.checkoutUrl;
       providerReference = initialized.providerReference;
       accessCode = initialized.accessCode;
@@ -535,7 +539,8 @@ export const paymentService = {
           const provider = createPaymentProviderRegistry(env).get(providerId as PaymentProviderId);
           if (provider) {
             const result = await provider.verify(expectedReference);
-            const matches = result.reference === expectedReference
+            const matches = result.provider === providerId
+              && result.reference === expectedReference
               && result.amountKobo === expectedAmount
               && result.currency === expectedCurrency
               && (providerId !== "paystack" || !env.PAYSTACK_EXPECTED_DOMAIN || result.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
