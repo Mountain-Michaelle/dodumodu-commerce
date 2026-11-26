@@ -255,7 +255,7 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   if (!checkoutUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
   const [newAttempt] = await db.select().from(paymentAttempts)
     .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
-  if (!newAttempt || !newAttempt.checkoutUrl) {
+  if (!newAttempt) {
     return c.json({ error: "Payment initialization is still being confirmed" }, 409);
   }
   return c.json({ checkoutUrl, paymentReference: newAttempt.reference, orderReference: order.reference });
