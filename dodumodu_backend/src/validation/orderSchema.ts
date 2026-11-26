@@ -57,7 +57,9 @@ export const orderSchema = z.object({
   deliveryDate: z.enum(["today", "tomorrow", "next_tomorrow"]),
   paymentMethod: z.enum(["pay_now", "cod"]),
   questionNotes: printable(500).optional(),
-}).superRefine((value, context) => {
+});
+
+export const orderCreateSchema = orderSchema.superRefine((value, context) => {
   if (value.paymentMethod === "pay_now" && !value.customerEmail) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["customerEmail"], message: "Enter a valid email address for online payment." });
   }
