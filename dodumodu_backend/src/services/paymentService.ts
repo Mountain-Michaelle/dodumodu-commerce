@@ -125,7 +125,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       await ordersRepo.applyPaymentResult(db, {
         attemptId: attempt.id,
         orderId: order.id,
-        provider: attempt.provider as "paystack" | "opay",
+        provider: attempt.provider,
         reference: attempt.reference,
         amountKobo: attempt.amountKobo,
         currency: attempt.currency,
@@ -568,7 +568,7 @@ export const paymentService = {
         const result = await ordersRepo.applyPaymentResult(db, {
           attemptId: attempt?.id ?? null,
           orderId: order.id,
-          provider: providerId as "paystack" | "opay",
+          provider: providerId,
           reference: verification.reference,
           amountKobo: verification.amountKobo,
           currency: verification.currency,
