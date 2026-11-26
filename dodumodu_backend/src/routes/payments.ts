@@ -1,8 +1,12 @@
 import { Hono } from "hono";
+import { eq } from "drizzle-orm";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
+import { paymentWebhookEvents, paymentAuditEvents } from "../schema";
+import { ordersRepo } from "../data/ordersRepo";
+import { resolvePaymentProvider } from "../payments/registry";
 
 /** §5.11 — alert when something needs operator attention.
  *
@@ -85,6 +89,131 @@ paymentsRoute.post("/opay-callback", async (c) => {
     case "no_op":
       return c.json({ received: true });
   }
+});
+
+/**
+ * Paystack webhook ingress. The raw request body is signature-checked before parsing,
+ * then durably inserted before any acknowledgement. Provider verification is performed
+ * server-to-server; webhook fields and browser redirects are never payment authority.
+ */
+paymentsRoute.post("/paystack-webhook", async (c) => {
+  const rawBody = await c.req.text();
+  if (rawBody.length > 256 * 1024) return c.json({ error: "Payload too large" }, 413);
+
+  const provider = resolvePaymentProvider({
+    ...c.env,
+    PAYMENT_DEFAULT_PROVIDER: "paystack",
+    PAYMENT_ENABLED_PROVIDERS: "paystack",
+  });
+  const signature = await provider.verifyWebhook(rawBody, c.req.raw.headers, c.env);
+  if (!signature.valid) return c.json({ error: "Invalid webhook signature" }, 401);
+
+  const event = provider.parseWebhook(rawBody);
+  if (!event) return c.json({ error: "Invalid webhook payload" }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  // UNIQUE(provider,event_id) is the deduplication authority. A duplicate is safe to ack
+  // because the original event was durably accepted before its first acknowledgement.
+  const [accepted] = await db.insert(paymentWebhookEvents).values({
+    provider: "paystack",
+    eventId: event.eventId,
+    eventType: event.eventType,
+    paymentReference: event.reference,
+    payload: JSON.parse(rawBody) as Record<string, unknown>,
+    signatureVersion: signature.signatureVersion ?? "unknown",
+    processingStatus: "processing",
+  }).onConflictDoNothing().returning({ id: paymentWebhookEvents.id });
+  if (!accepted) return c.json({ received: true, duplicate: true });
+
+  try {
+    const order = await ordersRepo.findByReference(db, event.reference);
+    if (!order) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "retry",
+        lastErrorCode: "order_not_found",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, queued: true });
+    }
+
+    const verified = await provider.verify(event.reference);
+    const matches = verified.reference === order.reference
+      && verified.amountKobo === order.amount
+      && verified.currency === order.currency
+      && (!c.env.PAYSTACK_EXPECTED_DOMAIN || verified.providerDomain === c.env.PAYSTACK_EXPECTED_DOMAIN);
+
+    if (!matches) {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id,
+        provider: "paystack",
+        eventType: "payment_verification_mismatch",
+        outcome: "manual_review",
+        detail: { reference: event.reference, amountMatches: verified.amountKobo === order.amount,
+          currencyMatches: verified.currency === order.currency, referenceMatches: verified.reference === order.reference },
+      });
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "dead_letter", lastErrorCode: "verification_mismatch",
+        processedAt: new Date(),
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, reviewRequired: true });
+    }
+
+    if (verified.status === "success" || verified.status === "failed") {
+      const target = verified.status === "success" ? "paid" : "failed";
+      const transition = await ordersRepo.applyStatusTransition(
+        db, order.id, "awaiting_payment", target, "paystack_webhook",
+      );
+      if (transition.applied) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id,
+          provider: "paystack",
+          eventType: "payment_status_verified",
+          outcome: target,
+          detail: { reference: verified.reference, transactionId: verified.transactionId, domain: verified.providerDomain },
+        });
+      }
+    }
+
+    await db.update(paymentWebhookEvents).set({
+      processingStatus: "processed", processedAt: new Date(), lastErrorCode: null,
+    }).where(eq(paymentWebhookEvents.id, accepted.id));
+    return c.json({ received: true });
+  } catch (error) {
+    await db.update(paymentWebhookEvents).set({
+      processingStatus: "retry",
+      attemptCount: 1,
+      lastErrorCode: "processing_error",
+      nextAttemptAt: new Date(Date.now() + 60_000),
+    }).where(eq(paymentWebhookEvents.id, accepted.id));
+    throw error;
+  }
+});
+
+// The browser callback is only a prompt to verify. No query-string status is trusted.
+paymentsRoute.get("/paystack/callback", async (c) => {
+  const reference = c.req.query("reference") ?? "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference)) return c.json({ error: "Invalid reference" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const order = await ordersRepo.findByReference(db, reference);
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  const provider = resolvePaymentProvider({
+    ...c.env,
+    PAYMENT_DEFAULT_PROVIDER: "paystack",
+    PAYMENT_ENABLED_PROVIDERS: "paystack",
+  });
+  const verified = await provider.verify(reference);
+  if (verified.reference !== order.reference || verified.amountKobo !== order.amount
+    || verified.currency !== order.currency
+    || (c.env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== c.env.PAYSTACK_EXPECTED_DOMAIN)) {
+    return c.json({ paymentStatus: "review_required" }, 409);
+  }
+  if (verified.status === "success" || verified.status === "failed") {
+    await ordersRepo.applyStatusTransition(
+      db, order.id, "awaiting_payment", verified.status === "success" ? "paid" : "failed", "paystack_callback_verify",
+    );
+  }
+  const latest = await ordersRepo.findById(db, order.id);
+  return c.json({ reference: order.reference, paymentStatus: latest?.status ?? "unknown" });
 });
 
 // cron-job.org hits this every 5 minutes with a shared secret header — not a
