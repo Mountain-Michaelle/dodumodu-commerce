@@ -208,10 +208,14 @@ export const paymentService = {
     const stale = await ordersRepo.findStalePending(db, RECONCILE_STALE_MINUTES);
     const repaired: number[] = [];
     const alerts: { orderId: number; reference: string; reason: string }[] = [];
+    // One indexed batch read avoids an attempt lookup for every order.
+    const attempts = stale.length
+      ? await db.select().from(paymentAttempts).where(inArray(paymentAttempts.orderId, stale.map((order) => order.id)))
+      : [];
+    const attemptByOrder = new Map(attempts.map((attempt) => [attempt.orderId, attempt]));
 
     for (const order of stale) {
-      const [attempt] = await db.select().from(paymentAttempts)
-        .where(eq(paymentAttempts.orderId, order.id)).limit(1);
+      const attempt = attemptByOrder.get(order.id);
       let status: "SUCCESS" | "FAILED" | null = null;
       if (!attempt || attempt.provider === "opay") {
         const opayStatus = await opayClient.getPaymentStatus(env, order.reference);
