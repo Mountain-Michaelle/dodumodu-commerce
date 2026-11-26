@@ -42,6 +42,10 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     if (providerId === "paystack" && !order.customerEmail) {
       throw new PaymentProviderError("A customer email is required for online payment.", "invalid_response", false);
     }
+    if (isRetry && order.status === "failed") {
+      const transition = await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
+      if (transition.illegal) throw new PaymentProviderError("This order is no longer eligible for payment retry.", "mismatch", false);
+    }
     const now = new Date();
     const paymentReference = isRetry
       ? `ddmp-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`
@@ -62,9 +66,6 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     const reserved = created ?? active;
     if (!reserved) {
       throw new PaymentProviderError("The payment attempt could not be reserved. Please retry.", "http_error", true);
-    }
-    if (isRetry && order.status === "failed") {
-      await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
     }
     return reserved;
   };
