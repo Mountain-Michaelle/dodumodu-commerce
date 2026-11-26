@@ -195,8 +195,6 @@ const manualOrderSchema = orderSchema.omit({ turnstileToken: true, idempotencyKe
   }
 });
 
-});
-
 // GET /admin-v2/orders/form-options — what the "+ New order" modal needs, behind orders.add (not products.view,
 // so an operator who may enter orders does not also get the product catalogue admin).
 orderV2Routes.get("/form-options", async (c) => guarded(c, async () => {
