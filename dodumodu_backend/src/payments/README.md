@@ -16,7 +16,7 @@ This folder defines the provider boundary and the currently implemented Paystack
 - Paystack callbacks and webhooks resolve the order through the exact attempt reference, not through browser-provided status.
 - Refund and dispute events are recorded for operator review and never treated as payment success.
 - A PostgreSQL function, `apply_payment_result`, atomically updates the attempt, legacy order-status projection, status history, duplicate-success audit and notification outbox. This is designed for the production Neon HTTP driver.
-- The protected `POST /process-payment-jobs` endpoint drains bounded webhook-inbox retries, reconciles pending attempts and delivers the notification outbox. It uses `x-cron-secret` matching `RECONCILE_CRON_SECRET`.
+- The protected `POST /process-payment-jobs` endpoint drains bounded webhook-inbox retries, reconciles pending attempts and delivers the notification outbox. A Cloudflare Cron Trigger runs it every five minutes through the Worker `scheduled` handler, which supplies `RECONCILE_CRON_SECRET` internally.
 
 ## Required migrations
 
@@ -25,6 +25,7 @@ Apply the migrations in order using the repository migration runner:
 1. `0040_payment_gateway_foundation.sql`
 2. `0041_payment_job_leases.sql`
 3. `0042_atomic_payment_result.sql`
+4. `0043_reserve_payment_attempt.sql` — order-locked attempt reservation and immutable payment-attempt snapshots.
 
 Test the migration chain against a non-production database before production. The database function in 0042 is required by all provider-confirmed payment transitions.
 
@@ -39,10 +40,10 @@ Test the migration chain against a non-production database before production. Th
 - `RECONCILE_CRON_SECRET` (secret used by the payment-job endpoint)
 - Existing `DATABASE_URL` and required Worker configuration
 
-Configure the Paystack dashboard webhook to `/paystack-webhook`. Configure a trusted scheduler to POST `/process-payment-jobs` with the `x-cron-secret` header. A one-minute schedule is suitable for bounded retry/reconciliation batches; tune only after observing provider rate limits and database usage.
+Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger runs the bounded job every five minutes; the protected endpoint remains available for controlled manual invocation.
 
 Never put Paystack secrets in `wrangler.toml`, the storefront, or committed environment files. Use sandbox credentials for integration tests. Live enablement requires the merchant account to meet Paystack's eligibility and verification requirements.
 
 ## Not yet accepted as production-ready
 
-The implementation still requires a successful full CI run, database-backed concurrency/failure tests, migration verification on a disposable PostgreSQL/Neon database, Worker dry-run, and a Paystack sandbox end-to-end transaction. Monnify and Flutterwave adapters are not implemented; the registry deliberately rejects them until real adapters are added and tested.
+The implementation still requires a successful full CI run, migration and database-test verification on disposable PostgreSQL, Worker dry-run, and a Paystack sandbox end-to-end transaction. Monnify and Flutterwave adapters are not implemented; the registry deliberately rejects them until real adapters are added and tested.
