@@ -331,6 +331,11 @@ export const paymentService = {
         eventType: "payment_verification_mismatch", outcome: "manual_review",
         detail: { reference: payload.reference, amountMatches: payload.amount === expectedAmount, currencyMatches: payload.currency === expectedCurrency },
       });
+      await db.insert(paymentOutbox).values({
+        eventKey: "payment-review:opay:" + inboxRow.id,
+        eventType: "payment_review_required",
+        payload: { orderId: order.id, reference: order.reference, amount: payload.amount, currency: payload.currency, reason: "opay_amount_currency_mismatch" },
+      }).onConflictDoNothing();
       await db.update(paymentWebhookEvents).set({
         processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "amount_currency_mismatch", processedAt: new Date(),
       }).where(eq(paymentWebhookEvents.id, inboxRow.id));
