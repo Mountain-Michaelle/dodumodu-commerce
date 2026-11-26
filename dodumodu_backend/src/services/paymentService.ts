@@ -198,6 +198,76 @@ export const paymentService = {
     return applied ? { kind: "applied", order: updated! } : { kind: "no_op", order: updated ?? order };
   },
 
+  /** Deliver durable payment notifications independently of webhook acknowledgement. */
+  async processOutbox(db: Db, limit = 20) {
+    const now = new Date();
+    const due = await db.select().from(paymentOutbox).where(and(
+      inArray(paymentOutbox.status, ["pending", "retry", "processing"]),
+      lte(paymentOutbox.nextAttemptAt, now),
+      or(isNull(paymentOutbox.leaseUntil), lt(paymentOutbox.leaseUntil, now)),
+    )).orderBy(asc(paymentOutbox.id)).limit(limit);
+
+    let delivered = 0;
+    let retried = 0;
+    let deadLettered = 0;
+    for (const item of due) {
+      const leaseUntil = new Date(Date.now() + 30_000);
+      const [claimed] = await db.update(paymentOutbox).set({
+        status: "processing",
+        attemptCount: item.attemptCount + 1,
+        leaseUntil,
+      }).where(and(
+        eq(paymentOutbox.id, item.id),
+        inArray(paymentOutbox.status, ["pending", "retry", "processing"]),
+        or(isNull(paymentOutbox.leaseUntil), lt(paymentOutbox.leaseUntil, new Date())),
+      )).returning();
+      if (!claimed) continue;
+
+      const payload = item.payload;
+      const orderId = payload.orderId;
+      const reference = payload.reference;
+      const amount = payload.amount;
+      const currency = payload.currency;
+      if (typeof orderId !== "number" || typeof reference !== "string"
+        || typeof amount !== "number" || typeof currency !== "string"
+        || (item.eventType !== "payment_succeeded" && item.eventType !== "payment_failed")) {
+        await db.update(paymentOutbox).set({
+          status: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_outbox_payload", deliveredAt: new Date(),
+        }).where(eq(paymentOutbox.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+
+      try {
+        const succeeded = item.eventType === "payment_succeeded";
+        await notificationService.createForAdmins(db, {
+          type: succeeded ? "payment_succeeded" : "payment_failed",
+          title: succeeded ? "Payment received" : "Payment failed",
+          body: `${reference} - ${amount} ${currency}`,
+          href: `/orders/${orderId}`,
+          dedupeKey: item.eventKey,
+        });
+        await db.update(paymentOutbox).set({
+          status: "delivered", leaseUntil: null, deliveredAt: new Date(), lastErrorCode: null,
+        }).where(eq(paymentOutbox.id, item.id));
+        delivered += 1;
+      } catch {
+        const count = claimed.attemptCount;
+        const terminal = count >= 10;
+        await db.update(paymentOutbox).set({
+          status: terminal ? "dead_letter" : "retry",
+          leaseUntil: null,
+          lastErrorCode: "notification_delivery_failed",
+          nextAttemptAt: new Date(Date.now() + Math.min(3_600_000, 30_000 * (2 ** Math.min(count, 7)))),
+          deliveredAt: terminal ? new Date() : null,
+        }).where(eq(paymentOutbox.id, item.id));
+        if (terminal) deadLettered += 1;
+        else retried += 1;
+      }
+    }
+    return { selected: due.length, delivered, retried, deadLettered };
+  },
+
   /** Legacy reconciliation. Provider-independent attempt reconciliation is added separately. */
   async reconcilePending(db: Db, env: Env) {
     const stale = await ordersRepo.findStalePending(db, RECONCILE_STALE_MINUTES);
