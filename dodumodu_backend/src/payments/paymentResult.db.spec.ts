@@ -220,6 +220,7 @@ test("a stale failed event cannot downgrade a previously successful attempt", as
   await ordersRepo.applyPaymentResult(db, {
     ...success,
     target: "failed",
+    transactionId: "txn-stale-failure-" + randomUUID(),
     source: "stale_failure_after_success",
     currentOrderStatus: "paid",
   });
@@ -228,4 +229,5 @@ test("a stale failed event cannot downgrade a previously successful attempt", as
   const [updatedAttempt] = await db.select().from(paymentAttempts).where(eq(paymentAttempts.id, attempt.id));
   assert.equal(updatedOrder.status, "paid");
   assert.equal(updatedAttempt.status, "succeeded");
+  assert.equal(updatedAttempt.providerTransactionId, success.transactionId);
 });
