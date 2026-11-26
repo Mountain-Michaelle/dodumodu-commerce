@@ -2,34 +2,53 @@
 
 Branch: `feat/payment-gateway-abstraction-paystack`
 
-This branch contains an incremental implementation, **not a production-ready completed migration**. The GitHub connector was used to edit and commit source files, but no local shell, database, Node test runner, or Cloudflare Worker runtime was available in this session. The next engineer must install dependencies and run the checks below before treating any behavior as verified.
+This is an implementation handoff for programmer verification and code correction. It is **not yet a production-readiness claim**: the repository was edited through GitHub, but no local Node runtime, test database, Worker runtime, or Paystack sandbox transaction was available in this session.
 
-## Changes made in this implementation pass
+## Implemented in this pass
 
-- Added mocked Paystack HTTP tests for transaction initialization, amount/email/reference payload mapping, verification normalization, wrong-environment rejection, and sanitized HTTP errors in `dodumodu_backend/src/payments/paystack.test.ts`.
-- Added order-schema tests for COD compatibility and the Paystack online-checkout email requirement in `dodumodu_backend/src/validation/orderSchema.payment.test.ts`.
-- Added optional `customerEmail` to the order request schema; it is required when `paymentMethod === "pay_now"`, but not for COD.
-- Added the customer email input to the product template and the committed Glow Serum product page. Storefront validation and payload collection now include it.
-- Persisted `customerEmail` on new orders and passed it to the payment service.
-- Routed new email-bearing Paystack checkouts through the provider registry while preserving the OPay path for legacy order rows without an email snapshot.
-- Added `POST /paystack-webhook`: verifies the raw body signature, rejects invalid signatures, persists a deduplicated webhook inbox row before acknowledging, verifies the transaction directly with Paystack, checks reference/amount/currency/domain, and records an audit event on mismatch.
-- Added `GET /paystack/callback`: treats the browser redirect only as a verification prompt and checks the transaction server-to-server before applying the existing guarded order transition.
-- Expanded the payment workflow to run the backend test suite, UI tests, storefront browser tests, provider typecheck, and Worker dry-run.
+- Customer email is validated for `pay_now`, persisted on the order and included in the customer’s own order-creation response so the thank-you page can securely request a retry. COD remains email-optional.
+- New online checkout defaults to Paystack. New OPay initialization is disabled; historical OPay webhook and status verification remain.
+- Order persistence precedes provider initialization. A payment attempt is inserted first with provider, unique reference, idempotency key, amount and currency snapshots.
+- A single active attempt per order is enforced by the database partial unique index. Sequential retry attempts are created only after a prior attempt is terminally failed/cancelled, with a fresh cryptographic reference and idempotency key.
+- Ambiguous provider initialization outcomes are verified against the same reference. They are not blindly re-initialized, avoiding accidental duplicate sessions/charges.
+- Added an email-verified, rate-limited `POST /paystack/retry` endpoint. The thank-you page displays backend-confirmed pending/success/failed state and offers a retry only after a terminal failed attempt.
+- Paystack webhook and callback processing resolve orders through the exact immutable payment-attempt reference. Redirect query values are never trusted as proof of payment.
+- Paystack signature verification uses the timestamped `Paystack-Signature` signing-secret mechanism, a five-minute replay window, constant-time comparison, raw-body verification and a 256 KB webhook body limit. Legacy signature acceptance remains opt-in.
+- Authenticated webhook events are stored in a deduplicated inbox before acknowledgement. Missing-order events are retried rather than discarded.
+- Added bounded, leased webhook-inbox processing, provider verification reconciliation and notification outbox delivery behind `POST /process-payment-jobs`.
+- Payment notifications are queued in the outbox rather than sent inline from payment webhooks.
+- Added refund/dispute audit handling and duplicate/late successful-payment audit handling.
+- Added PostgreSQL function `apply_payment_result` in migration 0042. It atomically updates payment-attempt state, the compatibility order-status projection, order history, duplicate-success audit and outbox. This avoids assuming interactive transactions in Neon HTTP.
+- Admin order details now expose non-secret payment-attempt metadata to authorized administrators.
+- Added Paystack adapter tests for initialization, verification, signatures, wrong environment, sanitized errors, and refund/dispute event normalization. Updated order/schema/storefront regression tests and CI to build generated modules, run storefront tests, run full backend typecheck/tests and perform a Worker dry-run.
 
-## Critical work still required before production
+## Migrations
 
-1. **Payment-attempt lifecycle is not integrated.** The `payment_attempts` table exists but checkout does not yet create/reuse an attempt row. Order creation still calls the provider before inserting the order. This leaves the provider-session/orphan-order race and retry/session duplication described in the migration specification.
-2. **Provider pinning is incomplete.** The current compatibility fallback uses the presence of the persisted customer email to distinguish new Paystack orders from older OPay orders. Replace this with an explicit immutable `payment_attempts.provider` lookup before enabling provider changes for existing orders.
-3. **Webhook processing is only partially durable.** Ingress is persisted and deduplicated, but retry rows are not yet consumed by a dedicated bounded worker/cron processor. A database failure during the post-insert retry update also needs explicit recovery handling.
-4. **Reconciliation is still OPay-specific.** Implement provider-independent attempt reconciliation, bounded concurrency, leases, retry scheduling, and indexed batch reads.
-5. **Outbox is not wired.** Payment notifications are not yet emitted through a durable outbox worker; notification delivery and payment acknowledgement need independent retry behavior.
-6. **Storefront confirmation is not complete.** Update the thank-you page to fetch backend-confirmed payment status and handle pending/failed/review-required states. Never use redirect query parameters as proof of payment.
-7. **Admin payment visibility/actions are not complete.** Add authorized, non-secret attempt/provider metadata to order details and safe operational handling for mismatches and duplicate successful attempts.
-8. **OPay compatibility needs explicit attempt-level routing.** Keep historical OPay verification active for all outstanding attempts; do not rely on a global default provider to select the verifier.
-9. Add database-backed integration tests for order/attempt creation ordering, duplicate initialization, webhook duplicate/concurrent delivery, wrong amount/currency/reference, late success, multiple successful attempts, DB outage, retry worker recovery, OPay legacy callbacks, and COD regressions.
-10. Review the migration/schema parity and rollback-forward strategy. Do not enable Paystack in production until migration 0040 is applied, test credentials/signing secret are configured, all tests pass, and sandbox end-to-end checks are complete.
+Apply in order with the repository migration runner:
 
-## Local verification commands
+1. `dodumodu_backend/migrations/0040_payment_gateway_foundation.sql` — customer email, payment attempts, webhook inbox, audit and outbox tables/indexes.
+2. `dodumodu_backend/migrations/0041_payment_job_leases.sql` — recoverable inbox/outbox lease columns and indexes.
+3. `dodumodu_backend/migrations/0042_atomic_payment_result.sql` — atomic PostgreSQL payment-result function.
+
+Migration 0042 is required before deploying code that calls `ordersRepo.applyPaymentResult`.
+
+## Required deployment configuration
+
+Set server-side Worker vars/secrets only:
+
+- `PAYMENT_DEFAULT_PROVIDER=paystack`
+- `PAYMENT_ENABLED_PROVIDERS=paystack`
+- `PAYSTACK_SECRET_KEY` — Paystack test secret for sandbox
+- `PAYSTACK_WEBHOOK_SECRET` — Paystack signing secret
+- `PAYSTACK_EXPECTED_DOMAIN=test`
+- `PAYSTACK_CALLBACK_URL` — API `/paystack/callback`
+- `RECONCILE_CRON_SECRET` — strong random secret
+
+Configure the Paystack dashboard webhook to `/paystack-webhook`. Configure a trusted scheduler to POST `/process-payment-jobs` with header `x-cron-secret: <RECONCILE_CRON_SECRET>`. This job processes up to 20 webhook inbox rows, 25 stale orders and 20 outbox rows per invocation.
+
+Do not use live credentials or real customer charges for testing.
+
+## Required verification before production
 
 Run from `dodumodu_backend`:
 
@@ -42,25 +61,24 @@ npm run test:storefront:browser
 npx wrangler deploy --dry-run
 ```
 
-The GitHub workflow also runs a narrower provider-module TypeScript check. It is a regression gate, not a substitute for the full local checks above. If generated modules are missing in a clean checkout, run the repository's documented site/admin generation step with the required build environment before typechecking or bundling.
+The updated GitHub workflow performs storefront install/build, generated backend module build, storefront tests, full backend typecheck, backend tests, UI/browser tests and Worker dry-run. Inspect the latest run on this branch; do not infer success from a queued or cancelled run.
 
-## Required sandbox configuration
+Still required:
+- Apply migrations 0040–0042 to a disposable database and verify schema parity.
+- Add/run DB-backed concurrency tests for duplicate initialization, active-attempt uniqueness, concurrent callback/webhook, database outage, inbox/outbox lease expiry, and late/duplicate successful attempts.
+- Verify OPay legacy webhook/status behavior against existing outstanding transaction fixtures.
+- Test Paystack refund/dispute events and operator workflow with realistic signed fixtures.
+- Complete a Paystack sandbox checkout, callback, webhook and reconciliation cycle.
+- Confirm the actual deployed callback URL, webhook URL, CORS/origin configuration, scheduler and secrets.
 
-Set server-side Worker secrets/vars only (never commit values):
+## Known architectural boundary
 
-- `PAYMENT_DEFAULT_PROVIDER=paystack`
-- `PAYMENT_ENABLED_PROVIDERS=paystack`
-- `PAYSTACK_SECRET_KEY` using a Paystack test secret
-- `PAYSTACK_WEBHOOK_SECRET` using the Paystack signing secret
-- `PAYSTACK_EXPECTED_DOMAIN=test`
-- `PAYSTACK_CALLBACK_URL` pointing to the deployed API's `/paystack/callback` route
-- Existing `DATABASE_URL` and required Worker configuration
-
-Configure the Paystack dashboard webhook to `/paystack-webhook`. Use test credentials and test transactions only. Do not use live credentials for verification.
+Paystack is the only new-checkout adapter currently installed. OPay remains a legacy verification path, not a newly supported checkout adapter. Monnify and Flutterwave are represented in the provider ID type but do not have adapters yet; registry resolution intentionally rejects them. Do not claim that adding those providers is configuration-only until their adapters and contract tests exist.
 
 ## Verification status
 
-- Source changes committed to the existing branch.
-- Local dependency installation, TypeScript project check, database tests, storefront build, and Worker dry-run: **not run in this environment**.
-- Paystack sandbox transaction: **not run**.
-- Production readiness: **not established**.
+- Source changes: committed directly to the existing branch.
+- Local project typecheck/tests/database migrations/Worker runtime: not run here.
+- GitHub Actions: inspect the latest run; earlier runs exposed and prompted fixes to TypeScript, generated-module setup and storefront form-contract tests.
+- Paystack sandbox transaction: not run.
+- Production readiness: not established.
