@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
@@ -26,11 +26,11 @@ export type CheckoutSubject = Pick<OrderRow, "id" | "idempotencyKey" | "referenc
  * money snapshot are written before any network request and are never changed.
  * A lease prevents simultaneous retries from initializing the same reference.
  */
-async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
+async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, allowNewAttempt = false): Promise<string | undefined> {
   let [attempt] = await db.select().from(paymentAttempts)
-    .where(eq(paymentAttempts.orderId, order.id)).orderBy(paymentAttempts.id).limit(1);
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
 
-  if (!attempt) {
+  const createAttempt = async (isRetry: boolean) => {
     const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "opay").trim().toLowerCase();
     if (!/^(paystack|opay)$/.test(providerId)) {
       throw new PaymentProviderError("The configured payment provider is not available for checkout.", "not_configured", false);
@@ -43,26 +43,42 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject):
       throw new PaymentProviderError("A customer email is required for online payment.", "invalid_response", false);
     }
     const now = new Date();
+    const paymentReference = isRetry
+      ? `ddmp-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`
+      : order.reference;
     const [created] = await db.insert(paymentAttempts).values({
       orderId: order.id,
       provider: providerId,
-      reference: order.reference,
-      idempotencyKey: order.idempotencyKey,
+      reference: paymentReference,
+      idempotencyKey: isRetry ? `${order.idempotencyKey}:payment:${crypto.randomUUID()}` : order.idempotencyKey,
       amountKobo: order.amount,
       currency: order.currency,
       status: "initializing",
       initializationLeaseUntil: new Date(now.getTime() + INITIALIZATION_LEASE_MS),
     }).onConflictDoNothing().returning();
-    attempt = created ?? (await db.select().from(paymentAttempts)
-      .where(eq(paymentAttempts.orderId, order.id)).orderBy(paymentAttempts.id).limit(1))[0];
+    const active = created ? null : (await db.select().from(paymentAttempts)
+      .where(and(eq(paymentAttempts.orderId, order.id), inArray(paymentAttempts.status, ["created", "initializing", "pending", "unknown"])))
+      .orderBy(desc(paymentAttempts.id)).limit(1))[0] ?? null;
+    attempt = created ?? active ?? undefined;
     if (!attempt) {
       throw new PaymentProviderError("The payment attempt could not be reserved. Please retry.", "http_error", true);
     }
+    if (isRetry && order.status === "failed") {
+      await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
+    }
+  };
+
+  if (!attempt) await createAttempt(false);
+  else if (allowNewAttempt && (attempt.status === "failed" || attempt.status === "cancelled")) {
+    if (order.status === "paid" || order.status === "delivered") {
+      throw new PaymentProviderError("This order has already been paid.", "mismatch", false);
+    }
+    await createAttempt(true);
   }
 
   // A persisted attempt is immutable: do not silently change its amount,
   // currency, reference, or provider when configuration changes later.
-  if (attempt.reference !== order.reference || attempt.amountKobo !== order.amount || attempt.currency !== order.currency) {
+  if (attempt.orderId !== order.id || attempt.amountKobo !== order.amount || attempt.currency !== order.currency) {
     throw new PaymentProviderError("The stored payment attempt does not match this order. Manual review is required.", "mismatch", false);
   }
   if (attempt.status === "succeeded" || attempt.status === "failed" || attempt.status === "cancelled" || attempt.status === "overpaid") {
@@ -218,6 +234,10 @@ async function enqueuePaymentNotification(
 export const paymentService = {
   async createCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
     return createOrResumeCheckout(db, env, order);
+  },
+
+  async createRetryCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
+    return createOrResumeCheckout(db, env, order, true);
   },
 
   /** §5.8 — OPay's historical webhook path remains available for attempts pinned to OPay. */
