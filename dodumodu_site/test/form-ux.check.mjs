@@ -541,9 +541,9 @@ ok("checkout: a late token can never send another order (the thank-you navigatio
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export function resetTurnstile"));
-ok("turnstile: nothing but a phone-number change (or Place order) can start it (no observer, scroll, pointer, anchor or load timer)",
+ok("turnstile: nothing but finishing the address (a change event, or a form that arrives with an address in it) or Place order can start it (no observer, scroll, pointer, anchor or load timer)",
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody)
-    && /e\.type === "change" && t && t\.name === "phone"/.test(armBody) && /length >= 8/.test(armBody) && (armBody.match(/\barm\(\)/g) || []).length === 1);
+    && /e\.type === "change" && t && t\.name === "address" && addressDone\(t\.value\)/.test(armBody) && /length >= 10/.test(turnstileCode) && /export function syncTurnstile/.test(turnstileCode) && (armBody.match(/\barm\(\)/g) || []).length === 1);
 ok("turnstile: api.js is appended at once (no delay) when started, and loaded the documented way (onload=, not ready()); only the widget draw waits for an idle slot",
   /requestIdleCallback\(fire, \{ timeout: 500 \}\)/.test(turnstileCode) && /setTimeout\(fire, 500\)/.test(turnstileCode)
     && !/requestIdleCallback/.test(turnstileCode.slice(turnstileCode.indexOf("function loadScript"), turnstileCode.indexOf("function arm()")))

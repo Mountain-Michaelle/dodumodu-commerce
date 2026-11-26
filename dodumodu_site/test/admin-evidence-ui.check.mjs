@@ -67,6 +67,14 @@ ok("a product with the check off (or an old order with none) shows no bot-check 
 
 /* ---- the check outcome: what really happened, never overstated ---- */
 const txt = (o) => orderBadges(o).textContent;
+const chip = (o) => orderBadges(o).querySelector(".reason");
+ok("reason chips carry their own colour class: refused red, no-challenge purple, auto orange-green, click green, failed orange",
+  chip({ botCheck: "missing", riskFlags: ["check_refused"] }).className.includes("reason-refused")
+  && chip({ botCheck: "missing", riskFlags: ["check_none"] }).className.includes("reason-none")
+  && chip({ botCheck: "verified", riskFlags: ["check_auto"] }).className.includes("reason-auto")
+  && chip({ botCheck: "verified", riskFlags: ["check_clicked"] }).className.includes("reason-click")
+  && chip({ botCheck: "missing", riskFlags: ["check_failed_click"] }).className.includes("reason-failed"));
+ok("a verified order shows BOTH the status and the reason chip", /Human verified/.test(txt({ botCheck: "verified", riskFlags: ["check_auto"] })) && !!chip({ botCheck: "verified", riskFlags: ["check_auto"] }));
 ok("verified + check_auto reads \"Auto verified\"", /Auto verified/.test(txt({ botCheck: "verified", riskFlags: ["check_auto"] })));
 ok("verified + check_clicked reads \"Verified by click\"", /Verified by click/.test(txt({ botCheck: "verified", riskFlags: ["check_clicked"] })));
 ok("an UNCONFIRMED auto/click claim is never shown as verified",

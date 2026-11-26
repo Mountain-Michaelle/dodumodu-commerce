@@ -8,7 +8,7 @@ import {
   copyToClipboard, listScaffold,
 } from "../ui.js";
 import { markAsSpam, revertSpamFlag } from "./spam.js";
-import { orderBadges, orderEvidenceSection, duplicateSummary, checkOutcome } from "./evidence.js";
+import { orderBadges, orderEvidenceSection, duplicateSummary, checkOutcome, reasonChip } from "./evidence.js";
 
 // Orders placed with packages carry what was chosen (orders.package_items). These two helpers are the only
 // places the admin reads it; an order without it (everything placed before packages) renders as it always did.
@@ -884,7 +884,7 @@ export function ordersView({ shell, identity }) {
             ? el("span", { class: "mono strong", text: order.createdFromIp })
             : el("span", { class: "muted", text: "Not recorded" })],
           ...(order.botCheck ? [["Bot check", { verified: "Verified", off: "Off for this product", missing: "Pending (no result received)", unverified: "Pending (could not be confirmed)", failed: "Failed (token refused by Cloudflare)" }[order.botCheck] || order.botCheck]] : []),
-          ...(checkOutcome(order) ? [["Check evidence", el("span", { title: checkOutcome(order).title, text: checkOutcome(order).text })]] : []),
+          ...(checkOutcome(order) ? [["Check evidence", reasonChip(checkOutcome(order))]] : []),
           ...(duplicateSummary(order) ? [["Looks like a repeat of", duplicateSummary(order)]] : []),
           ["Address", el("div", { class: "stack" },
             el("span", { text: order.address }),

@@ -8,7 +8,7 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
+import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -192,6 +192,7 @@ export function initProductPage({ slug, productId }) {
     }
     hydrateDeliveryDates(data.deliveryOptions);
     restoreDraft();
+    optional("turnstile-sync", () => syncTurnstile(form));
     refreshPaymentOptions();
   }
 
@@ -387,6 +388,7 @@ export function initProductPage({ slug, productId }) {
   // just been placed, so drop it before the customer can try again.
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) { leaving = false; resetTurnstile(); } // back to the page from the thank-you page: it can take another order
+    else optional("turnstile-sync", () => syncTurnstile(form)); // a form that arrived filled (draft, browser restore, autofill) starts the check too
   });
 
   form.addEventListener("submit", async (event) => {
@@ -436,15 +438,19 @@ export function initProductPage({ slug, productId }) {
     await attempt(async () => {
       const idempotencyKey = getOrCreateIdempotencyKey();
       if (!freshToken() && canAwaitToken()) {
-        say(statusEl, "Securing order...", "loading");
+        // The button is already in its loading state. The words only appear if the token is not instant, so a token that arrives
+        // at once (the common case) goes straight to the order with no flash of a waiting message.
+        const hint = setTimeout(() => say(statusEl, "Securing your details...", "loading"), 600);
         // 10 s for the check; if Cloudflare shows its box, a fresh 10 s with a light countdown. Never an error, never a retry.
-        const waited = await waitForToken(10000, { onCountdown: (n) => say(statusEl, `Please tick the box above within ${n}s`, "info") });
+        const waited = await waitForToken(10000, { onCountdown: (n) => { clearTimeout(hint); say(statusEl, `Please tick the box above within ${n}s`, "info"); } });
+        clearTimeout(hint);
         if (checkSignal() === "failed_click") say(statusEl, "Stay calm, submitting your order...", "loading");
         else if (!waited) say(statusEl, "Submitting order...", "loading");
       }
       const payload = collectOrderPayload(form, productId);
       payload.turnstileToken = freshToken();
       payload.checkSignal = checkSignal(); // what really happened with the check, for the evidence tab (a note; the server never trusts it)
+      if (!payload.turnstileToken) abandonCheck(); // out of time: the widget and its timers go before the request, nothing competes with it
       lastAttemptPayload = payload;
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });

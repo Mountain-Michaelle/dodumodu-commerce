@@ -83,7 +83,8 @@ let armed = false;
 let isReady = null; // () => true once every required field of the form is valid
 let draws = 0;
 let errors = 0; // errors in this cycle
-let gaveUp = null; // null | "config" | "clock" (permanent for this visit) | "exhausted" (a new cycle may start at the next interaction)
+let gaveUp = null;
+const stopped = () => ["config", "clock", "failed_click", "abandoned"].includes(gaveUp); // never started again for this order // null | "config" | "clock" (permanent for this visit) | "exhausted" (a new cycle may start at the next interaction)
 let started = true; // the current widget's challenge is running (false only for a staged widget waiting to execute)
 let interactive = false; // Cloudflare is showing its box and waiting for the customer: nothing here touches it
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
@@ -170,7 +171,7 @@ function pump() {
   if (disposed || !turnstileConfigured() || scriptState !== "ready" || !window.turnstile) return;
   if (typingNow()) return void kick(Math.max(50, QUIET_MS - (Date.now() - lastActivity)));
   if (widgetId === null) {
-    if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || gaveUp === "failed_click" || draws >= MAX_DRAWS) return;
+    if (tokenIsFresh() || stopped() || draws >= MAX_DRAWS) return;
     // Drawing the frame is the heavy step on a weak phone: wait for an idle moment (a customer who pressed Place order is not made to).
     if (!renderDue && waiters.size === 0) return void scheduleRender();
     renderDue = false;
@@ -205,7 +206,7 @@ function scrollToBox() { try { hostEl().scrollIntoView({ behavior: "smooth", blo
 
 /** Whether a token can still arrive: a site key exists, the page is not leaving, and the check has not given up for good. */
 export function canAwaitToken() {
-  return turnstileConfigured() && !disposed && gaveUp !== "config" && gaveUp !== "clock" && gaveUp !== "failed_click" && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+  return turnstileConfigured() && !disposed && !stopped() && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
 }
 
 /**
@@ -220,6 +221,17 @@ export function canAwaitToken() {
  *  error      Cloudflare reported an error (or gave up) and nothing else explains it
  * "" when this build has no bot check. Call it after waitForToken() settles.
  */
+/**
+ * The wait is over and the order is about to be sent without a token: take the widget, its timers and its listeners away so
+ * nothing from the check can compete with the request or the page change. The signal is read BEFORE calling this; a later
+ * reset (a rejected order) lets the next interaction start a fresh check.
+ */
+export function abandonCheck() {
+  if (freshToken()) return;
+  stopAll("abandon");
+  gaveUp = "abandoned";
+}
+
 export function checkSignal() {
   if (!turnstileConfigured()) return "";
   if (gaveUp === "failed_click") return "failed_click";
@@ -441,9 +453,20 @@ function arm() {
 }
 
 /**
- * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: a `change` on the phone field
- * holding at least 8 digits. No observers, no scroll or pointer listener, no timer, no request until then.
+ * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: finishing the address (a
+ * `change` on the address field holding at least 10 characters), or the form arriving with that address already in it (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
  */
+const addressDone = (v) => String(v || "").trim().length >= 10;
+
+/**
+ * A form that arrives already filled (saved draft, browser restore, autofill) never fires a change event, so look at the values
+ * instead: the same single start as typing the address, and a no-op when it already started or the address is not there yet.
+ */
+export function syncTurnstile(formEl) {
+  const a = formEl && formEl.elements && formEl.elements.address;
+  if (a && addressDone(a.value) && turnstileConfigured()) arm();
+}
+
 export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
   armed = true;
@@ -453,8 +476,8 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
-    if (e && e.type === "change" && t && t.name === "phone" && String(t.value || "").replace(/\D/g, "").length >= 8) {
-      trace("phone-entered");
+    if (e && e.type === "change" && t && t.name === "address" && addressDone(t.value)) {
+      trace("address-entered");
       arm();
     }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
