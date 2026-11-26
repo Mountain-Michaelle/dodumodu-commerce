@@ -43,6 +43,7 @@ async function createFixture(orderStatus: "awaiting_payment" | "failed" = "await
     reference: "ddmd-" + token.slice(0, 15),
     status: orderStatus,
   }).returning();
+  fixture = { productId: product.id, orderId: order.id };
   const [attempt] = await db.insert(paymentAttempts).values({
     orderId: order.id,
     provider: "paystack",
@@ -52,7 +53,6 @@ async function createFixture(orderStatus: "awaiting_payment" | "failed" = "await
     currency: order.currency,
     status: attemptStatus,
   }).returning();
-  fixture = { productId: product.id, orderId: order.id };
   return { product, order, attempt, token };
 }
 
