@@ -366,32 +366,19 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
 
     if (verified.status === "success" || verified.status === "failed") {
       const target = verified.status === "success" ? "paid" : "failed";
-      const transition = order.status === "awaiting_payment" || (target === "paid" && order.status === "failed")
-        ? await ordersRepo.applyStatusTransition(db, order.id, order.status, target, "paystack_webhook")
-        : { applied: false, order, illegal: false };
-      await db.update(paymentAttempts).set({
-        status: target === "paid" ? "succeeded" : "failed",
-        providerTransactionId: verified.transactionId, providerDomain: verified.providerDomain,
-        lastVerifiedAt: new Date(), succeededAt: target === "paid" ? new Date() : null, updatedAt: new Date(),
-      }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
-      if (transition.applied) {
-        await db.insert(paymentAuditEvents).values({
-          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-          eventType: "payment_status_verified", outcome: target,
-          detail: { reference: verified.reference, transactionId: verified.transactionId, domain: verified.providerDomain },
-        });
-        await db.insert(paymentOutbox).values({
-          eventKey: `payment:${order.id}:${target}`,
-          eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
-          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
-        }).onConflictDoNothing();
-      } else if (verified.status === "success") {
-        await db.insert(paymentAuditEvents).values({
-          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-          eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
-          detail: { reference: verified.reference, transactionId: verified.transactionId, orderStatus: order.status },
-        });
-      }
+      await ordersRepo.applyPaymentResult(db, {
+        attemptId: attempt.id,
+        orderId: order.id,
+        provider: "paystack",
+        reference: verified.reference,
+        amountKobo: verified.amountKobo,
+        currency: verified.currency,
+        target,
+        transactionId: verified.transactionId,
+        providerDomain: verified.providerDomain,
+        source: "paystack_webhook",
+        currentOrderStatus: order.status,
+      });
     }
 
     if (verified.status !== "success" && verified.status !== "failed") {
