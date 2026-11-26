@@ -83,10 +83,10 @@ jobs:
         run: npm run db:migrate
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
-      - name: Install Playwright for backend browser regression tests
+      - name: Install Playwright for browser regression tests
         run: |
-          npm install --global playwright
-          playwright install chromium
+          npm install --no-save --package-lock=false playwright
+          npx playwright install chromium
       - name: Run complete backend regression suite against disposable PostgreSQL
         run: npm run test:db
         env:
