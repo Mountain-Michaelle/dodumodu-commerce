@@ -219,18 +219,6 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
   }
 }
 
-async function enqueuePaymentNotification(
-  db: Db,
-  order: OrderRow,
-  status: "paid" | "failed",
-): Promise<void> {
-  await db.insert(paymentOutbox).values({
-    eventKey: `payment:${order.id}:${status}`,
-    eventType: status === "paid" ? "payment_succeeded" : "payment_failed",
-    payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
-  }).onConflictDoNothing();
-}
-
 export const paymentService = {
   async createCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
     return createOrResumeCheckout(db, env, order);
