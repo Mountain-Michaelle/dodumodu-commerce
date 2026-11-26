@@ -101,7 +101,7 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
 }
 const fillForm = async (p, { keepKey = false } = {}) => { // keepKey: the order is the same one as before, so the choices are not "changed" (a changed radio starts a new order key by design)
   await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
-  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.selectOption("[name=state]", { index: 1 });
+  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.locator("[name=address]").blur(); /* leaving the address is what starts the check */ await p.selectOption("[name=state]", { index: 1 });
   await p.evaluate((keep) => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) { d.value = o.value; if (!keep) d.dispatchEvent(new Event("change", { bubbles: true })); } const r = document.querySelector("[name=paymentMethod]"); if (r) { r.checked = true; if (!keep) r.dispatchEvent(new Event("change", { bubbles: true })); } const pk = document.querySelector("input[name=packageId]"); if (pk && !document.querySelector("input[name=packageId]:checked")) { pk.checked = true; if (!keep) pk.dispatchEvent(new Event("change", { bubbles: true })); } if (keep) document.querySelector("[name=customerName]").dispatchEvent(new Event("input", { bubbles: true })); }, keepKey); // a customer's choices fire change events; the check reacts to them
 };
 const ownErrors = (log) => log.console.filter((m) => /error|warning|pageerror/.test(m.type) && !/favicon/.test(m.text));
@@ -255,7 +255,7 @@ test("early tap: Place order holds for the check (up to 10 s), says so, then sen
   await fillForm(page);
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing order...", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing your details...", null, { timeout: 3000 });
   assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
   assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
   await page.waitForURL("**/thank-you.html", { timeout: 9000 });
@@ -350,5 +350,17 @@ test("a reload while the order is in flight cannot create a second order: the sa
   assert.equal(log.posts.length, 2, "the page did send again after the reload...");
   assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
   assert.equal(log.orders.size, 1, "so the server holds exactly one order");
+  await ctx.close();
+});
+
+test("reload with a saved draft: the check starts by itself (no phone or address event), and the widget is ready before the customer touches anything", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 300 });
+  await fillForm(page);
+  await page.waitForTimeout(1200); // the draft is saved 800 ms after the last edit
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector("[name=address]").value.length > 10, null, { timeout: 5000 }); // restored
+  // untouched since the reload: Cloudflare's script was requested and the widget drawn (staged: it runs once the rest of the form is chosen)
+  await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 8000 });
+  assert.equal(log.posts.length, 0);
   await ctx.close();
 });

@@ -52,7 +52,9 @@ const BUDGETS = {
   // 12.0 (was 11.7): the check's evidence record (checkSignal: auto / clicked / refused / stalled / failed_click / none / script / error),
   // the second 10 s window with its one-second countdown when Cloudflare shows its box, and failed-click detection with no retry
   // (~0.3 KB gzipped after trimming; the on-page #tsdebug print was kept). This is 0.1 KB ABOVE main's 11.9: a deliberate, reviewed bump.
-  js: 12.0 * 1024,     // the whole customer bundle (main allows 11.9)
+  // 12.1 (was 12.0): the check script loads at the first selection in the form, or when a form arrives filled (syncTurnstile), and the widget is taken away
+  // once the wait is over (abandonCheck) (~0.1 KB gzipped). Now 0.2 KB ABOVE main's 11.9: a deliberate, reviewed bump.
+  js: 12.1 * 1024,     // the whole customer bundle (main allows 11.9)
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
@@ -241,7 +243,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.f2a298d2.min.js", css: "site.b581e59a.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.42fca687.min.js", css: "site.b581e59a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
