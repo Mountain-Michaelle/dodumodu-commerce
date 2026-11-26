@@ -21,7 +21,7 @@ export function resolvePaymentProvider(
   env: Env,
   registry: ReadonlyMap<PaymentProviderId, PaymentProvider> = createPaymentProviderRegistry(env),
 ): PaymentProvider {
-  const configured = (env.PAYMENT_DEFAULT_PROVIDER ?? "opay").trim().toLowerCase();
+  const configured = (env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase();
   if (!/^(paystack|opay|monnify|flutterwave)$/.test(configured)) {
     throw new PaymentProviderError("The configured payment provider is invalid.", "not_configured", false);
   }
