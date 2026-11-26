@@ -45,6 +45,17 @@ jobs:
           --types node,@cloudflare/workers-types
           src/payments/types.ts src/payments/paystack.ts src/payments/registry.ts
           src/payments/paystack.test.ts
+      - name: Install storefront dependencies
+        working-directory: dodumodu_site
+        run: npm ci
+      - name: Build storefront assets
+        working-directory: dodumodu_site
+        run: npm run build
+      - name: Generate backend static modules
+        run: npm run build:site
+      - name: Run storefront unit and build regression suite
+        working-directory: dodumodu_site
+        run: npm test
       - name: Run full backend TypeScript check
         run: npm run typecheck
       - name: Run backend unit and migration tests
