@@ -86,3 +86,30 @@ BEGIN
   END IF;
 END;
 $$;
+
+
+-- Provider, reference, idempotency key, amount and currency are the immutable
+-- payment-attempt snapshot. Only lifecycle/verification fields may be updated.
+CREATE OR REPLACE FUNCTION prevent_payment_attempt_snapshot_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.order_id IS DISTINCT FROM OLD.order_id
+    OR NEW.provider IS DISTINCT FROM OLD.provider
+    OR NEW.reference IS DISTINCT FROM OLD.reference
+    OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+    OR NEW.amount_kobo IS DISTINCT FROM OLD.amount_kobo
+    OR NEW.currency IS DISTINCT FROM OLD.currency THEN
+    RAISE EXCEPTION 'payment attempt snapshot is immutable'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS payment_attempt_snapshot_immutable ON payment_attempts;
+CREATE TRIGGER payment_attempt_snapshot_immutable
+  BEFORE UPDATE ON payment_attempts
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_payment_attempt_snapshot_mutation();
