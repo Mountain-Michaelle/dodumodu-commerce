@@ -27,6 +27,8 @@
   .confirm-page{max-width:480px;margin:0 auto;padding:28px 20px 72px;text-align:center}
   .confirm-icon{width:56px;height:56px;color:#2f7d4f;margin:0 auto 16px}
   .confirm-status{font-size:0.9rem;color:#6b5f59;margin-top:10px}
+  .retry-payment{display:inline-block;margin:12px auto 0;padding:11px 18px;border:0;border-radius:8px;background:#084d02;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .retry-payment[hidden]{display:none}
   .order-summary{text-align:left;margin-top:24px}
   /* The reference is a code, not a price. Monospaced and lowercase so it is read
      one character at a time when it is read back to us over the phone, and so a
@@ -105,6 +107,7 @@
   <h1>We've received your order</h1>
   <p id="confirm-message">Hang tight while we confirm the details.</p>
   <p class="confirm-status" id="confirm-status"></p>
+  <button class="retry-payment" id="retry-payment" type="button" hidden>Try payment again</button>
   <div id="order-summary" class="order-summary price-breakdown"></div>
 
   <section class="confirm-next">
@@ -157,6 +160,7 @@
     var statusEl = document.getElementById("confirm-status");
     var summaryEl = document.getElementById("order-summary");
     var paymentNoteEl = document.getElementById("next-payment");
+    var retryButton = document.getElementById("retry-payment");
     var callbackReference = new URLSearchParams(window.location.search).get("reference") || "";
     var order = raw ? JSON.parse(raw) : {};
     var paymentReference = callbackReference || order.reference || "";
@@ -239,7 +243,31 @@
               if (result.paymentStatus === "failed") {
                 messageEl.textContent = "We could not confirm a successful payment for this order.";
                 statusEl.textContent = "Payment not completed.";
-                paymentNoteEl.textContent = "Please contact our team and quote your order reference before trying another payment.";
+                paymentNoteEl.textContent = "You can try a new secure payment session. Your order and previous attempt remain recorded.";
+                if (order.customerEmail && order.reference) {
+                  retryButton.hidden = false;
+                  retryButton.addEventListener("click", async function () {
+                    retryButton.disabled = true;
+                    retryButton.textContent = "Preparing secure checkout…";
+                    try {
+                      var retryResponse = await fetch(apiBase + "/paystack/retry", {
+                        method: "POST",
+                        cache: "no-store",
+                        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                        body: JSON.stringify({ reference: order.reference, email: order.customerEmail })
+                      });
+                      var retryResult = await retryResponse.json();
+                      if (!retryResponse.ok || typeof retryResult.checkoutUrl !== "string") {
+                        throw new Error(retryResult.error || "A new payment session is not available yet.");
+                      }
+                      window.location.assign(retryResult.checkoutUrl);
+                    } catch (error) {
+                      statusEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
+                      retryButton.disabled = false;
+                      retryButton.textContent = "Try payment again";
+                    }
+                  }, { once: true });
+                }
                 return;
               }
               statusEl.textContent = "Payment is still pending confirmation…";
