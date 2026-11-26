@@ -438,6 +438,19 @@ paymentsRoute.get("/payment-status/:reference", async (c) => {
     : attempt?.status === "failed" || order.status === "failed" ? "failed" : "pending";
   return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
 });
+/** One cron entry point for all bounded payment recovery queues. */
+paymentsRoute.post("/process-payment-jobs", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const inbox = await processPaystackInboxBatch(db, c.env, 20);
+  const reconciliation = await paymentService.reconcilePending(db, c.env);
+  const outbox = await paymentService.processOutbox(db, 20);
+  return c.json({ inbox, reconciliation, outbox });
+});
+
 paymentsRoute.post("/process-payment-outbox", async (c) => {
   const secret = c.req.header("x-cron-secret");
   if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
