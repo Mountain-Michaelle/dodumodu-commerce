@@ -72,7 +72,8 @@ async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20
     const currency = payload.currency;
     const status = payload.status;
     const countResult = (kind: "retried" | "deadLettered") => { if (kind === "retried") retried += 1; else deadLettered += 1; };
-    if (typeof reference !== "string" || typeof amount !== "number" || typeof currency !== "string"
+    if (typeof reference !== "string" || reference !== item.paymentReference
+      || typeof amount !== "number" || typeof currency !== "string"
       || (status !== "SUCCESS" && status !== "FAILED" && status !== "PENDING")) {
       await db.update(paymentWebhookEvents).set({
         processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_opay_payload", processedAt: new Date(),
@@ -176,7 +177,8 @@ async function processRegisteredProviderInboxBatch(
     const retry = (code: string) => retryInboxRow(db, item.id, claimed.attemptCount, code, countResult);
     try {
       const event = provider.parseWebhook(JSON.stringify(item.payload));
-      if (!event || event.provider !== providerId) {
+      if (!event || event.provider !== providerId || event.eventId !== item.eventId
+        || event.reference !== item.paymentReference) {
         await db.update(paymentWebhookEvents).set({
           processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_event_payload", processedAt: new Date(),
         }).where(eq(paymentWebhookEvents.id, item.id));
