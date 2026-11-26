@@ -275,8 +275,6 @@ export const paymentService = {
             }).where(eq(paymentAttempts.id, attempt.id));
           }
           await enqueuePaymentNotification(db, order, toStatus);
-);
-          }
         }
       }
 
