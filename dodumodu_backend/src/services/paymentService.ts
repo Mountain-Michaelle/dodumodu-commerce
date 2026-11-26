@@ -43,7 +43,6 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     if (!createPaymentProviderRegistry(env).has(providerId as PaymentProviderId)) {
       throw new PaymentProviderError("The configured payment provider has no installed adapter.", "not_configured", false);
     }
-    const now = new Date();
     const paymentReference = isRetry
       ? "ddmp-" + crypto.randomUUID().replaceAll("-", "").slice(0, 24)
       : order.reference;
