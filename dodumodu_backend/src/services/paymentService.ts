@@ -151,6 +151,14 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     throw new PaymentProviderError("Payment initialization is already in progress. Retry shortly.", "timeout", true);
   }
 
+  const [preflightAttempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.id, attempt.id)).limit(1);
+  const preflightOrder = await ordersRepo.findById(db, order.id);
+  if (!preflightAttempt || preflightAttempt.status !== "initializing"
+    || !preflightOrder || (preflightOrder.status !== "awaiting_payment" && preflightOrder.status !== "failed")) {
+    return undefined;
+  }
+
   let checkoutUrl: string;
   let providerReference: string | null = null;
   let accessCode: string | null = null;
@@ -214,6 +222,14 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       attemptId: attempt.id,
       provider: attempt.provider,
     }));
+  }
+
+  const [finalAttempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.id, attempt.id)).limit(1);
+  const finalOrder = await ordersRepo.findById(db, order.id);
+  if (!finalAttempt || finalAttempt.status === "cancelled"
+    || !finalOrder || finalOrder.status === "paid" || finalOrder.status === "delivered") {
+    return undefined;
   }
   return checkoutUrl;
 }
