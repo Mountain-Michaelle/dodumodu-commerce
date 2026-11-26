@@ -34,10 +34,10 @@ test("accepts a current Paystack signing-secret signature", async () => {
 test("rejects a timestamp outside the replay window", async () => {
   const body = '{"event":"charge.success"}';
   const timestamp = 1_800_000_000;
-  const digest = await signature(env.PAYSTACK_WEBHOOK_SECRET, timestamp, body);
+  const digest = await signature(env.PAYSTACK_WEBHOOK_SECRET ?? "", timestamp, body);
   const result = await verifyPaystackWebhookSignature(
     body, `t=${timestamp},v1=whk_abcd1234:${digest}`, null,
-    env.PAYSTACK_WEBHOOK_SECRET, env.PAYSTACK_SECRET_KEY, false, timestamp + 301,
+    env.PAYSTACK_WEBHOOK_SECRET ?? "", env.PAYSTACK_SECRET_KEY ?? "", false, timestamp + 301,
   );
   assert.equal(result.valid, false);
 });
