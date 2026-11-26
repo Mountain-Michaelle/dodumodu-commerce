@@ -45,10 +45,13 @@ async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20
     : [];
   const attemptByReference = new Map(attemptRows.map((attempt) => [attempt.reference, attempt]));
   const orderIds = [...new Set(attemptRows.map((attempt) => attempt.orderId))];
-  const conditions = [];
-  if (orderIds.length) conditions.push(inArray(orders.id, orderIds));
-  if (references.length) conditions.push(inArray(orders.reference, references));
-  const orderRows = conditions.length ? await db.select().from(orders).where(or(...conditions)) : [];
+  const orderRows = orderIds.length && references.length
+    ? await db.select().from(orders).where(or(inArray(orders.id, orderIds), inArray(orders.reference, references)))
+    : orderIds.length
+      ? await db.select().from(orders).where(inArray(orders.id, orderIds))
+      : references.length
+        ? await db.select().from(orders).where(inArray(orders.reference, references))
+        : [];
   const orderById = new Map(orderRows.map((order) => [order.id, order]));
   const orderByReference = new Map(orderRows.map((order) => [order.reference, order]));
 
