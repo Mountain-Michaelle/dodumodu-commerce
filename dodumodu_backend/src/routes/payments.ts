@@ -268,20 +268,24 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
   if (!accepted) return c.json({ received: true, duplicate: true });
 
   try {
-    const order = await ordersRepo.findByReference(db, event.reference);
-    if (!order) {
+    const [attempt] = await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.reference, event.reference)).limit(1);
+    if (!attempt) {
       await db.update(paymentWebhookEvents).set({
-        processingStatus: "retry",
-        leaseUntil: null,
-        lastErrorCode: "order_not_found",
+        processingStatus: "retry", leaseUntil: null, lastErrorCode: "payment_attempt_not_found",
         nextAttemptAt: new Date(Date.now() + 60_000),
       }).where(eq(paymentWebhookEvents.id, accepted.id));
       return c.json({ received: true, queued: true });
     }
-
-    const [attempt] = await db.select().from(paymentAttempts)
-      .where(eq(paymentAttempts.reference, event.reference)).limit(1);
-    if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+    const order = await ordersRepo.findById(db, attempt.orderId);
+    if (!order) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "retry", leaseUntil: null, lastErrorCode: "order_not_found",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, queued: true });
+    }
+    if (attempt.provider !== "paystack") {
       await db.insert(paymentAuditEvents).values({
         orderId: order.id, provider: "paystack",
         eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
@@ -327,9 +331,9 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
 
     if (verified.status === "success" || verified.status === "failed") {
       const target = verified.status === "success" ? "paid" : "failed";
-      const transition = await ordersRepo.applyStatusTransition(
-        db, order.id, "awaiting_payment", target, "paystack_webhook",
-      );
+      const transition = order.status === "awaiting_payment" || (target === "paid" && order.status === "failed")
+        ? await ordersRepo.applyStatusTransition(db, order.id, order.status, target, "paystack_webhook")
+        : { applied: false, order, illegal: false };
       await db.update(paymentAttempts).set({
         status: target === "paid" ? "succeeded" : "failed",
         providerTransactionId: verified.transactionId, providerDomain: verified.providerDomain,
