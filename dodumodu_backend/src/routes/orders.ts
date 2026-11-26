@@ -259,6 +259,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     return c.json({
       orderId: order.id,
       reference: order.reference,
+      customerEmail: order.customerEmail,
       status: order.status,
       flaggedLate: order.flaggedLate,
       packageId: order.packageId,
