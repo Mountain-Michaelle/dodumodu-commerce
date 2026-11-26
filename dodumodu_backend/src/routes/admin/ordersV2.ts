@@ -1,3 +1,4 @@
+import { desc, eq } from "drizzle-orm";
 // The v2 orders surface (spec §5.4). Mounted under ADMIN_BASE (/admin-v2), so
 // it is flag-gated and origin-guarded by the auth router that hosts it, and it
 // authenticates by SESSION COOKIE through guard() — never by the Cloudflare
