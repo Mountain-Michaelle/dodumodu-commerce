@@ -214,6 +214,7 @@ export const paymentsRoute = new Hono<{ Bindings: Env }>();
 // doesn't retry-storm us. The *order* only changes on a clean, verified match.
 paymentsRoute.post("/opay-callback", async (c) => {
   const rawBody = await c.req.text();
+  if (rawBody.length > 256 * 1024) return c.json({ error: "Payload too large" }, 413);
   const signature = c.req.header("x-opay-signature");
   const db = createDb(c.env.DATABASE_URL);
 
@@ -223,6 +224,8 @@ paymentsRoute.post("/opay-callback", async (c) => {
     case "ignored_bad_signature":
       console.log(JSON.stringify({ event: "payment_webhook_bad_signature" }));
       return c.json({ received: true });
+    case "invalid_event":
+      return c.json({ received: false, error: "Invalid webhook payload" }, 400);
     case "order_not_found":
       console.log(JSON.stringify({ event: "payment_webhook_order_not_found" }));
       return c.json({ received: true });
