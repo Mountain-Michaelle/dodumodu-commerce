@@ -74,7 +74,9 @@ async function hmacSha512(secret: string, message: Uint8Array): Promise<string> 
     false,
     ["sign"],
   );
-  return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, message)));
+  const messageBuffer = new ArrayBuffer(message.byteLength);
+  new Uint8Array(messageBuffer).set(message);
+  return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, messageBuffer)));
 }
 
 function parseModernSignature(header: string): { timestamp: number; entries: Array<{ keyId: string; signature: string }> } | null {
