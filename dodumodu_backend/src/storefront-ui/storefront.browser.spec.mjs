@@ -250,18 +250,36 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("early tap: the order goes out at once without a token, the customer is thanked as soon as it is accepted, and a late token sends nothing", async () => {
+test("early tap: Place order holds for the check (up to 10 s), says so, then sends the order WITH the token", async () => {
   const { ctx, page, log } = await open({ cfDelay: 4000 });
   await fillForm(page);
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForURL("**/thank-you.html", { timeout: 3500 }); // well before the 4 s challenge: nothing waited for it
-  assert.ok(Date.now() - t0 < 3500, "the thank-you page did not wait for the optional check");
+  await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing order...", null, { timeout: 3000 });
+  assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
+  assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
+  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  const took = Date.now() - t0;
+  assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);
+  assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.match(log.posts[0].turnstileToken, /^tok-/, "carrying the token");
+  assert.equal(log.orders.size, 1);
+  await ctx.close();
+});
+
+test("early tap, check slower than 10 s: the order is sent without a token at the bound, thanked on acceptance, and a late token sends nothing", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 16000 });
+  await fillForm(page);
+  const t0 = Date.now();
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 14000 });
+  const took = Date.now() - t0;
+  assert.ok(took >= 9500 && took < 13500, `sent at the 10 s bound (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
   assert.equal(log.posts[0].turnstileToken, "", "without a token (the server classifies it)");
   assert.equal(log.orders.size, 1, "the server holds one order");
-  await page.waitForTimeout(4500); // the challenge finishes after the order was accepted: nothing is sent
-  assert.equal(log.posts.length, 1, "a late token never replays or duplicates the order");
+  await page.waitForTimeout(500);
+  assert.equal(log.posts.length, 1, "nothing else is ever sent");
   await ctx.close();
 });
 
@@ -327,8 +345,7 @@ test("a reload while the order is in flight cannot create a second order: the sa
   await page.reload(); // the customer reloads before any answer came back
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   await fillForm(page, { keepKey: true });
-  await page.waitForFunction(() => document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
-  await page.click("button[type=submit]");
+  await page.click("button[type=submit]"); // no token yet after the reload: Place order holds for the check, then sends under the same key
   await page.waitForURL("**/thank-you.html", { timeout: 10000 });
   assert.equal(log.posts.length, 2, "the page did send again after the reload...");
   assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");

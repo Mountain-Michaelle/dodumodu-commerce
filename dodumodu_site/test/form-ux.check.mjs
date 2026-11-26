@@ -512,8 +512,8 @@ armTurnstile({ addEventListener() {} });
 ok("turnstile: nothing is requested before the customer reaches the form", scripts.length === 0);
 ok("turnstile: the page no longer hardcodes an eager challenges.cloudflare.com script",
   !/<script[^>]+src="[^"]*challenges\.cloudflare\.com/i.test(html));
-ok("turnstile: the token callback bridges the page's global to the lazy loader",
-  /window\.__turnstileTokenReceived/.test(html));
+ok("turnstile: no legacy global token callback in the page (callbacks are set where the widget is rendered)",
+  !/onTurnstileToken|__turnstileTokenReceived|data-callback/.test(html));
 ok("turnstile: the container is never display:none or clipped (either can stall the challenge)",
   hasRule(".cf-turnstile{max-width:100%}") && !hasRule(".cf-turnstile{display:none")
     && hasRule('.cf-turnstile[data-ready="true"]{min-height:65px;margin:8px 0 4px}'));
@@ -541,14 +541,18 @@ ok("checkout: a late token can never send another order (the thank-you navigatio
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export function resetTurnstile"));
-ok("turnstile: nothing but form focus/typing/change can start it (no observer, scroll, pointer, anchor or load timer)",
-  !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody));
-ok("turnstile: api.js is appended at once on the first interaction (no idle-callback delay) and loaded the documented way (onload=, not ready())",
-  !/requestIdleCallback/.test(turnstileCode) && /document\.head\.appendChild\(script\)/.test(turnstileCode)
+ok("turnstile: nothing but a phone-number change (or Place order) can start it (no observer, scroll, pointer, anchor or load timer)",
+  !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody)
+    && /e\.type === "change" && t && t\.name === "phone"/.test(armBody) && /length >= 8/.test(armBody) && (armBody.match(/\barm\(\)/g) || []).length === 1);
+ok("turnstile: api.js is appended at once (no delay) when started, and loaded the documented way (onload=, not ready()); only the widget draw waits for an idle slot",
+  /requestIdleCallback\(fire, \{ timeout: 500 \}\)/.test(turnstileCode) && /setTimeout\(fire, 500\)/.test(turnstileCode)
+    && !/requestIdleCallback/.test(turnstileCode.slice(turnstileCode.indexOf("function loadScript"), turnstileCode.indexOf("function arm()")))
+    && /document\.head\.appendChild\(script\)/.test(turnstileCode)
     && /render=explicit&onload=__turnstileLoaded/.test(turnstileCode) && !/turnstile\.ready\(/.test(turnstileCode));
 ok("turnstile: render/execute wait for a pause in typing and for a valid form; ONE scheduler, one timer, no polling",
   /QUIET_MS/.test(turnstileCode) && /function pump\(/.test(turnstileCode) && /execution: staged \? "execute" : "render"/.test(turnstileCode)
-    && !/setInterval\(/.test(turnstileCode) && (turnstileCode.match(/let timer\b/g) || []).length === 1
+    && (turnstileCode.match(/setInterval\(/g) || []).length === 1 && /tick = setInterval\(say, 1000\)/.test(turnstileCode) // the ONLY interval: the 1 s countdown while a Place order waits on the box
+    && (turnstileCode.match(/let timer\b/g) || []).length === 1
     && !/later\(|runQueued|goUrgent|scheduleRestart|restartSolve|rebuild\(/.test(turnstileCode));
 ok("turnstile: Cloudflare owns retrying (retry:auto), and none of the old custom retry machinery is left",
   /retry: "auto"/.test(turnstileCode) && !/AUTO_RESTARTS|MAX_WAITING_RETRIES|WAKE_GAP_MS|MAX_WAKE_DRAWS|BOX_PATIENCE_MS|FRESH_SOLVE_MS|RESTART_AFTER_ERROR_MS|STALL_MS\b|turnstile\.reset\(/.test(turnstileCode));
@@ -556,15 +560,17 @@ ok("turnstile: errors go through ONE classification function; the broad regex is
   /export function classifyTurnstileError/.test(turnstileCode) && !/110\[0-9\]\{3\}\|4000/.test(turnstileCode) && (turnstileCode.match(/classifyTurnstileError\(/g) || []).length === 2);
 ok("turnstile: focus is handed back at most once and never against a deliberate choice (tap, Tab, or another field)",
   /function guardFocus/.test(turnstileCode) && /hand focus back, once/.test(turnstileCode) && /pointerdown/.test(turnstileCode) && /back = t && t\.matches/.test(turnstileCode));
-ok("turnstile: the only triggers are focus, input and change events on the form (focusout only re-checks whether the form is filled in)",
+ok("turnstile: four passive form listeners track activity (focusout only re-checks whether the form is filled in)",
   /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
 ok("turnstile: a box that needs the customer is shown normally and never reset; success is left visible for a moment",
   /interaction-only/.test(turnstileCode) && /showBox\(true\)/.test(turnstileCode) && /SUCCESS_LINGER_MS/.test(turnstileCode) && !/display\s*=\s*["']none/.test(turnstileCode));
 ok("turnstile: diagnostics are off unless the page was opened with #tsdebug, and bounded",
   /indexOf\("tsdebug"\) < 0\) return/.test(turnstileCode) && /length > 60/.test(turnstileCode));
 ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
-ok("turnstile: the box is never scrolled into view smoothly (the page must not jump)",
-  !/behavior:\s*"smooth"/.test(turnstileCode));
+ok("turnstile: the page only scrolls to the box for a Place order that is waiting on it (never from under a customer who is typing)",
+  (turnstileCode.match(/behavior:\s*"smooth"/g) || []).length === 1 && /function scrollToBox/.test(turnstileCode)
+    && /if \(interactive\) box\(\)/.test(turnstileCode) && /w\.box\(\)/.test(turnstileCode)
+    && (turnstileCode.match(/scrollToBox\(\)/g) || []).length === 2); // the definition and the one call inside the waiter's box window
 ok("orders: the page never reads a bot-check status from the response and never asks for a second submit",
   !/botCheck|turnstile_failed|Tap Place order|once more/.test(orchestrateSource));
 ok("orders: one idempotency key per order, chosen before the wait and reused by every retry and by a reload in the same tab",

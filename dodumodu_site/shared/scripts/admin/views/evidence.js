@@ -38,6 +38,36 @@ const TONE = {
  * nothing to say must look exactly like every other row, or the badges stop
  * meaning anything.
  */
+const CHECK_OUTCOMES = {
+  check_failed_click: ["Failed click", "A person interacted with the check box and Cloudflare then reported a failure. The order was submitted anyway (no retry). Likely a real customer on a weak connection.", "activity"],
+  check_refused: ["Challenge refused", "The check box was shown and the customer did not complete it within the 10 s countdown. The order was submitted without a token.", "activity"],
+  check_stalled: ["Check stalled", "The customer interacted with the check box but no token arrived within the countdown.", "activity"],
+  check_none: ["Unverified: no challenge", "No challenge appeared and no token arrived within 10 s. The order stays unverified.", "activity"],
+  check_script: ["Check script blocked", "Cloudflare's check script could not be loaded on this device (blocked or offline).", "activity"],
+  check_error: ["Check error", "Cloudflare reported an error and the check could not complete.", "activity"],
+};
+
+/**
+ * What really happened with the human check, from the browser's own account (a note, never proof) combined with Cloudflare's
+ * verdict (authoritative). "Auto verified" / "Verified by click" are only ever shown when Cloudflare confirmed the token.
+ * Returns { text, title, tone } or null when there is nothing to say.
+ */
+export function checkOutcome(order) {
+  const flags = order.riskFlags || [];
+  if (order.botCheck === "verified") {
+    if (flags.includes("check_auto")) return { text: "Auto verified", title: "Cloudflare issued a token without showing any challenge, and confirmed it.", tone: "ok" };
+    if (flags.includes("check_clicked")) return { text: "Verified by click", title: "The customer completed Cloudflare's challenge box and Cloudflare confirmed it.", tone: "ok" };
+    return null;
+  }
+  for (const key of Object.keys(CHECK_OUTCOMES)) {
+    if (flags.includes(key)) { const [text, title, tone] = CHECK_OUTCOMES[key]; return { text, title, tone }; }
+  }
+  if (flags.includes("check_auto") || flags.includes("check_clicked")) {
+    return { text: flags.includes("check_auto") ? "Auto (unconfirmed)" : "Clicked (unconfirmed)", title: "The browser reported a token, but Cloudflare has not confirmed it (yet).", tone: "activity" };
+  }
+  return null;
+}
+
 export function orderBadges(order) {
   const badges = [];
   if (order.spamFlagged) {
@@ -65,6 +95,8 @@ export function orderBadges(order) {
       title: order.botCheck === "missing" ? "No bot-check result arrived with this order" : "The bot check result could not be confirmed",
     }));
   }
+  const outcome = checkOutcome(order);
+  if (outcome) badges.push(el("span", { class: outcome.tone === "ok" ? "badge badge-ok" : `badge ${TONE.activity}`, text: outcome.text, title: outcome.title }));
   if (order.reordering) {
     badges.push(el("span", { class: `badge ${TONE.repeat}`, text: "Reordering customer" }));
   }

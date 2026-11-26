@@ -37,6 +37,9 @@ export const orderSchema = z.object({
   // customer could do nothing about, and never reached the check that matters.
   // The cap stays: it is a real token, not a free-text field.
   turnstileToken: z.string().trim().max(2048).default(""),
+  // What the browser says happened with the check (auto, clicked, refused, ...). A note for the evidence tab only: it is never
+  // trusted as proof, never rejects an order (an unknown or over-long value is simply ignored in routes/orders.ts); it is cut to 24 characters.
+  checkSignal: z.string().default("").transform((v) => v.trim().slice(0, 24)),
   // Honeypot: rendered off-screen, never filled by a person. Anything in it marks the request as automated.
   website: z.string().max(200).optional(),
   productId: z.number().int().positive(),

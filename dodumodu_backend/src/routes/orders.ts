@@ -103,6 +103,12 @@ export async function verifyTurnstile(env: Env, token: string, remoteIp: string)
 // behaves exactly as it did before the abuse layer existed.
 // A held order has no row in `orders`; this offset keeps the id the storefront is handed clearly apart from real ones.
 const HELD_ORDER_ID_BASE = 1_000_000_000;
+// What the browser reports about the human check -> the evidence tag stored with the order. A Map: an arbitrary client string
+// ("constructor", "__proto__") can never resolve to anything but a listed signal.
+const CHECK_SIGNAL_FLAGS = new Map([
+  ["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"],
+  ["failed_click", "check_failed_click"], ["none", "check_none"], ["script", "check_script"], ["error", "check_error"],
+]);
 const UNVERIFIED_PER_IP_PER_HOUR = 8;
 
 
@@ -180,6 +186,10 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   }
 
   const riskFlags: string[] = [];
+  // The browser's account of the check, recorded as an evidence tag (allowlist: anything else is ignored). Only when the check
+  // applies to this product and only for a NEW order: a replay keeps the tags its order already has.
+  const signalFlag = CHECK_SIGNAL_FLAGS.get(parsed.data.checkSignal);
+  const creationFlags = checkEnabled && !isReplay && signalFlag ? [signalFlag] : [];
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
 
   // Verified spam (one unproven phone flooding the form) is HELD instead of stored: the customer still sees the normal
@@ -229,6 +239,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       deviceId: c.get("deviceId") ?? null,
       clientKind: c.get("clientKind") ?? null,
       botCheck,
+      riskFlags: creationFlags,
     });
     created = true;
     // Everything below is internal bookkeeping about an order that is ALREADY stored: the Cloudflare verification, the

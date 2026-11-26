@@ -483,7 +483,7 @@
         <div class="visually-hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <input type="hidden" name="turnstileToken" value="">
         <p class="submit-note">Choosing Pay on delivery? You pay only after you open and check your package.</p>
-        <div class="cf-turnstile" id="cf-turnstile" data-sitekey="YOUR_TURNSTILE_SITE_KEY" data-callback="onTurnstileToken"></div>
+        <div class="cf-turnstile" id="cf-turnstile" data-sitekey="YOUR_TURNSTILE_SITE_KEY"></div>
         <p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>
         <button type="submit" class="submit-button">Place order</button>
         <div class="form-status" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -799,17 +799,6 @@
 (function(){var f=document.getElementById('order-form');if(!f)return;
 f.addEventListener('submit',function(e){if(f.dataset.enhanced==='true')return;e.preventDefault();
 var s=f.querySelector('.form-status');if(s){s.dataset.tone='warning';s.textContent='The page is still loading. Please wait a moment and tap Place order again, or reload the page.';}});})();
-</script>
-<script data-role="production">
-  // Named callback required by the .cf-turnstile container's data-callback.
-  // Stores the token for the form payload and tells the lazy loader in
-  // shared/scripts/turnstile.js that the customer has solved the challenge,
-  // so a submit that was waiting on it can continue immediately.
-  function onTurnstileToken(token) {
-    var input = document.querySelector('input[name="turnstileToken"]');
-    if (input) input.value = token;
-    if (window.__turnstileTokenReceived) window.__turnstileTokenReceived(token);
-  }
 </script>
 <!-- Turnstile's ~150 KB is NOT loaded here. It is requested by the site bundle
      (turnstile.js) only when the customer first types in or changes a form field (or
