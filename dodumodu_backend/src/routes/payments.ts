@@ -286,6 +286,18 @@ paymentsRoute.get("/paystack/callback", async (c) => {
     || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
     || attempt.currency !== order.currency
     || (c.env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== c.env.PAYSTACK_EXPECTED_DOMAIN)) {
+    await db.insert(paymentAuditEvents).values({
+      orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+      eventType: "callback_verification_mismatch", outcome: "manual_review",
+      detail: { referenceMatches: verified.reference === attempt.reference,
+        amountMatches: verified.amountKobo === attempt.amountKobo,
+        currencyMatches: verified.currency === attempt.currency },
+    });
+    await db.insert(paymentOutbox).values({
+      eventKey: "payment-review:callback:" + attempt.id,
+      eventType: "payment_review_required",
+      payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "callback_verification_mismatch" },
+    }).onConflictDoNothing();
     return c.json({ paymentStatus: "review_required" }, 409);
   }
   if (verified.status === "success" || verified.status === "failed") {
