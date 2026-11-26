@@ -122,7 +122,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     payload: JSON.parse(rawBody) as Record<string, unknown>,
     signatureVersion: signature.signatureVersion ?? "unknown",
     processingStatus: "processing",
-  }).onConflictDoNothing().returning({ id: paymentWebhookEvents.id });
+  }).onConflictDoNothing().returning();
   if (!accepted) return c.json({ received: true, duplicate: true });
 
   try {
