@@ -3,8 +3,8 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
-import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
-import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
+import { createPaymentProviderRegistry } from "../payments/registry";
+import { PaymentProviderError } from "../payments/types";
 import { paymentAttempts } from "../schema";
 import { notificationService } from "./notificationService";
 
