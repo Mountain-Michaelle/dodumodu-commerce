@@ -1,5 +1,8 @@
--- Atomic payment result application for Neon HTTP. The attempt state, legacy
--- order status projection, history and notification outbox commit together.
+-- Atomic payment result application for Neon HTTP. The order row is always
+-- locked before an attempt row, matching reserve_payment_attempt and avoiding
+-- lock-order inversion during a concurrent late-success/retry race.
+DROP FUNCTION IF EXISTS apply_payment_result(INTEGER, INTEGER, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT);
+
 CREATE OR REPLACE FUNCTION apply_payment_result(
   p_attempt_id INTEGER,
   p_order_id INTEGER,
@@ -10,11 +13,13 @@ CREATE OR REPLACE FUNCTION apply_payment_result(
   p_target TEXT,
   p_transaction_id TEXT,
   p_provider_domain TEXT,
-  p_source TEXT
+  p_source TEXT,
+  p_failure_code TEXT
 ) RETURNS VOID
 LANGUAGE plpgsql
 AS $$
 DECLARE
+  v_order orders%ROWTYPE;
   v_attempt payment_attempts%ROWTYPE;
   v_order_status TEXT;
   v_attempt_status TEXT;
@@ -22,6 +27,17 @@ DECLARE
 BEGIN
   IF p_target NOT IN ('paid', 'failed') THEN
     RAISE EXCEPTION 'invalid payment target';
+  END IF;
+
+  -- Lock and validate the order first. This also protects legacy OPay events
+  -- which predate payment_attempts and use the order reference directly.
+  SELECT * INTO v_order FROM orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'order not found';
+  END IF;
+  v_order_status := v_order.status::TEXT;
+  IF v_order.amount <> p_amount_kobo OR v_order.currency <> p_currency THEN
+    RAISE EXCEPTION 'order payment snapshot mismatch';
   END IF;
 
   IF p_attempt_id IS NOT NULL THEN
@@ -39,16 +55,13 @@ BEGIN
       RAISE EXCEPTION 'payment attempt snapshot mismatch';
     END IF;
     v_attempt_status := v_attempt.status;
-  ELSIF p_provider <> 'opay' THEN
-    RAISE EXCEPTION 'attempt required for non-legacy provider';
-  END IF;
-
-  SELECT status INTO v_order_status
-    FROM orders
-    WHERE id = p_order_id
-    FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'order not found';
+  ELSE
+    IF p_provider <> 'opay' THEN
+      RAISE EXCEPTION 'attempt required for non-legacy provider';
+    END IF;
+    IF v_order.reference <> p_reference THEN
+      RAISE EXCEPTION 'legacy payment reference mismatch';
+    END IF;
   END IF;
 
   IF p_attempt_id IS NULL AND p_target = 'paid' AND v_order_status NOT IN ('awaiting_payment', 'failed') THEN
@@ -76,6 +89,11 @@ BEGIN
               ELSE COALESCE(p_transaction_id, provider_transaction_id)
             END,
             provider_domain = COALESCE(p_provider_domain, provider_domain),
+            failure_code = CASE
+              WHEN v_attempt_status IN ('succeeded', 'overpaid') THEN failure_code
+              WHEN p_target = 'failed' THEN p_failure_code
+              ELSE NULL
+            END,
             last_verified_at = now(),
             succeeded_at = CASE WHEN v_attempt_status IN ('succeeded', 'overpaid') THEN COALESCE(succeeded_at, now()) ELSE succeeded_at END,
             initialization_lease_until = NULL,
