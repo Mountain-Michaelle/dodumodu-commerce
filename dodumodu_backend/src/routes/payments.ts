@@ -460,7 +460,7 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   if (!order || !order.customerEmail || order.customerEmail.trim().toLowerCase() !== email) {
     return c.json({ error: "Order not found" }, 404);
   }
-  if (order.paymentMethod !== "pay_now" || order.status === "paid" || order.status === "delivered") {
+  if (order.paymentMethod !== "pay_now" || (order.status !== "failed" && order.status !== "awaiting_payment")) {
     return c.json({ error: "This order cannot be retried" }, 409);
   }
   const [latest] = await db.select().from(paymentAttempts)
