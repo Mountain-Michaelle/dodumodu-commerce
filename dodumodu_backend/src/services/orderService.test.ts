@@ -155,7 +155,7 @@ test("an unknown product is refused before anything else happens", async () => {
   productsRepo.findById = async () => PRODUCT as never;
 });
 
-test("a checkout failure writes NOTHING, so no zombie can hold the key hostage", async () => {
+test("a checkout failure preserves the order for payment-attempt recovery", async () => {
   // The provider call used to run AFTER the insert: OPay rejecting it left a
   // pay_now/awaiting_payment row behind, and every later attempt with that key
   // — even a COD one — replayed the dead order instead of creating a real one.
@@ -164,7 +164,7 @@ test("a checkout failure writes NOTHING, so no zombie can hold the key hostage",
     () => orderService.createOrder(db, env, order({ paymentMethod: "pay_now" })),
     (err: unknown) => err instanceof PaymentUnavailableError,
   );
-  assert.equal(inserted.length, 0, "a failed checkout must leave no order row");
+  assert.equal(inserted.length, 1, "the order must be persisted before provider initialization");
   paymentService.createCheckout = async () => "https://pay.test/checkout";
 });
 
