@@ -83,7 +83,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
   if (!attempt.checkoutUrl && (attempt.status === "unknown" || expiredInitialization)) {
     let verifiedStatus: "success" | "failed" | "pending" | "unknown" = "unknown";
     let transactionId: string | null = null;
-    let providerDomain: string | null = null;
+    let providerDomain: "test" | "live" | null = null;
     const registeredProvider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
     if (registeredProvider) {
       const verified = await registeredProvider.verify(attempt.reference);
