@@ -351,156 +351,38 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
   const signature = await provider.verifyWebhook(rawBody, c.req.raw.headers, c.env);
   if (!signature.valid) return c.json({ error: "Invalid webhook signature" }, 401);
 
+  // Paystack's signed ping is a health check, not a payment event. Acknowledge
+  // it without creating a synthetic payment-inbox row.
+  let rawEvent: unknown;
+  try {
+    rawEvent = JSON.parse(rawBody);
+  } catch {
+    return c.json({ error: "Invalid webhook payload" }, 400);
+  }
+  if (typeof rawEvent === "object" && rawEvent !== null && !Array.isArray(rawEvent)
+    && (rawEvent as Record<string, unknown>).event === "ping") {
+    return c.json({ received: true }, 200);
+  }
+
   const event = provider.parseWebhook(rawBody);
   if (!event) return c.json({ error: "Invalid webhook payload" }, 400);
 
   const db = createDb(c.env.DATABASE_URL);
-  // UNIQUE(provider,event_id) is the deduplication authority. A duplicate is safe to ack
-  // because the original event was durably accepted before its first acknowledgement.
+  // Persist before acknowledging. UNIQUE(provider,event_id) makes provider
+  // retries safe; all provider API calls, order lookups and state transitions
+  // are deferred to the bounded cron processor.
   const [accepted] = await db.insert(paymentWebhookEvents).values({
     provider: "paystack",
     eventId: event.eventId,
     eventType: event.eventType,
     paymentReference: event.reference,
-    payload: JSON.parse(rawBody) as Record<string, unknown>,
+    payload: rawEvent as Record<string, unknown>,
     signatureVersion: signature.signatureVersion ?? "unknown",
-    processingStatus: "processing",
-    leaseUntil: new Date(Date.now() + 30_000),
-  }).onConflictDoNothing().returning();
-  if (!accepted) return c.json({ received: true, duplicate: true });
+    processingStatus: "pending",
+    nextAttemptAt: new Date(),
+  }).onConflictDoNothing().returning({ id: paymentWebhookEvents.id });
 
-  try {
-    const [attempt] = await db.select().from(paymentAttempts)
-      .where(eq(paymentAttempts.reference, event.reference)).limit(1);
-    if (!attempt) {
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "retry", leaseUntil: null, lastErrorCode: "payment_attempt_not_found",
-        nextAttemptAt: new Date(Date.now() + 60_000),
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, queued: true });
-    }
-    const order = await ordersRepo.findById(db, attempt.orderId);
-    if (!order) {
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "retry", leaseUntil: null, lastErrorCode: "order_not_found",
-        nextAttemptAt: new Date(Date.now() + 60_000),
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, queued: true });
-    }
-    if (attempt.provider !== "paystack") {
-      await db.insert(paymentAuditEvents).values({
-        orderId: order.id, provider: "paystack",
-        eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
-        detail: { reference: event.reference, attemptFound: Boolean(attempt) },
-      });
-      await db.update(paymentWebhookEvents).set({ processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "payment_attempt_not_pinned_to_paystack", processedAt: new Date() })
-        .where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, reviewRequired: true });
-    }
-    if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "dead_letter",
-        leaseUntil: null,
-        lastErrorCode: "provider_not_expected_for_order",
-        processedAt: new Date(),
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, reviewRequired: true });
-    }
-
-    if (event.eventType.startsWith("refund.") || event.eventType.startsWith("charge.dispute.")) {
-      await db.insert(paymentAuditEvents).values({
-        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-        eventType: event.eventType, outcome: "manual_review",
-        detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
-      });
-      await db.insert(paymentOutbox).values({
-        eventKey: "payment-review:paystack:" + accepted.id,
-        eventType: "payment_review_required",
-        payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: event.eventType },
-      }).onConflictDoNothing();
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, reviewRequired: true });
-    }
-    if (event.eventType !== "charge.success" && event.eventType !== "charge.failed") {
-      await db.insert(paymentAuditEvents).values({
-        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-        eventType: "unsupported_webhook_event", outcome: "ignored",
-        detail: { originalEventType: event.eventType, reference: event.reference },
-      });
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true });
-    }
-    const verified = await provider.verify(event.reference);
-    const matches = verified.provider === "paystack"
-      && verified.reference === attempt.reference
-      && verified.amountKobo === attempt.amountKobo
-      && verified.currency === attempt.currency
-      && attempt.amountKobo === order.amount
-      && attempt.currency === order.currency
-      && (!c.env.PAYSTACK_EXPECTED_DOMAIN || verified.providerDomain === c.env.PAYSTACK_EXPECTED_DOMAIN);
-
-    if (!matches) {
-      await db.insert(paymentAuditEvents).values({
-        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-        eventType: "payment_verification_mismatch", outcome: "manual_review",
-        detail: { reference: event.reference, amountMatches: verified.amountKobo === attempt.amountKobo,
-          currencyMatches: verified.currency === attempt.currency, referenceMatches: verified.reference === attempt.reference },
-      });
-      await db.insert(paymentOutbox).values({
-        eventKey: "payment-review:paystack:" + accepted.id,
-        eventType: "payment_review_required",
-        payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "paystack_verification_mismatch" },
-      }).onConflictDoNothing();
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "verification_mismatch",
-        processedAt: new Date(),
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, reviewRequired: true });
-    }
-
-    if (verified.status === "success" || verified.status === "failed") {
-      const target = verified.status === "success" ? "paid" : "failed";
-      await ordersRepo.applyPaymentResult(db, {
-        attemptId: attempt.id,
-        orderId: order.id,
-        provider: "paystack",
-        reference: verified.reference,
-        amountKobo: verified.amountKobo,
-        currency: verified.currency,
-        target,
-        transactionId: verified.transactionId,
-        providerDomain: verified.providerDomain,
-        source: "paystack_webhook",
-        currentOrderStatus: order.status,
-      });
-    }
-
-    if (verified.status !== "success" && verified.status !== "failed") {
-      await db.update(paymentWebhookEvents).set({
-        processingStatus: "retry", leaseUntil: null, lastErrorCode: "provider_status_not_terminal",
-        nextAttemptAt: new Date(Date.now() + 60_000),
-      }).where(eq(paymentWebhookEvents.id, accepted.id));
-      return c.json({ received: true, queued: true });
-    }
-
-    await db.update(paymentWebhookEvents).set({
-      processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
-    }).where(eq(paymentWebhookEvents.id, accepted.id));
-    return c.json({ received: true });
-  } catch (error) {
-    await db.update(paymentWebhookEvents).set({
-      processingStatus: "retry",
-      leaseUntil: null,
-      attemptCount: 1,
-      lastErrorCode: "processing_error",
-      nextAttemptAt: new Date(Date.now() + 60_000),
-    }).where(eq(paymentWebhookEvents.id, accepted.id));
-    throw error;
-  }
+  return c.json({ received: true, queued: Boolean(accepted), duplicate: !accepted }, 200);
 });
 
 /** A retry is allowed only after the previous attempt is terminally failed/cancelled. */
