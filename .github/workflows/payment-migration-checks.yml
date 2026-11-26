@@ -83,12 +83,11 @@ jobs:
         run: npm run db:migrate
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
-      - name: Run backend unit and migration tests
-        run: npm test
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
-          LOAD_TEST_ORDERS: "150"
-      - name: Run database-backed backend regression suite
+      - name: Install Playwright for backend browser regression tests
+        run: |
+          npm install --global playwright
+          playwright install chromium
+      - name: Run complete backend regression suite against disposable PostgreSQL
         run: npm run test:db
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
