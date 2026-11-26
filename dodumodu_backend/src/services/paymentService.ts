@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
 import { createPaymentProviderRegistry } from "../payments/registry";
-import { PaymentProviderError } from "../payments/types";
+import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 import { paymentAttempts, paymentAuditEvents, paymentOutbox, paymentWebhookEvents } from "../schema";
 import { notificationService } from "./notificationService";
 
@@ -33,15 +33,15 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
 
   const createAttempt = async (isRetry: boolean) => {
     const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase();
-    if (providerId !== "paystack") {
-      throw new PaymentProviderError("The configured payment provider is not available for checkout.", "not_configured", false);
+    if (!/^(paystack|opay|monnify|flutterwave)$/.test(providerId)) {
+      throw new PaymentProviderError("The configured payment provider is invalid.", "not_configured", false);
     }
     const enabled = (env.PAYMENT_ENABLED_PROVIDERS ?? "").split(",").map((value) => value.trim().toLowerCase());
     if (!enabled.includes(providerId)) {
       throw new PaymentProviderError("The configured payment provider is not enabled.", "not_configured", false);
     }
-    if (providerId === "paystack" && !order.customerEmail) {
-      throw new PaymentProviderError("A customer email is required for online payment.", "invalid_response", false);
+    if (!createPaymentProviderRegistry(env).has(providerId as PaymentProviderId)) {
+      throw new PaymentProviderError("The configured payment provider has no installed adapter.", "not_configured", false);
     }
     if (isRetry && order.status === "failed") {
       const transition = await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
@@ -174,9 +174,8 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
   let accessCode: string | null = null;
 
   try {
-    if (attempt.provider === "paystack") {
-      const provider = createPaymentProviderRegistry(env).get("paystack");
-      if (!provider) throw new PaymentProviderError("Paystack adapter is unavailable.", "not_configured", false);
+    const provider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
+    if (provider) {
       const initialized = await provider.initialize({
         reference: attempt.reference,
         amountKobo: attempt.amountKobo,
@@ -188,6 +187,8 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       providerReference = initialized.providerReference;
       accessCode = initialized.accessCode;
     } else if (attempt.provider === "opay") {
+      // Legacy only: do not select OPay for new attempts, but retain the adapter
+      // path for a pre-migration attempt that still needs its existing session.
       const initialized = await opayClient.createCheckoutSession(env, order);
       checkoutUrl = initialized.checkoutUrl;
       providerReference = attempt.reference;
