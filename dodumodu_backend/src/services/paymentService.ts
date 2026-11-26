@@ -368,11 +368,16 @@ export const paymentService = {
     const stale = await ordersRepo.findStalePending(db, RECONCILE_STALE_MINUTES);
     const repaired: number[] = [];
     const alerts: { orderId: number; reference: string; reason: string }[] = [];
-    // One indexed batch read avoids an attempt lookup for every order.
-    const attempts = stale.length
-      ? await db.select().from(paymentAttempts).where(inArray(paymentAttempts.orderId, stale.map((order) => order.id)))
+    // One bounded batch read avoids an attempt lookup per order.
+    const attemptRows = stale.length
+      ? await db.select().from(paymentAttempts)
+        .where(inArray(paymentAttempts.orderId, stale.map((order) => order.id)))
+        .orderBy(desc(paymentAttempts.id))
       : [];
-    const attemptByOrder = new Map(attempts.map((attempt) => [attempt.orderId, attempt]));
+    const attemptByOrder = new Map<number, typeof attemptRows[number]>();
+    for (const attempt of attemptRows) {
+      if (!attemptByOrder.has(attempt.orderId)) attemptByOrder.set(attempt.orderId, attempt);
+    }
 
     for (const order of stale) {
       const attempt = attemptByOrder.get(order.id);
@@ -391,58 +396,91 @@ export const paymentService = {
         )).returning();
         if (!lease) continue;
       }
-      let status: "SUCCESS" | "FAILED" | null = null;
-      if (!attempt || attempt.provider === "opay") {
-        try {
-          const opayStatus = await opayClient.getPaymentStatus(env, attempt?.reference ?? order.reference);
-          if (opayStatus?.status === "SUCCESS" || opayStatus?.status === "FAILED") status = opayStatus.status;
-        } catch {
-          // A provider/network failure is unknown, never a failed payment.
-        }
-      } else if (attempt.provider === "paystack") {
-        try {
+
+      const providerId = attempt?.provider ?? "opay";
+      const expectedReference = attempt?.reference ?? order.reference;
+      const expectedAmount = attempt?.amountKobo ?? order.amount;
+      const expectedCurrency = attempt?.currency ?? order.currency;
+      let verification: {
+        status: "SUCCESS" | "FAILED";
+        reference: string;
+        amountKobo: number;
+        currency: string;
+        transactionId: string | null;
+        providerDomain: "test" | "live" | null;
+      } | null = null;
+
+      try {
+        if (providerId === "opay") {
+          const result = await opayClient.getPaymentStatus(env, expectedReference);
+          if (result && result.reference === expectedReference
+            && result.amount === expectedAmount && result.currency === expectedCurrency
+            && (result.status === "SUCCESS" || result.status === "FAILED")) {
+            verification = {
+              status: result.status,
+              reference: result.reference,
+              amountKobo: result.amount,
+              currency: result.currency,
+              transactionId: null,
+              providerDomain: null,
+            };
+          } else if (result && (result.reference !== expectedReference
+            || result.amount !== expectedAmount || result.currency !== expectedCurrency)) {
+            await db.insert(paymentAuditEvents).values({
+              orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
+              eventType: "reconciliation_verification_mismatch", outcome: "manual_review",
+              detail: { referenceMatches: result.reference === expectedReference,
+                amountMatches: result.amount === expectedAmount, currencyMatches: result.currency === expectedCurrency },
+            });
+          }
+        } else if (providerId === "paystack" && attempt) {
           const provider = createPaymentProviderRegistry(env).get("paystack");
           if (provider) {
-            const verified = await provider.verify(attempt.reference);
-            if (verified.reference === attempt.reference && verified.amountKobo === attempt.amountKobo
-              && verified.currency === attempt.currency) {
-              if (verified.status === "success") status = "SUCCESS";
-              if (verified.status === "failed") status = "FAILED";
+            const result = await provider.verify(expectedReference);
+            const matches = result.reference === expectedReference
+              && result.amountKobo === expectedAmount
+              && result.currency === expectedCurrency
+              && (!env.PAYSTACK_EXPECTED_DOMAIN || result.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
+            if (matches && (result.status === "success" || result.status === "failed")) {
+              verification = {
+                status: result.status === "success" ? "SUCCESS" : "FAILED",
+                reference: result.reference,
+                amountKobo: result.amountKobo,
+                currency: result.currency,
+                transactionId: result.transactionId,
+                providerDomain: result.providerDomain,
+              };
+            } else if (!matches) {
+              await db.insert(paymentAuditEvents).values({
+                orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+                eventType: "reconciliation_verification_mismatch", outcome: "manual_review",
+                detail: { referenceMatches: result.reference === expectedReference,
+                  amountMatches: result.amountKobo === expectedAmount, currencyMatches: result.currency === expectedCurrency },
+              });
             }
-            await db.update(paymentAttempts).set({
-              lastVerifiedAt: new Date(),
-              status: verified.status === "success" ? "succeeded"
-                : verified.status === "failed" ? "failed"
-                : attempt.checkoutUrl ? "pending" : "unknown",
-              failureCode: verified.status === "pending" && !attempt.checkoutUrl ? "provider_session_unknown" : null,
-              providerTransactionId: verified.transactionId,
-              providerDomain: verified.providerDomain,
-              updatedAt: new Date(),
-            }).where(eq(paymentAttempts.id, attempt.id));
           }
-        } catch {
-          // Network/provider errors are not payment failures. Leave the attempt pending.
         }
+      } catch {
+        // Provider outages and timeouts are unknown, never payment failures.
       }
-      await ordersRepo.incrementRetryCount(db, order.id);
 
-      if (status) {
-        const toStatus = status === "SUCCESS" ? "paid" : "failed";
-        const { applied } = await ordersRepo.applyStatusTransition(
-          db, order.id, "awaiting_payment", toStatus, "reconcile",
-        );
-        if (applied) {
-          repaired.push(order.id);
-          if (attempt) {
-            await db.update(paymentAttempts).set({
-              status: toStatus === "paid" ? "succeeded" : "failed",
-              lastVerifiedAt: new Date(),
-              succeededAt: toStatus === "paid" ? new Date() : null,
-              updatedAt: new Date(),
-            }).where(eq(paymentAttempts.id, attempt.id));
-          }
-          await enqueuePaymentNotification(db, order, toStatus);
-        }
+      await ordersRepo.incrementRetryCount(db, order.id);
+      if (verification) {
+        const target = verification.status === "SUCCESS" ? "paid" : "failed";
+        const result = await ordersRepo.applyPaymentResult(db, {
+          attemptId: attempt?.id ?? null,
+          orderId: order.id,
+          provider: providerId as "paystack" | "opay",
+          reference: verification.reference,
+          amountKobo: verification.amountKobo,
+          currency: verification.currency,
+          target,
+          transactionId: verification.transactionId,
+          providerDomain: verification.providerDomain,
+          source: "payment_reconcile",
+          currentOrderStatus: order.status,
+        });
+        if (result.applied) repaired.push(order.id);
       }
 
       if (attempt && leaseUntil) {
@@ -459,5 +497,4 @@ export const paymentService = {
       }
     }
     return { checked: stale.length, repaired, alerts };
-  },
-};
+  }};
