@@ -43,39 +43,24 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     if (!createPaymentProviderRegistry(env).has(providerId as PaymentProviderId)) {
       throw new PaymentProviderError("The configured payment provider has no installed adapter.", "not_configured", false);
     }
-    if (isRetry && order.status === "failed") {
-      const transition = await ordersRepo.applyStatusTransition(db, order.id, "failed", "awaiting_payment", "payment_retry");
-      if (transition.illegal) throw new PaymentProviderError("This order is no longer eligible for payment retry.", "mismatch", false);
-    }
     const now = new Date();
     const paymentReference = isRetry
-      ? `ddmp-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`
+      ? "ddmp-" + crypto.randomUUID().replaceAll("-", "").slice(0, 24)
       : order.reference;
-    const [created] = await db.insert(paymentAttempts).values({
+    return ordersRepo.reservePaymentAttempt(db, {
       orderId: order.id,
       provider: providerId,
       reference: paymentReference,
-      idempotencyKey: isRetry ? `${order.idempotencyKey}:payment:${crypto.randomUUID()}` : order.idempotencyKey,
+      idempotencyKey: isRetry ? order.idempotencyKey + ":payment:" + crypto.randomUUID() : order.idempotencyKey,
       amountKobo: order.amount,
       currency: order.currency,
-      status: "initializing",
-      initializationLeaseUntil: new Date(now.getTime() + INITIALIZATION_LEASE_MS),
-    }).onConflictDoNothing().returning();
-    const active = created ? null : (await db.select().from(paymentAttempts)
-      .where(and(eq(paymentAttempts.orderId, order.id), inArray(paymentAttempts.status, ["created", "initializing", "pending", "unknown"])))
-      .orderBy(desc(paymentAttempts.id)).limit(1))[0] ?? null;
-    const reserved = created ?? active;
-    if (!reserved) {
-      throw new PaymentProviderError("The payment attempt could not be reserved. Please retry.", "http_error", true);
-    }
-    return reserved;
+      retry: isRetry,
+      leaseUntil: new Date(now.getTime() + INITIALIZATION_LEASE_MS),
+    });
   };
 
   if (!attempt) attempt = await createAttempt(false);
   else if (allowNewAttempt && (attempt.status === "failed" || attempt.status === "cancelled")) {
-    if (order.status === "paid" || order.status === "delivered") {
-      throw new PaymentProviderError("This order has already been paid.", "mismatch", false);
-    }
     attempt = await createAttempt(true);
   }
   if (!attempt) {
