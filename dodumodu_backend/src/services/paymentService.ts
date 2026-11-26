@@ -216,10 +216,29 @@ export const paymentService = {
 
     for (const order of stale) {
       const attempt = attemptByOrder.get(order.id);
+      let leaseUntil: Date | null = null;
+      if (attempt) {
+        if (!["pending", "unknown", "initializing"].includes(attempt.status)) continue;
+        const now = new Date();
+        leaseUntil = new Date(now.getTime() + INITIALIZATION_LEASE_MS);
+        const [lease] = await db.update(paymentAttempts).set({
+          initializationLeaseUntil: leaseUntil,
+          updatedAt: now,
+        }).where(and(
+          eq(paymentAttempts.id, attempt.id),
+          inArray(paymentAttempts.status, ["pending", "unknown", "initializing"]),
+          or(isNull(paymentAttempts.initializationLeaseUntil), lt(paymentAttempts.initializationLeaseUntil, now)),
+        )).returning();
+        if (!lease) continue;
+      }
       let status: "SUCCESS" | "FAILED" | null = null;
       if (!attempt || attempt.provider === "opay") {
-        const opayStatus = await opayClient.getPaymentStatus(env, order.reference);
-        if (opayStatus?.status === "SUCCESS" || opayStatus?.status === "FAILED") status = opayStatus.status;
+        try {
+          const opayStatus = await opayClient.getPaymentStatus(env, order.reference);
+          if (opayStatus?.status === "SUCCESS" || opayStatus?.status === "FAILED") status = opayStatus.status;
+        } catch {
+          // A provider/network failure is unknown, never a failed payment.
+        }
       } else if (attempt.provider === "paystack") {
         try {
           const provider = createPaymentProviderRegistry(env).get("paystack");
@@ -277,6 +296,11 @@ export const paymentService = {
             }));
           }
         }
+      }
+
+      if (attempt && leaseUntil) {
+        await db.update(paymentAttempts).set({ initializationLeaseUntil: null })
+          .where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.initializationLeaseUntil, leaseUntil)));
       }
 
       if (order.retryCount + 1 >= RECONCILE_ALERT_RETRY_THRESHOLD) {
