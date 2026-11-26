@@ -212,9 +212,10 @@ export const paymentService = {
     for (const order of stale) {
       const [attempt] = await db.select().from(paymentAttempts)
         .where(eq(paymentAttempts.orderId, order.id)).limit(1);
-      let status: { status: "SUCCESS" | "FAILED" } | null = null;
+      let status: "SUCCESS" | "FAILED" | null = null;
       if (!attempt || attempt.provider === "opay") {
-        status = await opayClient.getPaymentStatus(env, order.reference);
+        const opayStatus = await opayClient.getPaymentStatus(env, order.reference);
+        if (opayStatus?.status === "SUCCESS" || opayStatus?.status === "FAILED") status = opayStatus.status;
       } else if (attempt.provider === "paystack") {
         try {
           const provider = createPaymentProviderRegistry(env).get("paystack");
@@ -222,8 +223,8 @@ export const paymentService = {
             const verified = await provider.verify(attempt.reference);
             if (verified.reference === attempt.reference && verified.amountKobo === attempt.amountKobo
               && verified.currency === attempt.currency) {
-              if (verified.status === "success") status = { status: "SUCCESS" };
-              if (verified.status === "failed") status = { status: "FAILED" };
+              if (verified.status === "success") status = "SUCCESS";
+              if (verified.status === "failed") status = "FAILED";
             }
             await db.update(paymentAttempts).set({
               lastVerifiedAt: new Date(),
@@ -241,7 +242,7 @@ export const paymentService = {
       await ordersRepo.incrementRetryCount(db, order.id);
 
       if (status) {
-        const toStatus = status.status === "SUCCESS" ? "paid" : "failed";
+        const toStatus = status === "SUCCESS" ? "paid" : "failed";
         const { applied } = await ordersRepo.applyStatusTransition(
           db, order.id, "awaiting_payment", toStatus, "reconcile",
         );
