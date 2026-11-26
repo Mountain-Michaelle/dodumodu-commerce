@@ -42,7 +42,7 @@ import { knownStateNames, isKnownState, displayState } from "../../services/nige
 import * as orderEvidence from "../../abuse/orderEvidence";
 import * as spamRepo from "../../abuse/spamRepo";
 import { normalizePhone } from "../../shared/normalizePhone";
-import { paymentAttempts } from "../../schema";
+import { paymentAttempts, paymentAuditEvents } from "../../schema";
 
 type AppEnv = { Bindings: AuthEnv };
 
@@ -378,7 +378,16 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
     createdAt: paymentAttempts.createdAt,
     updatedAt: paymentAttempts.updatedAt,
   }).from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.createdAt));
-  return c.json({ order, paymentAttempts: attempts });
+  const paymentAudit = await db.select({
+    id: paymentAuditEvents.id,
+    provider: paymentAuditEvents.provider,
+    eventType: paymentAuditEvents.eventType,
+    outcome: paymentAuditEvents.outcome,
+    detail: paymentAuditEvents.detail,
+    createdAt: paymentAuditEvents.createdAt,
+  }).from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, order.id))
+    .orderBy(desc(paymentAuditEvents.createdAt)).limit(50);
+  return c.json({ order, paymentAttempts: attempts, paymentAudit });
 }));
 
 // GET /admin-v2/orders/:id/status — the single status property.
