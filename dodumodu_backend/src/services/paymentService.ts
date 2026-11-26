@@ -25,6 +25,20 @@ export type CheckoutSubject = Pick<OrderRow, "reference" | "amount" | "currency"
 
 export const paymentService = {
   async createCheckout(env: Env, order: CheckoutSubject) {
+    const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "opay").trim().toLowerCase();
+    if (providerId === "paystack" && order.customerEmail) {
+      const provider = resolvePaymentProvider(env);
+      const result = await provider.initialize({
+        reference: order.reference,
+        amountKobo: order.amount,
+        currency: order.currency,
+        customerEmail: order.customerEmail,
+        metadata: { orderReference: order.reference },
+      });
+      return result.checkoutUrl;
+    }
+    // Legacy rows without an email snapshot retain their OPay checkout path. This
+    // compatibility guard is temporary; immutable provider pinning belongs in payment_attempts.
     const result = await opayClient.createCheckoutSession(env, order);
     return result.checkoutUrl;
   },
