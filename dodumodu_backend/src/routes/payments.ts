@@ -254,9 +254,26 @@ paymentsRoute.get("/paystack/callback", async (c) => {
     }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
   }
   const latest = await ordersRepo.findById(db, order.id);
-  return c.json({ reference: order.reference, paymentStatus: latest?.status ?? "unknown" });
+  const destination = new URL("/thank-you.html", c.env.SITE_URL);
+  destination.searchParams.set("reference", order.reference);
+  return c.redirect(destination.toString(), 303);
 });
 
+/** Public, read-only status projection. A reference can reveal only its own payment state,
+ * never customer details. It does not accept a client-supplied status or mutate payment state. */
+paymentsRoute.get("/payment-status/:reference", async (c) => {
+  const reference = c.req.param("reference") ?? "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference)) return c.json({ error: "Invalid reference" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const order = await ordersRepo.findByReference(db, reference);
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  const [attempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.reference, order.reference)).limit(1);
+  const paymentStatus = attempt?.status === "succeeded" || order.status === "paid" || order.status === "delivered"
+    ? "success"
+    : attempt?.status === "failed" || order.status === "failed" ? "failed" : "pending";
+  return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
+});
 // cron-job.org hits this every 5 minutes with a shared secret header — not a
 // public route, and not a Workers Cron Trigger (per the stack table in §1).
 paymentsRoute.post("/reconcile-pending", async (c) => {
