@@ -193,6 +193,40 @@ test("sequential attempts are allowed after failure but two active attempts are 
   assert.equal((await db.select().from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id))).length, 3);
 });
 
+test("late success and retry reservation serialize on the order row", async () => {
+  const { order, attempt, token } = await createFixture("failed", "failed");
+  const reservation = ordersRepo.reservePaymentAttempt(db, {
+    orderId: order.id,
+    provider: "paystack",
+    reference: "ddmp-" + randomUUID().replaceAll("-", "").slice(0, 24),
+    idempotencyKey: "payment-reservation-race-" + token,
+    amountKobo: order.amount,
+    currency: order.currency,
+    retry: true,
+  });
+  const lateSuccess = ordersRepo.applyPaymentResult(db, {
+    attemptId: attempt.id,
+    orderId: order.id,
+    provider: "paystack",
+    reference: attempt.reference,
+    amountKobo: attempt.amountKobo,
+    currency: attempt.currency,
+    target: "paid",
+    transactionId: "txn-late-race-" + token,
+    providerDomain: "test",
+    source: "late_success_retry_race",
+    currentOrderStatus: "failed",
+  });
+
+  await Promise.allSettled([reservation, lateSuccess]);
+  const [updatedOrder] = await db.select().from(orders).where(eq(orders.id, order.id));
+  const attempts = await db.select().from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id));
+  const active = attempts.filter((row) => ["created", "initializing", "pending", "unknown"].includes(row.status));
+
+  assert.equal(updatedOrder.status, "paid");
+  assert.equal(active.length, 0, "a late success must cancel any retry attempt reserved concurrently");
+});
+
 test("atomic result rejects a changed amount or currency snapshot", async () => {
   const { order, attempt } = await createFixture();
   await assert.rejects(ordersRepo.applyPaymentResult(db, {
