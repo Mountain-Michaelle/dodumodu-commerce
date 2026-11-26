@@ -51,9 +51,13 @@ BEGIN
     RAISE EXCEPTION 'order not found';
   END IF;
 
+  IF p_attempt_id IS NULL AND p_target = 'paid' AND v_order_status NOT IN ('awaiting_payment', 'failed') THEN
+    v_duplicate_success := TRUE;
+  END IF;
+
   IF p_attempt_id IS NOT NULL THEN
     IF p_target = 'paid' THEN
-      IF v_order_status IN ('paid', 'delivered') AND v_attempt_status <> 'succeeded' THEN
+      IF v_order_status NOT IN ('awaiting_payment', 'failed') AND v_attempt_status <> 'succeeded' THEN
         v_attempt_status := 'overpaid';
         v_duplicate_success := TRUE;
       ELSE
