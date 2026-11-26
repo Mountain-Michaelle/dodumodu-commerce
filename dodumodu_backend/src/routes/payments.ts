@@ -277,7 +277,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
         eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
         detail: { reference: event.reference, attemptFound: Boolean(attempt) },
       });
-      await db.update(paymentWebhookEvents).set({ processingStatus: "dead_letter", lastErrorCode: "payment_attempt_not_pinned_to_paystack", processedAt: new Date() })
+      await db.update(paymentWebhookEvents).set({ processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "payment_attempt_not_pinned_to_paystack", processedAt: new Date() })
         .where(eq(paymentWebhookEvents.id, accepted.id));
       return c.json({ received: true, reviewRequired: true });
     }
@@ -327,13 +327,30 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
       if (transition.applied) {
         await db.insert(paymentAuditEvents).values({
-          orderId: order.id,
-          provider: "paystack",
-          eventType: "payment_status_verified",
-          outcome: target,
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+          eventType: "payment_status_verified", outcome: target,
           detail: { reference: verified.reference, transactionId: verified.transactionId, domain: verified.providerDomain },
         });
+        await db.insert(paymentOutbox).values({
+          eventKey: `payment:${order.id}:${target}`,
+          eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
+        }).onConflictDoNothing();
+      } else if (verified.status === "success" && order.status !== "paid" && order.status !== "delivered") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+          eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
+          detail: { reference: verified.reference, transactionId: verified.transactionId, orderStatus: order.status },
+        });
       }
+    }
+
+    if (verified.status !== "success" && verified.status !== "failed") {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "retry", leaseUntil: null, lastErrorCode: "provider_status_not_terminal",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, queued: true });
     }
 
     await db.update(paymentWebhookEvents).set({
@@ -381,7 +398,20 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   }
   if (verified.status === "success" || verified.status === "failed") {
     const target = verified.status === "success" ? "paid" : "failed";
-    await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "paystack_callback_verify");
+    const transition = await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "paystack_callback_verify");
+    if (transition.applied) {
+      await db.insert(paymentOutbox).values({
+        eventKey: `payment:${order.id}:${target}`,
+        eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
+        payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
+      }).onConflictDoNothing();
+    } else if (verified.status === "success" && order.status !== "paid" && order.status !== "delivered") {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+        eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
+        detail: { reference: verified.reference, transactionId: verified.transactionId, orderStatus: order.status },
+      });
+    }
     await db.update(paymentAttempts).set({
       status: target === "paid" ? "succeeded" : "failed",
       providerTransactionId: verified.transactionId, providerDomain: verified.providerDomain,
@@ -408,6 +438,15 @@ paymentsRoute.get("/payment-status/:reference", async (c) => {
     : attempt?.status === "failed" || order.status === "failed" ? "failed" : "pending";
   return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
 });
+paymentsRoute.post("/process-payment-outbox", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json(await paymentService.processOutbox(db, 20));
+});
+
 paymentsRoute.post("/process-webhook-inbox", async (c) => {
   const secret = c.req.header("x-cron-secret");
   if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
