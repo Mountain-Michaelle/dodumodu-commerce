@@ -205,6 +205,34 @@ export const ordersRepo = {
     return { applied: true, order: updated[0] };
   },
 
+  async applyPaymentResult(
+    db: Db,
+    input: {
+      attemptId: number | null;
+      orderId: number;
+      provider: "paystack" | "opay";
+      reference: string;
+      amountKobo: number;
+      currency: string;
+      target: "paid" | "failed";
+      transactionId: string | null;
+      providerDomain: "test" | "live" | null;
+      source: string;
+      currentOrderStatus: string;
+    },
+  ): Promise<{ applied: boolean; order: OrderRow | null }> {
+    // One PostgreSQL function call atomically updates the attempt, legacy order
+    // status projection, history and durable notification outbox. This works
+    // with Neon HTTP, where an interactive transaction is not available.
+    await db.execute(sql`SELECT apply_payment_result(
+      ${input.attemptId}, ${input.orderId}, ${input.provider}, ${input.reference},
+      ${input.amountKobo}, ${input.currency}, ${input.target}, ${input.transactionId},
+      ${input.providerDomain}, ${input.source}
+    )`);
+    const order = await this.findById(db, input.orderId);
+    return { applied: Boolean(order && order.status !== input.currentOrderStatus), order };
+  },
+
   async incrementRetryCount(db: Db, orderId: number) {
     const [row] = await db.update(orders)
       .set({ retryCount: sql`${orders.retryCount} + 1`, lastCheckedAt: new Date() })
