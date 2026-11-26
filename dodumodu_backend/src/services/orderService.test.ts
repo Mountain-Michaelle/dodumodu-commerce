@@ -156,10 +156,12 @@ test("an unknown product is refused before anything else happens", async () => {
 });
 
 test("a checkout failure preserves the order for payment-attempt recovery", async () => {
-  // The provider call used to run AFTER the insert: OPay rejecting it left a
-  // pay_now/awaiting_payment row behind, and every later attempt with that key
-  // — even a COD one — replayed the dead order instead of creating a real one.
-  paymentService.createCheckout = async () => { throw new Error("OPay 401"); };
+  // The order and attempt reservation now exist before the provider call.
+  // A provider outage leaves a recoverable order rather than losing its intent.
+  paymentService.createCheckout = async () => {
+    assert.equal(inserted.length, 1, "order persistence must precede provider initialization");
+    throw new Error("Paystack timeout");
+  };
   await assert.rejects(
     () => orderService.createOrder(db, env, order({ paymentMethod: "pay_now" })),
     (err: unknown) => err instanceof PaymentUnavailableError,
