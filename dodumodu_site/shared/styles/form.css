@@ -175,18 +175,14 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 0.12s, opacity 0.15s;
+  transition: transform 0.12s;
 }
 
 .submit-button:active:not(:disabled) { transform: scale(0.99); }
 .submit-button:focus-visible { outline: 3px solid rgba(207, 127, 0, 0.4); }
 
-.submit-button:disabled {
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-dark));
-  color: #fff;
-  opacity: 0.7;
-  cursor: progress;
-}
+/* Disabled (only while the order request is in flight; the human check never disables it): a pale grey-green, clearly not tappable. */
+.submit-button:disabled { background: #bcb; color: #000 }
 
 /* Spinner while the order is in flight — data-loading is set by the page
    script (and mirrors orchestrate.js's disabled state). The actual spinner

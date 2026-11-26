@@ -423,7 +423,8 @@ export function initProductPage({ slug, productId }) {
       }
     }
 
-    submitButton.disabled = true;
+    // NOT disabled yet: while the human check is still being waited for the button stays live (a second tap is ignored by `busy`).
+    // It is disabled only once the order request itself is on its way.
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
     say(statusEl, "Placing your order...", "loading");
@@ -453,6 +454,7 @@ export function initProductPage({ slug, productId }) {
       if (!payload.turnstileToken) abandonCheck(); // out of time: the widget and its timers go before the request, nothing competes with it
       lastAttemptPayload = payload;
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
+      submitButton.disabled = true; // the order is on its way
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
     });
   });

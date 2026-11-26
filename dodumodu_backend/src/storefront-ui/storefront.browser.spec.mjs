@@ -258,6 +258,7 @@ test("early tap: Place order holds for the check (up to 10 s), says so, then sen
   await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing your details...", null, { timeout: 3000 });
   assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
   assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
+  assert.equal(await page.locator("button[type=submit]").isDisabled(), false, "the human check never disables Place order while it is waited for");
   await page.waitForURL("**/thank-you.html", { timeout: 9000 });
   const took = Date.now() - t0;
   assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);

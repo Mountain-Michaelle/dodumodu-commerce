@@ -274,7 +274,7 @@ async function withCheck(opts = {}) {
   assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
   assert.equal(t.status(), "Securing your details...");
   assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
-  assert.equal(t.button.disabled, true);
+  assert.equal(t.button.disabled, false, "the human check never disables Place order: it stays live while the check is waited for");
   assert.equal(t.button.dataset.loading, "true");
   submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
   await sleep(400);
