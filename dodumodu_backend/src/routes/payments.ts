@@ -597,10 +597,20 @@ paymentsRoute.post("/process-payment-jobs", async (c) => {
   }
   const db = createDb(c.env.DATABASE_URL);
   const opayInbox = await processOpayInboxBatch(db, 20);
-  const paystackInbox = await processPaystackInboxBatch(db, c.env, 20);
+  const registry = createPaymentProviderRegistry(c.env);
+  const enabledProviders = (c.env.PAYMENT_ENABLED_PROVIDERS ?? "").split(",").map((value) => value.trim().toLowerCase());
+  const providerInboxes: Array<{ provider: string; result: { selected: number; processed: number; retried: number; deadLettered: number } }> = [];
+  for (const providerId of enabledProviders) {
+    if (registry.has(providerId as PaymentProviderId)) {
+      providerInboxes.push({
+        provider: providerId,
+        result: await processRegisteredProviderInboxBatch(db, c.env, providerId as PaymentProviderId, 20),
+      });
+    }
+  }
   const reconciliation = await paymentService.reconcilePending(db, c.env);
   const outbox = await paymentService.processOutbox(db, 20);
-  return c.json({ opayInbox, paystackInbox, reconciliation, outbox });
+  return c.json({ opayInbox, providerInboxes, reconciliation, outbox });
 });
 
 paymentsRoute.post("/process-payment-outbox", async (c) => {
@@ -618,7 +628,7 @@ paymentsRoute.post("/process-webhook-inbox", async (c) => {
     return c.json({ error: "Unauthorized" }, 401);
   }
   const db = createDb(c.env.DATABASE_URL);
-  return c.json(await processPaystackInboxBatch(db, c.env, 20));
+  return c.json(await processRegisteredProviderInboxBatch(db, c.env, "paystack", 20));
 });
 
 // cron-job.org hits this every 5 minutes with a shared secret header — not a
