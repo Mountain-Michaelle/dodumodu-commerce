@@ -107,6 +107,7 @@ app.route("/", ordersRoute);
 // schedule shouldn't compete with customer traffic for the same bucket.
 app.use("/payment-status/*", apiRateLimit);
 app.use("/paystack/retry", apiRateLimit);
+app.use("/paystack/callback", apiRateLimit);
 app.route("/", paymentsRoute);
 app.route("/", monthlyKpiSnapshotsRoute);
 app.route("/", visitorAnalyticsRoute);
