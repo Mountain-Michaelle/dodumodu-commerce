@@ -12,7 +12,7 @@ const LEGAL_TRANSITIONS: Record<string, string[]> = {
   awaiting_payment: ["paid", "failed", "cancelled"],
   paid: ["delivered", "cancelled"],
   confirmed_cod: ["delivered", "cancelled"],
-  failed: ["cancelled"],
+  failed: ["awaiting_payment", "paid", "cancelled"],
   delivered: [],
   cancelled: [],
   not_picking: [],
