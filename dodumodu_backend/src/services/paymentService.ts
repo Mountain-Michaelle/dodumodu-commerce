@@ -55,7 +55,6 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       amountKobo: order.amount,
       currency: order.currency,
       retry: isRetry,
-      leaseUntil: new Date(now.getTime() + INITIALIZATION_LEASE_MS),
     });
   };
 
