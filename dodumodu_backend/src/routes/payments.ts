@@ -136,6 +136,18 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       return c.json({ received: true, queued: true });
     }
 
+    const [attempt] = await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.reference, event.reference)).limit(1);
+    if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, provider: "paystack",
+        eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
+        detail: { reference: event.reference, attemptFound: Boolean(attempt) },
+      });
+      await db.update(paymentWebhookEvents).set({ processingStatus: "dead_letter", lastErrorCode: "payment_attempt_not_pinned_to_paystack", processedAt: new Date() })
+        .where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, reviewRequired: true });
+    }
     if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
       await db.update(paymentWebhookEvents).set({
         processingStatus: "dead_letter",
