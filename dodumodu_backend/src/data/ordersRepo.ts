@@ -216,7 +216,9 @@ export const ordersRepo = {
   async findStalePending(db: Db, olderThanMinutes: number): Promise<OrderRow[]> {
     const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
     return db.select().from(orders)
-      .where(and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, cutoff)));
+      .where(and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, cutoff)))
+      .orderBy(asc(orders.createdAt), asc(orders.id))
+      .limit(25);
   },
 
   /**
