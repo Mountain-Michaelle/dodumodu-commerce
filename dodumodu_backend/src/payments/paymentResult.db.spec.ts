@@ -159,6 +159,54 @@ test("late and multiple successful attempts are detected without double-notifyin
   assert.equal(outbox.length, 1, "duplicate success must not emit a second customer/admin payment notice");
 });
 
+test("sequential attempts are allowed after failure but two active attempts are rejected", async () => {
+  const { order, attempt, token } = await createFixture("failed", "failed");
+  const makeAttempt = (suffix: string) => db.insert(paymentAttempts).values({
+    orderId: order.id,
+    provider: "paystack",
+    reference: "ddmp-" + randomUUID().replaceAll("-", "").slice(0, 24),
+    idempotencyKey: "payment-integration-" + suffix + "-" + token,
+    amountKobo: order.amount,
+    currency: order.currency,
+    status: "pending",
+  }).returning();
+
+  const [second] = await makeAttempt("second");
+  await assert.rejects(makeAttempt("third"), /active|unique|duplicate/i);
+
+  await ordersRepo.applyPaymentResult(db, {
+    attemptId: second.id, orderId: order.id, provider: "paystack",
+    reference: second.reference, amountKobo: second.amountKobo, currency: second.currency,
+    target: "failed", transactionId: "txn-second-failed-" + token, providerDomain: "test",
+    source: "sequential_attempt_failure", currentOrderStatus: "failed",
+  });
+  const [third] = await makeAttempt("third");
+  await ordersRepo.applyPaymentResult(db, {
+    attemptId: third.id, orderId: order.id, provider: "paystack",
+    reference: third.reference, amountKobo: third.amountKobo, currency: third.currency,
+    target: "paid", transactionId: "txn-third-success-" + token, providerDomain: "test",
+    source: "sequential_attempt_success", currentOrderStatus: "failed",
+  });
+
+  const [updatedOrder] = await db.select().from(orders).where(eq(orders.id, order.id));
+  assert.equal(updatedOrder.status, "paid");
+  assert.equal((await db.select().from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id))).length, 3);
+});
+
+test("atomic result rejects a changed amount or currency snapshot", async () => {
+  const { order, attempt } = await createFixture();
+  await assert.rejects(ordersRepo.applyPaymentResult(db, {
+    attemptId: attempt.id, orderId: order.id, provider: "paystack",
+    reference: attempt.reference, amountKobo: attempt.amountKobo + 1, currency: attempt.currency,
+    target: "paid", transactionId: "txn-wrong-amount-" + randomUUID(), providerDomain: "test",
+    source: "snapshot_mismatch_test", currentOrderStatus: order.status,
+  }), /snapshot mismatch/i);
+  const [unchangedOrder] = await db.select().from(orders).where(eq(orders.id, order.id));
+  const [unchangedAttempt] = await db.select().from(paymentAttempts).where(eq(paymentAttempts.id, attempt.id));
+  assert.equal(unchangedOrder.status, "awaiting_payment");
+  assert.equal(unchangedAttempt.status, "pending");
+});
+
 test("a stale failed event cannot downgrade a previously successful attempt", async () => {
   const { order, attempt } = await createFixture();
   const success = {
