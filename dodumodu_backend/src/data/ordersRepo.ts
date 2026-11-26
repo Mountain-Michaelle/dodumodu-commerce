@@ -243,7 +243,6 @@ export const ordersRepo = {
       amountKobo: number;
       currency: string;
       retry: boolean;
-      leaseUntil: Date;
     },
   ) {
     // The function locks the order row and serializes attempt creation against
@@ -251,7 +250,7 @@ export const ordersRepo = {
     // second line of defence for one active attempt per order.
     await db.execute(sql`SELECT reserve_payment_attempt(
       ${input.orderId}, ${input.provider}, ${input.reference}, ${input.idempotencyKey},
-      ${input.amountKobo}, ${input.currency}, ${input.retry}, ${input.leaseUntil}
+      ${input.amountKobo}, ${input.currency}, ${input.retry}
     )`);
     const [attempt] = await db.select().from(paymentAttempts)
       .where(eq(paymentAttempts.orderId, input.orderId))
