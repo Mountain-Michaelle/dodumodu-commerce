@@ -55,8 +55,9 @@ async function page(tag, ready) {
   scripts.length = 0; input.value = ""; host.dataset.ready = "false"; activeEl = null;
   mod.armTurnstile(form, ready);
   const fire = (ev = "input", target) => { for (const fn of listeners[ev] || []) fn({ type: ev, target }); };
-  // the one thing that starts the check: the customer finishes the address (leaves the field with a real address in it)
-  const phone = (value = "12 Test Street, Ikeja") => fire("change", { name: "address", value, matches: () => false }); // (named phone: the helper's old name) not tracked as the focus field
+  // the one thing that starts the script: the FIRST selection in the form (a change on a field; the helper is named phone from its old trigger)
+  // matches() answers false the first time (the focus-field tracking: this stand-in must not become the tracked field) and true the second (the start check)
+  const phone = () => { let n = 0; fire("change", { name: "customerName", value: "Ada", matches: () => n++ > 0 }); };
   return { mod, listeners, fire, phone, address: phone };
 }
 
@@ -64,30 +65,27 @@ async function page(tag, ready) {
 {
   const t0 = timerCalls;
   const t = await page("lifecycle");
-  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "four passive form listeners (activity only; only finishing the address loads)");
+  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "four passive form listeners (activity only; only the first selection in the form loads)");
   assert.equal(scripts.length, 0, "nothing requested at page load");
   assert.equal(counts(), 0, "no document listener at load");
   assert.equal(timerCalls, t0, "no timer at load");
   await wait(300);
   assert.equal(scripts.length, 0, "and nothing starts by itself as time passes");
-  // Focus, typing and changes to any other field never load it; neither does a phone number that is too short to be one.
   const other = { tagName: "INPUT", type: "text", name: "customerName", value: "Ada Obi", matches: () => true };
-  for (const ev of ["focusin", "input", "focusout", "change"]) t.fire(ev, other);
-  t.fire("focusin", { name: "address", matches: () => true });
-  t.fire("change", { name: "state", value: "Lagos", matches: () => true });
-  t.fire("input", { name: "address", value: "12 Test Street, Ikeja", matches: () => true }); // typing in the address is not the trigger
-  t.fire("change", { name: "phone", value: "08012345678", matches: () => true }); // the phone number no longer starts it
-  t.fire("change", { name: "address", value: "12 Test", matches: () => true }); // too short to be an address
-  t.fire("change", { name: "address", value: "         ", matches: () => true });
+  // Typing and leaving a field alone never load it; neither does an event that is not from a form field.
+  t.fire("input", { name: "address", value: "12 Test Street, Ikeja", matches: () => true });
+  t.fire("focusout", { name: "address", matches: () => true });
+  t.fire("focusin", { name: "x", matches: () => false });
+  t.fire("change", { name: "y", value: "z", matches: () => false });
   await wait(100);
-  assert.equal(scripts.length, 0, "no script from focus, typing or other fields");
-  t.phone("12 Test Street, Ikeja");
-  assert.equal(scripts.length, 1, "finishing the address appends api.js immediately");
+  assert.equal(scripts.length, 0, "no script from typing or from something that is not a field");
+  t.fire("focusin", { name: "customerName", matches: () => true });
+  assert.equal(scripts.length, 1, "the first selection (focusing any field) appends api.js immediately");
   assert.match(scripts[0].src, /render=explicit&onload=__turnstileLoaded/, "documented explicit loading with the onload callback");
   assert.equal(scripts[0].async, true);
-  t.phone(); t.phone("14 Other Road, Surulere");
-  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3], other);
-  assert.equal(scripts.length, 1, "more interaction, or the address changing again, never loads it again");
+  t.phone(); t.phone();
+  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3], { ...other, matches: () => true });
+  assert.equal(scripts.length, 1, "more interaction, or more selections, never loads it again");
   assert.equal(cf.renders, 0, "no widget until the script reports it has loaded");
   window.__turnstileLoaded();
   await wait(20);
@@ -96,7 +94,7 @@ async function page(tag, ready) {
   assert.equal(cf.opts.retry, "auto", "Cloudflare owns retrying");
   assert.equal(cf.opts["refresh-expired"], "manual");
 }
-console.log("PASS  lifecycle: nothing at load or on focus/typing/other fields; a finished address loads api.js once via onload; widget rendered from the callback");
+console.log("PASS  lifecycle: nothing at load or on focus/typing/other fields; the first selection loads api.js once via onload; widget rendered from the callback");
 
 // ---- 2. Staged render/execute: execute only when the form is valid; typing pauses respected -----------------------------------
 {
@@ -407,7 +405,7 @@ console.log("PASS  generations: stale token/error/expiry/interaction callbacks i
   u.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("SECRET-TOKEN-VALUE"); await wait(30);
   const events = window.__tsLog.map((r) => r[1]);
-  for (const e of ["address-entered", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
+  for (const e of ["first-selection", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
   assert.ok(!JSON.stringify(window.__tsLog).includes("SECRET-TOKEN-VALUE"), "a token is never written to the trail");
   for (let i = 0; i < 100; i++) u.mod.trace("x", i);
   assert.ok(window.__tsLog.length <= 60, "bounded");
@@ -661,10 +659,10 @@ console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_clic
 {
   const t = await page("prefilled", () => true);
   const before = scripts.length;
-  t.mod.syncTurnstile({ elements: { address: { value: "short" } } });
+  t.mod.syncTurnstile({ elements: { address: { value: "   " }, phone: { value: "" } } });
   t.mod.syncTurnstile({ elements: {} });
   t.mod.syncTurnstile(null);
-  assert.equal(scripts.length, before, "no address (or too short): nothing starts, nothing throws");
+  assert.equal(scripts.length, before, "nothing filled in: nothing starts, nothing throws");
   t.mod.syncTurnstile({ elements: { address: { value: "12 Test Street, Ikeja" } } });
   assert.equal(scripts.length, before + 1, "a restored draft / autofilled address starts the check");
   t.mod.syncTurnstile({ elements: { address: { value: "12 Test Street, Ikeja" } } });

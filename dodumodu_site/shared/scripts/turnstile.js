@@ -453,18 +453,16 @@ function arm() {
 }
 
 /**
- * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: finishing the address (a
- * `change` on the address field holding at least 10 characters), or the form arriving with that address already in it (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
+ * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: the first selection in the
+ * form (focusing or changing any field), or the form arriving already filled in (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
  */
-const addressDone = (v) => String(v || "").trim().length >= 10;
-
 /**
- * A form that arrives already filled (saved draft, browser restore, autofill) never fires a change event, so look at the values
- * instead: the same single start as typing the address, and a no-op when it already started or the address is not there yet.
+ * A form that arrives already filled (saved draft, browser restore, autofill) fires no event at all, so look at the values
+ * instead: the same single start as a first selection, and a no-op when it already started or nothing is filled in.
  */
 export function syncTurnstile(formEl) {
-  const a = formEl && formEl.elements && formEl.elements.address;
-  if (a && addressDone(a.value) && turnstileConfigured()) arm();
+  const f = formEl && formEl.elements;
+  if (f && ["customerName", "phone", "address"].some((n) => f[n] && String(f[n].value || "").trim()) && turnstileConfigured()) arm();
 }
 
 export function armTurnstile(formEl, ready) {
@@ -476,9 +474,9 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
-    if (e && e.type === "change" && t && t.name === "address" && addressDone(t.value)) {
-      trace("address-entered");
-      arm();
+    if ((e.type === "focusin" || e.type === "change") && t && t.matches && t.matches("input,textarea,select")) {
+      trace("first-selection");
+      arm(); // the FIRST selection in the form starts the script request; arm() is a no-op from then on
     }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
   };

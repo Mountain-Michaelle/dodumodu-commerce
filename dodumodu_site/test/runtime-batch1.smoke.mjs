@@ -395,7 +395,7 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4d. the form arrives already filled (a saved draft; the same for browser restore / autofill): no change event, so the page looks
+// 4d. the form arrives already filled (a saved draft; the same for browser restore / autofill): no event, so the page looks
 // at the values and starts the check once
 {
   const t = await boot({ mutate(w, d) {
@@ -412,9 +412,9 @@ async function withCheck(opts = {}) {
 }
 {
   const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; w.turnstile = { execute() {}, render() { return "w1"; }, remove() {}, reset() {} };
-    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now(), customerName: "Chioma", phone: "08012345678" })); } });
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() })); } });
   await sleep(150);
-  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "a restored draft WITHOUT an address starts nothing");
+  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "nothing restored (an empty draft) starts nothing");
   t.window.close();
 }
 
