@@ -383,6 +383,55 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
   }
 });
 
+/** A retry is allowed only after the previous attempt is terminally failed/cancelled. */
+paymentsRoute.post("/paystack/retry", async (c) => {
+  const contentLength = Number(c.req.header("content-length") ?? "0");
+  if (contentLength > 4096) return c.json({ error: "Request too large" }, 413);
+  let body: unknown;
+  try {
+    const raw = await c.req.text();
+    if (raw.length > 4096) return c.json({ error: "Request too large" }, 413);
+    body = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid request" }, 400);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return c.json({ error: "Invalid request" }, 400);
+  }
+  const input = body as Record<string, unknown>;
+  const reference = typeof input.reference === "string" ? input.reference.trim() : "";
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: "Invalid order details" }, 400);
+  }
+  if ((c.env.PAYMENT_DEFAULT_PROVIDER ?? "").trim().toLowerCase() !== "paystack") {
+    return c.json({ error: "Paystack retries are not enabled" }, 409);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const order = await ordersRepo.findByReference(db, reference);
+  // The reference and email must both match. Do not disclose whether either one was correct.
+  if (!order || !order.customerEmail || order.customerEmail.trim().toLowerCase() !== email) {
+    return c.json({ error: "Order not found" }, 404);
+  }
+  if (order.paymentMethod !== "pay_now" || order.status === "paid" || order.status === "delivered") {
+    return c.json({ error: "This order cannot be retried" }, 409);
+  }
+  const [latest] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+  if (!latest || (latest.status !== "failed" && latest.status !== "cancelled")) {
+    return c.json({ error: "The previous payment is not confirmed as failed yet" }, 409);
+  }
+  const checkoutUrl = await paymentService.createRetryCheckout(db, c.env, order);
+  if (!checkoutUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
+  const [newAttempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+  if (!newAttempt || !newAttempt.checkoutUrl) {
+    return c.json({ error: "Payment initialization is still being confirmed" }, 409);
+  }
+  return c.json({ checkoutUrl, paymentReference: newAttempt.reference, orderReference: order.reference });
+});
+
 // The browser callback is only a prompt to verify. No query-string status is trusted.
 paymentsRoute.get("/paystack/callback", async (c) => {
   const reference = c.req.query("reference") ?? "";
