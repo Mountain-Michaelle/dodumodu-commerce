@@ -275,27 +275,22 @@ export const paymentService = {
     if (payload.status !== "SUCCESS" && payload.status !== "FAILED") return { kind: "no_op", order };
 
     const toStatus = payload.status === "SUCCESS" ? "paid" : "failed";
-    const transition = order.status === "awaiting_payment" || (toStatus === "paid" && order.status === "failed")
-      ? await ordersRepo.applyStatusTransition(db, order.id, order.status, toStatus, "webhook")
-      : { applied: false, order, illegal: false };
-    if (attempt) {
-      await db.update(paymentAttempts).set({
-        status: toStatus === "paid" ? "succeeded" : "failed",
-        lastVerifiedAt: new Date(),
-        succeededAt: toStatus === "paid" ? new Date() : null,
-        updatedAt: new Date(),
-      }).where(eq(paymentAttempts.id, attempt.id));
-    }
-    if (transition.applied || order.status === toStatus || (toStatus === "paid" && order.status === "delivered")) {
-      await enqueuePaymentNotification(db, order, toStatus);
-    } else if (payload.status === "SUCCESS") {
-      await db.insert(paymentAuditEvents).values({
-        orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
-        eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
-        detail: { reference: payload.reference, orderStatus: order.status },
-      });
-    }
-    return transition.applied ? { kind: "applied", order: transition.order! } : { kind: "no_op", order: transition.order ?? order };
+    const result = await ordersRepo.applyPaymentResult(db, {
+      attemptId: attempt?.id ?? null,
+      orderId: order.id,
+      provider: "opay",
+      reference: payload.reference,
+      amountKobo: attempt?.amountKobo ?? order.amount,
+      currency: attempt?.currency ?? order.currency,
+      target: toStatus,
+      transactionId: null,
+      providerDomain: null,
+      source: "opay_webhook",
+      currentOrderStatus: order.status,
+    });
+    return result.applied
+      ? { kind: "applied", order: result.order! }
+      : { kind: "no_op", order: result.order ?? order };
   },
 
   /** Deliver durable payment notifications independently of webhook acknowledgement. */
