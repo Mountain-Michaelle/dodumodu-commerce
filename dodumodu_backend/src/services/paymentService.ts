@@ -2,6 +2,7 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
+import { resolvePaymentProvider } from "../payments/registry";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
@@ -20,7 +21,7 @@ export type WebhookOutcome =
  * the session BEFORE the row exists (see the checkout-first comment there),
  * passing just the reference/amount/currency it has already computed.
  */
-export type CheckoutSubject = Pick<OrderRow, "reference" | "amount" | "currency">;
+export type CheckoutSubject = Pick<OrderRow, "reference" | "amount" | "currency" | "customerEmail">;
 
 export const paymentService = {
   async createCheckout(env: Env, order: CheckoutSubject) {
