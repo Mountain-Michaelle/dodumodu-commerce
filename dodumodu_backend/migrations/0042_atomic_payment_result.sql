@@ -76,7 +76,7 @@ BEGIN
       ELSE
         v_attempt_status := 'succeeded';
       END IF;
-    ELSIF v_attempt_status <> 'succeeded' THEN
+    ELSIF v_attempt_status NOT IN ('succeeded', 'overpaid', 'cancelled') THEN
       v_attempt_status := 'failed';
     END IF;
 
@@ -90,7 +90,7 @@ BEGIN
             END,
             provider_domain = COALESCE(p_provider_domain, provider_domain),
             failure_code = CASE
-              WHEN v_attempt_status IN ('succeeded', 'overpaid') THEN failure_code
+              WHEN v_attempt_status IN ('succeeded', 'overpaid', 'cancelled') THEN failure_code
               WHEN p_target = 'failed' THEN p_failure_code
               ELSE NULL
             END,
@@ -142,7 +142,7 @@ BEGIN
 
   IF (p_target = 'paid' AND v_order_status IN ('paid', 'delivered'))
     OR (p_target = 'failed' AND v_order_status = 'failed'
-      AND (p_attempt_id IS NULL OR v_attempt_status <> 'succeeded')) THEN
+      AND (p_attempt_id IS NULL OR v_attempt_status NOT IN ('succeeded', 'overpaid', 'cancelled'))) THEN
     INSERT INTO payment_outbox(event_key, event_type, payload)
       SELECT
         'payment:' || id::text || ':' || p_target,
