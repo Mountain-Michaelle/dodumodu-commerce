@@ -1,11 +1,11 @@
-import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
 import { createPaymentProviderRegistry } from "../payments/registry";
 import { PaymentProviderError } from "../payments/types";
-import { paymentAttempts } from "../schema";
+import { paymentAttempts, paymentOutbox } from "../schema";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
@@ -140,6 +140,18 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject):
   }
 }
 
+async function enqueuePaymentNotification(
+  db: Db,
+  order: OrderRow,
+  status: "paid" | "failed",
+): Promise<void> {
+  await db.insert(paymentOutbox).values({
+    eventKey: `payment:${order.id}:${status}`,
+    eventType: status === "paid" ? "payment_succeeded" : "payment_failed",
+    payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
+  }).onConflictDoNothing();
+}
+
 export const paymentService = {
   async createCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
     return createOrResumeCheckout(db, env, order);
@@ -182,24 +194,7 @@ export const paymentService = {
         updatedAt: new Date(),
       }).where(eq(paymentAttempts.id, attempt.id));
     }
-    if (applied) {
-      try {
-        await notificationService.createForAdmins(db, {
-          type: toStatus === "paid" ? "payment_succeeded" : "payment_failed",
-          title: toStatus === "paid" ? "Payment received" : "Payment failed",
-          body: `${order.reference} - ${order.amount} NGN`,
-          href: `/orders/${order.id}`,
-          dedupeKey: `payment-${order.id}-${toStatus}`,
-        });
-      } catch (err) {
-        console.error(JSON.stringify({
-          event: "notification_create_failed",
-          notificationType: toStatus === "paid" ? "payment_succeeded" : "payment_failed",
-          orderId: order.id,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-      }
-    }
+    if (applied) await enqueuePaymentNotification(db, order, toStatus);
     return applied ? { kind: "applied", order: updated! } : { kind: "no_op", order: updated ?? order };
   },
 
@@ -279,21 +274,8 @@ export const paymentService = {
               updatedAt: new Date(),
             }).where(eq(paymentAttempts.id, attempt.id));
           }
-          try {
-            await notificationService.createForAdmins(db, {
-              type: toStatus === "paid" ? "payment_succeeded" : "payment_failed",
-              title: toStatus === "paid" ? "Payment received" : "Payment failed",
-              body: `${order.reference} - reconciled ${order.amount} NGN`,
-              href: `/orders/${order.id}`,
-              dedupeKey: `payment-reconcile-${order.id}-${toStatus}`,
-            });
-          } catch (err) {
-            console.error(JSON.stringify({
-              event: "notification_create_failed",
-              notificationType: toStatus === "paid" ? "payment_succeeded" : "payment_failed",
-              orderId: order.id,
-              error: err instanceof Error ? err.message : String(err),
-            }));
+          await enqueuePaymentNotification(db, order, toStatus);
+);
           }
         }
       }
