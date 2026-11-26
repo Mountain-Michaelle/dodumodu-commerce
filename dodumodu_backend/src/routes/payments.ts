@@ -450,7 +450,7 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return c.json({ error: "Invalid order details" }, 400);
   }
-  if ((c.env.PAYMENT_DEFAULT_PROVIDER ?? "").trim().toLowerCase() !== "paystack") {
+  if ((c.env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase() !== "paystack") {
     return c.json({ error: "Paystack retries are not enabled" }, 409);
   }
 
