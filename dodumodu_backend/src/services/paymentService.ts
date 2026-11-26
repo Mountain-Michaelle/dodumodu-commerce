@@ -576,11 +576,13 @@ export const paymentService = {
       }
 
       if (order.retryCount + 1 >= RECONCILE_ALERT_RETRY_THRESHOLD) {
-        alerts.push({
-          orderId: order.id,
-          reference: order.reference,
-          reason: `retry_count crossed ${RECONCILE_ALERT_RETRY_THRESHOLD} without resolving`,
-        });
+        const reason = `retry_count crossed ${RECONCILE_ALERT_RETRY_THRESHOLD} without resolving`;
+        alerts.push({ orderId: order.id, reference: order.reference, reason });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-reconcile-review:" + order.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason },
+        }).onConflictDoNothing();
       }
     }
     return { checked: stale.length, repaired, alerts };
