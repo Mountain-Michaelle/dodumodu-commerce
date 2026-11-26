@@ -55,7 +55,9 @@ function requireSecret(env: Env): string {
 
 function mapStatus(status: string | undefined): VerifiedPayment["status"] {
   if (status === "success") return "success";
-  if (status === "failed" || status === "abandoned" || status === "reversed") return "failed";
+  if (status === "failed" || status === "abandoned") return "failed";
+  // A reversal may represent a refund or chargeback: it is never a payment failure transition.
+  if (status === "reversed") return "unknown";
   if (status === "pending" || status === "ongoing" || status === "processing" || status === "queued") return "pending";
   return "unknown";
 }
@@ -239,7 +241,7 @@ export function createPaystackProvider(env: Env): PaymentProvider {
         reference: data.reference,
         providerReference: data.reference,
         transactionId: data.id === undefined ? null : String(data.id),
-        amountKobo: data.amount,
+        amountKobo: data.amount as number,
         currency: data.currency.toUpperCase(),
         status: mapStatus(data.status),
         providerDomain: domain,
