@@ -227,6 +227,19 @@ test("late success and retry reservation serialize on the order row", async () =
   assert.equal(active.length, 0, "a late success must cancel any retry attempt reserved concurrently");
 });
 
+test("provider and amount snapshots cannot be mutated after attempt creation", async () => {
+  const { order, attempt } = await createFixture();
+  await assert.rejects(
+    db.update(paymentAttempts).set({ provider: "opay" }).where(eq(paymentAttempts.id, attempt.id)),
+    /payment attempt snapshot is immutable/i,
+  );
+  const [unchanged] = await db.select().from(paymentAttempts).where(eq(paymentAttempts.id, attempt.id));
+  assert.equal(unchanged.provider, "paystack");
+  assert.equal(unchanged.reference, order.reference);
+  assert.equal(unchanged.amountKobo, order.amount);
+  assert.equal(unchanged.currency, order.currency);
+});
+
 test("atomic result rejects a changed amount or currency snapshot", async () => {
   const { order, attempt } = await createFixture();
   await assert.rejects(ordersRepo.applyPaymentResult(db, {
