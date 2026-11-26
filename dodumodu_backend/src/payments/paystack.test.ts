@@ -84,6 +84,18 @@ test("webhook parser normalizes successful charge events without trusting missin
 });
 
 
+test("refund and dispute webhook events remain non-success events for operator review", () => {
+  const provider = createPaystackProvider(env);
+  for (const eventType of ["refund.processed", "refund.failed", "charge.dispute.create", "charge.dispute.resolve"]) {
+    const event = provider.parseWebhook(JSON.stringify({
+      event: eventType,
+      data: { id: 9988, reference: "ddmp-123456789012345678901234", amount: 125000, currency: "NGN" },
+    }));
+    assert.equal(event?.eventType, eventType);
+    assert.equal(event?.status, "unknown");
+  }
+});
+
 test("initializes Paystack checkout with server-calculated kobo and a stable reference", async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = "";
