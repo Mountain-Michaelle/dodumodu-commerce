@@ -176,7 +176,7 @@ async function processRegisteredProviderInboxBatch(
     const retry = (code: string) => retryInboxRow(db, item.id, claimed.attemptCount, code, countResult);
     try {
       const event = provider.parseWebhook(JSON.stringify(item.payload));
-      if (!event) {
+      if (!event || event.provider !== providerId) {
         await db.update(paymentWebhookEvents).set({
           processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_event_payload", processedAt: new Date(),
         }).where(eq(paymentWebhookEvents.id, item.id));
@@ -231,7 +231,8 @@ async function processRegisteredProviderInboxBatch(
         continue;
       }
       const verified = await provider.verify(event.reference);
-      const matches = verified.reference === attempt.reference
+      const matches = verified.provider === providerId
+        && verified.reference === attempt.reference
         && verified.amountKobo === attempt.amountKobo
         && verified.currency === attempt.currency
         && attempt.amountKobo === order.amount
@@ -414,7 +415,8 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       return c.json({ received: true });
     }
     const verified = await provider.verify(event.reference);
-    const matches = verified.reference === attempt.reference
+    const matches = verified.provider === "paystack"
+      && verified.reference === attempt.reference
       && verified.amountKobo === attempt.amountKobo
       && verified.currency === attempt.currency
       && attempt.amountKobo === order.amount
@@ -551,7 +553,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
     PAYMENT_ENABLED_PROVIDERS: "paystack",
   });
   const verified = await provider.verify(reference);
-  if (verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+  if (verified.provider !== "paystack" || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
     || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
     || attempt.currency !== order.currency
     || (c.env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== c.env.PAYSTACK_EXPECTED_DOMAIN)) {
