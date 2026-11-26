@@ -241,7 +241,8 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.f2a298d2.min.js", css: "site.b581e59a.min.css" };
+// Paystack checkout now collects customer email; re-pinned from the CI build.
+const EXPECTED_CUSTOMER = { js: "site.3167e8c7.min.js", css: "site.b581e59a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
