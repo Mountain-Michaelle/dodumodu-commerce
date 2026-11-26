@@ -157,9 +157,10 @@
     var statusEl = document.getElementById("confirm-status");
     var summaryEl = document.getElementById("order-summary");
     var paymentNoteEl = document.getElementById("next-payment");
-    if (!raw) return;
-
-    var order = JSON.parse(raw);
+    var callbackReference = new URLSearchParams(window.location.search).get("reference") || "";
+    var order = raw ? JSON.parse(raw) : {};
+    var paymentReference = callbackReference || order.reference || "";
+    if (!raw && !paymentReference) return;
 
     // Each branch says what actually happens next, and roughly how long it takes.
     // A bare "we received it" leaves the customer unsure whether the order went
@@ -168,6 +169,10 @@
       messageEl.textContent = "Your pay-on-delivery order is in. There is nothing more to pay online \u2014 our rider settles with you when your order arrives.";
       statusEl.textContent = "We will call you shortly to agree a delivery time.";
       paymentNoteEl.textContent = "Nothing more to pay online: you pay the rider in cash on delivery.";
+    } else if (callbackReference) {
+      messageEl.textContent = "Your payment is being confirmed securely.";
+      statusEl.textContent = "Checking the payment status with our server…";
+      paymentNoteEl.textContent = "Please keep this page open briefly. We will show the confirmed result here.";
     } else if (order.checkoutUrl) {
       messageEl.textContent = "One more step — complete your payment to finish the order.";
       statusEl.innerHTML = '<a class="pay-link" href="' + esc(order.checkoutUrl) + '">Continue to payment</a>';
@@ -209,6 +214,43 @@
       }
       rows.push('<div class="price-breakdown-row" data-emphasis="true"><span>Total</span><span>' + formatNaira(order.amount) + "</span></div>");
       summaryEl.innerHTML = rows.join("");
+    }
+
+    // The browser displays only the backend's read-only payment projection.
+    // Redirect parameters and sessionStorage are never treated as proof of payment.
+    if (paymentReference && order.status !== "confirmed_cod") {
+      (async function pollPaymentStatus() {
+        var apiBase = window.API_BASE || window.location.origin;
+        for (var attempt = 0; attempt < 8; attempt += 1) {
+          try {
+            var response = await fetch(apiBase + "/payment-status/" + encodeURIComponent(paymentReference), {
+              method: "GET",
+              cache: "no-store",
+              headers: { "Accept": "application/json" }
+            });
+            if (response.ok) {
+              var result = await response.json();
+              if (result.paymentStatus === "success") {
+                messageEl.textContent = "Your payment is confirmed. Your order is secured.";
+                statusEl.textContent = "Payment successful.";
+                paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
+                return;
+              }
+              if (result.paymentStatus === "failed") {
+                messageEl.textContent = "We could not confirm a successful payment for this order.";
+                statusEl.textContent = "Payment not completed.";
+                paymentNoteEl.textContent = "Please contact our team and quote your order reference before trying another payment.";
+                return;
+              }
+              statusEl.textContent = "Payment is still pending confirmation…";
+            }
+          } catch (_) {
+            // A temporary network failure must not be presented as a failed payment.
+          }
+          if (attempt < 7) await new Promise(function (resolve) { setTimeout(resolve, 2000); });
+        }
+        statusEl.textContent = "Your payment is still being checked. Please contact us with your order reference if this message remains.";
+      })();
     }
   })();
 </script>
