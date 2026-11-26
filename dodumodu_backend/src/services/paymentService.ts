@@ -169,11 +169,11 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     throw new PaymentProviderError("Payment initialization is already in progress. Retry shortly.", "timeout", true);
   }
 
-  try {
-    let checkoutUrl: string;
-    let providerReference: string | null = null;
-    let accessCode: string | null = null;
+  let checkoutUrl: string;
+  let providerReference: string | null = null;
+  let accessCode: string | null = null;
 
+  try {
     if (attempt.provider === "paystack") {
       const provider = createPaymentProviderRegistry(env).get("paystack");
       if (!provider) throw new PaymentProviderError("Paystack adapter is unavailable.", "not_configured", false);
@@ -190,25 +190,13 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     } else if (attempt.provider === "opay") {
       const initialized = await opayClient.createCheckoutSession(env, order);
       checkoutUrl = initialized.checkoutUrl;
-      providerReference = order.reference;
+      providerReference = attempt.reference;
     } else {
       throw new PaymentProviderError("The pinned payment provider has no installed adapter.", "not_configured", false);
     }
-
-    await db.update(paymentAttempts).set({
-      status: "pending",
-      checkoutUrl,
-      providerReference,
-      accessCode,
-      initializationLeaseUntil: null,
-      failureCode: null,
-      updatedAt: new Date(),
-    }).where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, "initializing")));
-    return checkoutUrl;
   } catch (error) {
     // A timeout is ambiguous: the provider may have created the session. Keep
-    // the same reference and mark it unknown for verification/recovery; never
-    // create a new provider attempt just because the HTTP response was lost.
+    // the same reference and verify it before any future initialization retry.
     const definiteFailure = error instanceof PaymentProviderError && !error.retryable;
     await db.update(paymentAttempts).set({
       status: definiteFailure ? "failed" : "unknown",
@@ -218,6 +206,29 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     }).where(eq(paymentAttempts.id, attempt.id)).catch(() => undefined);
     throw error;
   }
+
+  try {
+    await db.update(paymentAttempts).set({
+      status: "pending",
+      checkoutUrl,
+      providerReference,
+      accessCode,
+      initializationLeaseUntil: null,
+      failureCode: null,
+      updatedAt: new Date(),
+    }).where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, "initializing")));
+  } catch {
+    // Do not discard a valid provider URL because the persistence acknowledgement
+    // failed. The attempt/reference already exist; webhook and reconciliation can
+    // still resolve the payment. Never create another session for this attempt.
+    console.error(JSON.stringify({
+      event: "payment_checkout_session_persist_failed",
+      orderId: order.id,
+      attemptId: attempt.id,
+      provider: attempt.provider,
+    }));
+  }
+  return checkoutUrl;
 }
 
 export const paymentService = {
