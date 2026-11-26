@@ -8,8 +8,7 @@ CREATE OR REPLACE FUNCTION reserve_payment_attempt(
   p_idempotency_key TEXT,
   p_amount_kobo INTEGER,
   p_currency TEXT,
-  p_retry BOOLEAN,
-  p_lease_until TIMESTAMPTZ
+  p_retry BOOLEAN
 ) RETURNS VOID
 LANGUAGE plpgsql
 AS $$
@@ -67,10 +66,10 @@ BEGIN
 
   INSERT INTO payment_attempts(
     order_id, provider, reference, idempotency_key, amount_kobo, currency,
-    status, initialization_lease_until
+    status
   ) VALUES (
     p_order_id, p_provider, p_reference, p_idempotency_key, p_amount_kobo, p_currency,
-    'initializing', p_lease_until
+    'created'
   ) ON CONFLICT DO NOTHING
   RETURNING * INTO v_created;
 
