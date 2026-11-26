@@ -109,14 +109,18 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
         deadLettered += 1;
         continue;
       }
-      const order = await ordersRepo.findByReference(db, event.reference);
+      const [attempt] = await db.select().from(paymentAttempts)
+        .where(eq(paymentAttempts.reference, event.reference)).limit(1);
+      if (!attempt) {
+        await retry("payment_attempt_not_found");
+        continue;
+      }
+      const order = await ordersRepo.findById(db, attempt.orderId);
       if (!order) {
         await retry("order_not_found");
         continue;
       }
-      const [attempt] = await db.select().from(paymentAttempts)
-        .where(eq(paymentAttempts.reference, event.reference)).limit(1);
-      if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+      if (attempt.provider !== "paystack") {
         await db.insert(paymentAuditEvents).values({
           orderId: order.id, provider: "paystack",
           eventType: "payment_attempt_provider_mismatch", outcome: "manual_review",
@@ -152,9 +156,9 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
       }
       if (verified.status === "success" || verified.status === "failed") {
         const target = verified.status === "success" ? "paid" : "failed";
-        const transition = await ordersRepo.applyStatusTransition(
-          db, order.id, "awaiting_payment", target, "paystack_webhook_retry",
-        );
+        const transition = order.status === "awaiting_payment" || (target === "paid" && order.status === "failed")
+          ? await ordersRepo.applyStatusTransition(db, order.id, order.status, target, "paystack_webhook_retry")
+          : { applied: false, order, illegal: false };
         await db.update(paymentAttempts).set({
           status: verified.status === "success" ? "succeeded" : "failed",
           providerTransactionId: verified.transactionId,
@@ -163,12 +167,18 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
           succeededAt: verified.status === "success" ? new Date() : null,
           updatedAt: new Date(),
         }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
-        if (transition.applied) {
+        if (transition.applied || order.status === target || (target === "paid" && order.status === "delivered")) {
           await db.insert(paymentOutbox).values({
             eventKey: `payment:${order.id}:${target}`,
             eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
             payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
           }).onConflictDoNothing();
+        } else if (verified.status === "success") {
+          await db.insert(paymentAuditEvents).values({
+            orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+            eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
+            detail: { reference: verified.reference, transactionId: verified.transactionId, orderStatus: order.status },
+          });
         }
       } else {
         await retry("provider_status_not_terminal");
