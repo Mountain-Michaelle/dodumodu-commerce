@@ -101,13 +101,12 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     let verifiedStatus: "success" | "failed" | "pending" | "unknown" = "unknown";
     let transactionId: string | null = null;
     let providerDomain: string | null = null;
-    if (attempt.provider === "paystack") {
-      const provider = createPaymentProviderRegistry(env).get("paystack");
-      if (!provider) throw new PaymentProviderError("The pinned Paystack adapter is unavailable.", "not_configured", false);
-      const verified = await provider.verify(attempt.reference);
+    const registeredProvider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
+    if (registeredProvider) {
+      const verified = await registeredProvider.verify(attempt.reference);
       if (verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
         || verified.currency !== attempt.currency
-        || (env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== env.PAYSTACK_EXPECTED_DOMAIN)) {
+        || (attempt.provider === "paystack" && env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== env.PAYSTACK_EXPECTED_DOMAIN)) {
         throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
       }
       verifiedStatus = verified.status;
@@ -532,14 +531,14 @@ export const paymentService = {
                 amountMatches: result.amount === expectedAmount, currencyMatches: result.currency === expectedCurrency },
             });
           }
-        } else if (providerId === "paystack" && attempt) {
-          const provider = createPaymentProviderRegistry(env).get("paystack");
+        } else if (attempt) {
+          const provider = createPaymentProviderRegistry(env).get(providerId as PaymentProviderId);
           if (provider) {
             const result = await provider.verify(expectedReference);
             const matches = result.reference === expectedReference
               && result.amountKobo === expectedAmount
               && result.currency === expectedCurrency
-              && (!env.PAYSTACK_EXPECTED_DOMAIN || result.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
+              && (providerId !== "paystack" || !env.PAYSTACK_EXPECTED_DOMAIN || result.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
             if (matches && (result.status === "success" || result.status === "failed")) {
               verification = {
                 status: result.status === "success" ? "SUCCESS" : "FAILED",
@@ -551,7 +550,7 @@ export const paymentService = {
               };
             } else if (!matches) {
               await db.insert(paymentAuditEvents).values({
-                orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+                orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
                 eventType: "reconciliation_verification_mismatch", outcome: "manual_review",
                 detail: { referenceMatches: result.reference === expectedReference,
                   amountMatches: result.amountKobo === expectedAmount, currencyMatches: result.currency === expectedCurrency },
