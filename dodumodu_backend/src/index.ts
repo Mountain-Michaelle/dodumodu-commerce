@@ -31,7 +31,7 @@ export default {
       method: "POST",
       headers: { "x-cron-secret": env.RECONCILE_CRON_SECRET },
     });
-    const job = fetchHandler(request, env).then((response) => {
+    const job = Promise.resolve(fetchHandler(request, env)).then((response: Response) => {
       if (!response.ok) {
         console.error(JSON.stringify({ event: "payment_jobs_cron_failed", status: response.status }));
       }
