@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { orderSchema } from "./orderSchema";
+import { orderSchema, orderCreateSchema } from "./orderSchema";
 
 const baseOrder = {
   idempotencyKey: "4c4a9c6a-42a9-4b17-a3a6-10c86f77d62e",
@@ -16,32 +16,36 @@ const baseOrder = {
 };
 
 test("COD orders remain valid without a customer email", () => {
-  const result = orderSchema.safeParse(baseOrder);
+  const result = orderCreateSchema.safeParse(baseOrder);
   assert.equal(result.success, true);
 });
 
 test("online payment requires a valid customer email", () => {
-  const missing = orderSchema.safeParse({ ...baseOrder, paymentMethod: "pay_now" });
+  const missing = orderCreateSchema.safeParse({ ...baseOrder, paymentMethod: "pay_now" });
   assert.equal(missing.success, false);
   if (!missing.success) {
     assert.ok(missing.error.issues.some((issue) => issue.path[0] === "customerEmail"));
   }
 
-  const malformed = orderSchema.safeParse({
+  const malformed = orderCreateSchema.safeParse({
     ...baseOrder, paymentMethod: "pay_now", customerEmail: "not-an-email",
   });
   assert.equal(malformed.success, false);
 
-  const valid = orderSchema.safeParse({
+  const valid = orderCreateSchema.safeParse({
     ...baseOrder, paymentMethod: "pay_now", customerEmail: "buyer@example.com",
   });
   assert.equal(valid.success, true);
 });
 
 test("email is normalized by the order service boundary only when supplied", () => {
-  const result = orderSchema.safeParse({
+  const result = orderCreateSchema.safeParse({
     ...baseOrder, paymentMethod: "pay_now", customerEmail: "  buyer@example.com  ",
   });
   assert.equal(result.success, true);
   if (result.success) assert.equal(result.data.customerEmail, "buyer@example.com");
+});
+
+test("base order schema remains composable for admin-derived schemas", () => {
+  assert.doesNotThrow(() => orderSchema.omit({ turnstileToken: true }));
 });
