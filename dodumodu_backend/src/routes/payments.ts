@@ -382,6 +382,25 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     nextAttemptAt: new Date(),
   }).onConflictDoNothing().returning({ id: paymentWebhookEvents.id });
 
+  if (accepted) {
+    // Kick the bounded processor off immediately without making Paystack wait
+    // for provider verification. The five-minute scheduled trigger remains the
+    // recovery path if this isolate is terminated or the background run fails.
+    const processing = processRegisteredProviderInboxBatch(db, c.env, "paystack", 20)
+      .catch((error: unknown) => {
+        console.error(JSON.stringify({
+          event: "payment_webhook_background_processing_failed",
+          error: error instanceof Error ? error.name : "unknown",
+        }));
+      });
+    try {
+      c.executionCtx.waitUntil(processing);
+    } catch {
+      // Non-Workers test/runtime fallback: complete processing before returning.
+      await processing;
+    }
+  }
+
   return c.json({ received: true, queued: Boolean(accepted), duplicate: !accepted }, 200);
 });
 
