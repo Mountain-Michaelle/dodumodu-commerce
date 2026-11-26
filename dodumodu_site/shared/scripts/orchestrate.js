@@ -145,7 +145,7 @@ export function initProductPage({ slug, productId }) {
     refreshPaymentOptions();
   }
 
-  // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
+  // The anti-spam check is armed here but does NOTHING until the customer first selects a field of this form (or the form arrives filled)
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle. The order never waits for it.
   optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
     maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: pricing.packageOptions.length >= 2,
