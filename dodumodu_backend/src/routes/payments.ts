@@ -139,6 +139,11 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
           eventType: event.eventType, outcome: "manual_review",
           detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
         });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:paystack:" + item.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: event.eventType },
+        }).onConflictDoNothing();
         await db.update(paymentWebhookEvents).set({
           processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
         }).where(eq(paymentWebhookEvents.id, item.id));
@@ -171,6 +176,11 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
           detail: { reference: event.reference, amountMatches: verified.amountKobo === attempt.amountKobo,
             currencyMatches: verified.currency === attempt.currency, referenceMatches: verified.reference === attempt.reference },
         });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:paystack:" + item.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "paystack_verification_mismatch" },
+        }).onConflictDoNothing();
         await db.update(paymentWebhookEvents).set({
           processingStatus: "dead_letter", lastErrorCode: "verification_mismatch",
           leaseUntil: null, processedAt: new Date(),
@@ -429,6 +439,11 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
         eventType: event.eventType, outcome: "manual_review",
         detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
       });
+      await db.insert(paymentOutbox).values({
+        eventKey: "payment-review:paystack:" + accepted.id,
+        eventType: "payment_review_required",
+        payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: event.eventType },
+      }).onConflictDoNothing();
       await db.update(paymentWebhookEvents).set({
         processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
       }).where(eq(paymentWebhookEvents.id, accepted.id));
@@ -455,13 +470,16 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
 
     if (!matches) {
       await db.insert(paymentAuditEvents).values({
-        orderId: order.id,
-        provider: "paystack",
-        eventType: "payment_verification_mismatch",
-        outcome: "manual_review",
-        detail: { reference: event.reference, amountMatches: verified.amountKobo === order.amount,
-          currencyMatches: verified.currency === order.currency, referenceMatches: verified.reference === order.reference },
+        orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+        eventType: "payment_verification_mismatch", outcome: "manual_review",
+        detail: { reference: event.reference, amountMatches: verified.amountKobo === attempt.amountKobo,
+          currencyMatches: verified.currency === attempt.currency, referenceMatches: verified.reference === attempt.reference },
       });
+      await db.insert(paymentOutbox).values({
+        eventKey: "payment-review:paystack:" + accepted.id,
+        eventType: "payment_review_required",
+        payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "paystack_verification_mismatch" },
+      }).onConflictDoNothing();
       await db.update(paymentWebhookEvents).set({
         processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "verification_mismatch",
         processedAt: new Date(),
