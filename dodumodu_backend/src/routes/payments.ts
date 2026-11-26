@@ -224,6 +224,11 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const order = await ordersRepo.findByReference(db, reference);
   if (!order) return c.json({ error: "Order not found" }, 404);
+  const [attempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.reference, reference)).limit(1);
+  if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+    return c.json({ error: "Payment attempt not found" }, 404);
+  }
   if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
     return c.json({ error: "No Paystack payment is associated with this order" }, 409);
   }
@@ -233,15 +238,20 @@ paymentsRoute.get("/paystack/callback", async (c) => {
     PAYMENT_ENABLED_PROVIDERS: "paystack",
   });
   const verified = await provider.verify(reference);
-  if (verified.reference !== order.reference || verified.amountKobo !== order.amount
-    || verified.currency !== order.currency
+  if (verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+    || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
+    || attempt.currency !== order.currency
     || (c.env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== c.env.PAYSTACK_EXPECTED_DOMAIN)) {
     return c.json({ paymentStatus: "review_required" }, 409);
   }
   if (verified.status === "success" || verified.status === "failed") {
-    await ordersRepo.applyStatusTransition(
-      db, order.id, "awaiting_payment", verified.status === "success" ? "paid" : "failed", "paystack_callback_verify",
-    );
+    const target = verified.status === "success" ? "paid" : "failed";
+    await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "paystack_callback_verify");
+    await db.update(paymentAttempts).set({
+      status: target === "paid" ? "succeeded" : "failed",
+      providerTransactionId: verified.transactionId, providerDomain: verified.providerDomain,
+      lastVerifiedAt: new Date(), succeededAt: target === "paid" ? new Date() : null, updatedAt: new Date(),
+    }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
   }
   const latest = await ordersRepo.findById(db, order.id);
   return c.json({ reference: order.reference, paymentStatus: latest?.status ?? "unknown" });
