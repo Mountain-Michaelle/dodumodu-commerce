@@ -180,30 +180,19 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
       }
       if (verified.status === "success" || verified.status === "failed") {
         const target = verified.status === "success" ? "paid" : "failed";
-        const transition = order.status === "awaiting_payment" || (target === "paid" && order.status === "failed")
-          ? await ordersRepo.applyStatusTransition(db, order.id, order.status, target, "paystack_webhook_retry")
-          : { applied: false, order, illegal: false };
-        await db.update(paymentAttempts).set({
-          status: verified.status === "success" ? "succeeded" : "failed",
-          providerTransactionId: verified.transactionId,
+        await ordersRepo.applyPaymentResult(db, {
+          attemptId: attempt.id,
+          orderId: order.id,
+          provider: "paystack",
+          reference: verified.reference,
+          amountKobo: verified.amountKobo,
+          currency: verified.currency,
+          target,
+          transactionId: verified.transactionId,
           providerDomain: verified.providerDomain,
-          lastVerifiedAt: new Date(),
-          succeededAt: verified.status === "success" ? new Date() : null,
-          updatedAt: new Date(),
-        }).where(and(eq(paymentAttempts.id, attempt.id), inArray(paymentAttempts.status, ["initializing", "pending", "unknown"])));
-        if (transition.applied || order.status === target || (target === "paid" && order.status === "delivered")) {
-          await db.insert(paymentOutbox).values({
-            eventKey: `payment:${order.id}:${target}`,
-            eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
-            payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
-          }).onConflictDoNothing();
-        } else if (verified.status === "success") {
-          await db.insert(paymentAuditEvents).values({
-            orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
-            eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
-            detail: { reference: verified.reference, transactionId: verified.transactionId, orderStatus: order.status },
-          });
-        }
+          source: "paystack_webhook_retry",
+          currentOrderStatus: order.status,
+        });
       } else {
         await retry("provider_status_not_terminal");
         continue;
