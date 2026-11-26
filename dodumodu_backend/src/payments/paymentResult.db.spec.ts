@@ -160,7 +160,7 @@ test("late and multiple successful attempts are detected without double-notifyin
 });
 
 test("sequential attempts are allowed after failure but two active attempts are rejected", async () => {
-  const { order, attempt, token } = await createFixture("failed", "failed");
+  const { order, token } = await createFixture("failed", "failed");
   const makeAttempt = (suffix: string) => db.insert(paymentAttempts).values({
     orderId: order.id,
     provider: "paystack",
