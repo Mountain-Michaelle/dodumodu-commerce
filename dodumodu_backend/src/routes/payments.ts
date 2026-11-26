@@ -90,6 +90,15 @@ async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20
         continue;
       }
       if (attempt && attempt.provider !== "opay") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "opay",
+          eventType: "attempt_provider_mismatch", outcome: "manual_review",
+          detail: { reference, attemptProvider: attempt.provider },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:opay:" + item.id, eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "attempt_provider_mismatch" },
+        }).onConflictDoNothing();
         await db.update(paymentWebhookEvents).set({
           processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "attempt_provider_mismatch", processedAt: new Date(),
         }).where(eq(paymentWebhookEvents.id, item.id));
@@ -196,6 +205,15 @@ async function processRegisteredProviderInboxBatch(
         continue;
       }
       if (attempt.provider !== providerId) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
+          eventType: "attempt_provider_mismatch", outcome: "manual_review",
+          detail: { reference: event.reference, attemptProvider: attempt.provider },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:" + providerId + ":" + item.id, eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "attempt_provider_mismatch" },
+        }).onConflictDoNothing();
         await db.update(paymentWebhookEvents).set({
           processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "attempt_provider_mismatch", processedAt: new Date(),
         }).where(eq(paymentWebhookEvents.id, item.id));
