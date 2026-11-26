@@ -9,12 +9,17 @@ on:
       - "dodumodu_site/shared/scripts/**"
       - "dodumodu_site/products/**"
       - "dodumodu_site/thank-you.html"
+      - "dodumodu_site/test/**"
+      - "docs/payments/**"
       - ".github/workflows/payment-migration-checks.yml"
   pull_request:
     paths:
       - "dodumodu_backend/**"
       - "dodumodu_site/shared/scripts/**"
       - "dodumodu_site/products/**"
+      - "dodumodu_site/thank-you.html"
+      - "dodumodu_site/test/**"
+      - "docs/payments/**"
 
 permissions:
   contents: read
@@ -26,6 +31,22 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: dodumodu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d dodumodu_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
     defaults:
       run:
         working-directory: dodumodu_backend
@@ -63,6 +84,10 @@ jobs:
         run: npm run typecheck
       - name: Run backend unit and migration tests
         run: npm test
+      - name: Apply the complete migration chain to disposable PostgreSQL
+        run: npm run db:migrate
+      - name: Run database-backed backend regression suite
+        run: npm run test:db
       - name: Run storefront and admin UI unit tests
         run: npm run test:ui
       - name: Run storefront browser regression tests
