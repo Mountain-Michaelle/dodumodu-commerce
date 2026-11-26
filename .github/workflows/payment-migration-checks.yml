@@ -72,7 +72,6 @@ jobs:
         run: npm run build
       - name: Generate backend static modules
         env:
-          # Build-only reserved origin; this job never deploys the generated output.
           SITE_URL: https://example.com
         run: npm run build:site
       - name: Run storefront unit and build regression suite
@@ -80,16 +79,20 @@ jobs:
         run: npm test
       - name: Run full backend TypeScript check
         run: npm run typecheck
-      - name: Run backend unit and migration tests
-        run: npm test
       - name: Apply the complete migration chain to disposable PostgreSQL
         run: npm run db:migrate
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
+      - name: Run backend unit and migration tests
+        run: npm test
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
+          LOAD_TEST_ORDERS: "150"
       - name: Run database-backed backend regression suite
         run: npm run test:db
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
+          LOAD_TEST_ORDERS: "150"
       - name: Run storefront and admin UI unit tests
         run: npm run test:ui
       - name: Run storefront browser regression tests
