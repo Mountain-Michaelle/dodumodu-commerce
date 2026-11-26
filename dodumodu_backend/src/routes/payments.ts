@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
-import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts } from "../schema";
+import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { resolvePaymentProvider } from "../payments/registry";
 
@@ -199,6 +199,112 @@ async function processPaystackInboxBatch(db: ReturnType<typeof createDb>, env: E
       }
       await db.update(paymentWebhookEvents).set({
         processingStatus: "processed", processedAt: new Date(), leaseUntil: null, lastErrorCode: null,
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      processed += 1;
+    } catch {
+      await retry("inbox_processing_error");
+    }
+  }
+  return { selected: due.length, processed, retried, deadLettered };
+}
+
+/** Retry previously authenticated OPay events after their order becomes visible. */
+async function processOpayInboxBatch(db: ReturnType<typeof createDb>, limit = 20) {
+  const now = new Date();
+  const due = await db.select().from(paymentWebhookEvents).where(and(
+    eq(paymentWebhookEvents.provider, "opay"),
+    inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+    lte(paymentWebhookEvents.nextAttemptAt, now),
+    or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, now)),
+  )).orderBy(asc(paymentWebhookEvents.id)).limit(limit);
+  let processed = 0;
+  let retried = 0;
+  let deadLettered = 0;
+
+  for (const item of due) {
+    const leaseUntil = new Date(Date.now() + 30_000);
+    const [claimed] = await db.update(paymentWebhookEvents).set({
+      processingStatus: "processing", attemptCount: item.attemptCount + 1, leaseUntil,
+    }).where(and(
+      eq(paymentWebhookEvents.id, item.id),
+      inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+      or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, new Date())),
+    )).returning();
+    if (!claimed) continue;
+
+    const payload = item.payload;
+    const reference = payload.reference;
+    const amount = payload.amount;
+    const currency = payload.currency;
+    const status = payload.status;
+    const retry = async (code: string) => {
+      const terminal = claimed.attemptCount >= 8;
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: terminal ? "dead_letter" : "retry",
+        leaseUntil: null,
+        lastErrorCode: code,
+        nextAttemptAt: new Date(Date.now() + Math.min(3_600_000, 30_000 * (2 ** Math.min(claimed.attemptCount, 7)))),
+        processedAt: terminal ? new Date() : null,
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      if (terminal) deadLettered += 1;
+      else retried += 1;
+    };
+    if (typeof reference !== "string" || typeof amount !== "number" || typeof currency !== "string"
+      || (status !== "SUCCESS" && status !== "FAILED" && status !== "PENDING")) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_opay_payload", processedAt: new Date(),
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      deadLettered += 1;
+      continue;
+    }
+
+    try {
+      const [attempt] = await db.select().from(paymentAttempts)
+        .where(eq(paymentAttempts.reference, reference)).limit(1);
+      const order = attempt
+        ? await ordersRepo.findById(db, attempt.orderId)
+        : await ordersRepo.findByReference(db, reference);
+      if (!order) {
+        await retry("order_not_found");
+        continue;
+      }
+      if (attempt && attempt.provider !== "opay") {
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "attempt_provider_mismatch", processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      const expectedAmount = attempt?.amountKobo ?? order.amount;
+      const expectedCurrency = attempt?.currency ?? order.currency;
+      if (amount !== expectedAmount || currency !== expectedCurrency) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
+          eventType: "payment_verification_mismatch", outcome: "manual_review",
+          detail: { reference, amountMatches: amount === expectedAmount, currencyMatches: currency === expectedCurrency },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:opay:" + item.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount, currency, reason: "opay_amount_currency_mismatch" },
+        }).onConflictDoNothing();
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "amount_currency_mismatch", processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      if (status === "SUCCESS" || status === "FAILED") {
+        await ordersRepo.applyPaymentResult(db, {
+          attemptId: attempt?.id ?? null, orderId: order.id, provider: "opay", reference,
+          amountKobo: expectedAmount, currency: expectedCurrency,
+          target: status === "SUCCESS" ? "paid" : "failed",
+          transactionId: null, providerDomain: null, source: "opay_webhook_retry",
+          currentOrderStatus: order.status,
+        });
+      }
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
       }).where(eq(paymentWebhookEvents.id, item.id));
       processed += 1;
     } catch {
@@ -532,10 +638,11 @@ paymentsRoute.post("/process-payment-jobs", async (c) => {
     return c.json({ error: "Unauthorized" }, 401);
   }
   const db = createDb(c.env.DATABASE_URL);
-  const inbox = await processPaystackInboxBatch(db, c.env, 20);
+  const opayInbox = await processOpayInboxBatch(db, 20);
+  const paystackInbox = await processPaystackInboxBatch(db, c.env, 20);
   const reconciliation = await paymentService.reconcilePending(db, c.env);
   const outbox = await paymentService.processOutbox(db, 20);
-  return c.json({ inbox, reconciliation, outbox });
+  return c.json({ opayInbox, paystackInbox, reconciliation, outbox });
 });
 
 paymentsRoute.post("/process-payment-outbox", async (c) => {
