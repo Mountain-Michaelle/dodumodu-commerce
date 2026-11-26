@@ -90,7 +90,8 @@ ok("phone + whatsapp wrapped in one row", rowFields.some((f) => f.join(",") === 
 ok("state + delivery date wrapped in one row", rowFields.some((f) => f.join(",") === "state,deliveryDate"), JSON.stringify(rowFields[1] || []));
 ok("name, address, quantity, notes stay single full-width fields", !rowFields.flat().includes("customerName") && !rowFields.flat().includes("address") && !rowFields.flat().includes("quantity"));
 ok("wrapping did not move the late-warning out of the form", html.indexOf('id="late-warning"') > 0 && html.indexOf('id="late-warning"') < html.indexOf("</form>"));
-ok("wrapping did not break the [data-field] contract count", (html.match(/data-field="/g) || []).length === 10, `${(html.match(/data-field="/g) || []).length} fields`);
+ok("email field is part of the order form contract", /data-field="customerEmail"/.test(html));
+ok("wrapping did not break the [data-field] contract count", (html.match(/data-field="/g) || []).length === 11, `${(html.match(/data-field="/g) || []).length} fields`);
 
 /* Nesting safety: a mis-closed row wrapper would silently break the layout. */
 const formRegion = html.slice(html.indexOf('id="order-form"'), html.indexOf("</form>"));
