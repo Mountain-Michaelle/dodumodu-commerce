@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
@@ -447,11 +447,14 @@ paymentsRoute.get("/payment-status/:reference", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const order = await ordersRepo.findByReference(db, reference);
   if (!order) return c.json({ error: "Order not found" }, 404);
-  const [attempt] = await db.select().from(paymentAttempts)
-    .where(eq(paymentAttempts.reference, order.reference)).limit(1);
-  const paymentStatus = attempt?.status === "succeeded" || order.status === "paid" || order.status === "delivered"
+  const attempts = await db.select({ status: paymentAttempts.status }).from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(10);
+  const latestAttempt = attempts[0];
+  const paymentStatus = attempts.some((attempt) => attempt.status === "succeeded")
+    || order.status === "paid" || order.status === "delivered"
     ? "success"
-    : attempt?.status === "failed" || order.status === "failed" ? "failed" : "pending";
+    : latestAttempt?.status === "failed" || latestAttempt?.status === "cancelled" || order.status === "failed"
+      ? "failed" : "pending";
   return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
 });
 /** One cron entry point for all bounded payment recovery queues. */
