@@ -380,7 +380,9 @@ export const paymentService = {
             await db.update(paymentAttempts).set({
               lastVerifiedAt: new Date(),
               status: verified.status === "success" ? "succeeded"
-                : verified.status === "failed" ? "failed" : attempt.status,
+                : verified.status === "failed" ? "failed"
+                : attempt.checkoutUrl ? "pending" : "unknown",
+              failureCode: verified.status === "pending" && !attempt.checkoutUrl ? "provider_session_unknown" : null,
               providerTransactionId: verified.transactionId,
               providerDomain: verified.providerDomain,
               updatedAt: new Date(),
