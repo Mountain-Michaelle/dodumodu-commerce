@@ -380,7 +380,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     signatureVersion: signature.signatureVersion ?? "unknown",
     processingStatus: "pending",
     nextAttemptAt: new Date(),
-  }).onConflictDoNothing().returning({ id: paymentWebhookEvents.id });
+  }).onConflictDoNothing().returning();
 
   if (accepted) {
     // Kick the bounded processor off immediately without making Paystack wait
