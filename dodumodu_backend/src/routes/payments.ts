@@ -548,8 +548,10 @@ paymentsRoute.get("/payment-status/:reference", async (c) => {
   const paymentStatus = attempts.some((attempt) => attempt.status === "succeeded")
     || order.status === "paid" || order.status === "delivered"
     ? "success"
-    : latestAttempt?.status === "failed" || latestAttempt?.status === "cancelled" || order.status === "failed"
-      ? "failed" : "pending";
+    : latestAttempt && ["pending", "unknown", "initializing", "created"].includes(latestAttempt.status)
+      ? "pending"
+      : latestAttempt?.status === "failed" || latestAttempt?.status === "cancelled" || order.status === "failed"
+        ? "failed" : "pending";
   return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
 });
 /** One cron entry point for all bounded payment recovery queues. */
