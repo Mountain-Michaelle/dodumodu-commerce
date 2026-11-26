@@ -213,8 +213,9 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     // A timeout is ambiguous: the provider may have created the session. Keep
     // the same reference and mark it unknown for verification/recovery; never
     // create a new provider attempt just because the HTTP response was lost.
+    const definiteFailure = error instanceof PaymentProviderError && !error.retryable;
     await db.update(paymentAttempts).set({
-      status: "unknown",
+      status: definiteFailure ? "failed" : "unknown",
       initializationLeaseUntil: null,
       failureCode: error instanceof PaymentProviderError ? error.code : "initialization_error",
       updatedAt: new Date(),
