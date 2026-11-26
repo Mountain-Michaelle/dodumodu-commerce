@@ -31,8 +31,8 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
 
   const createAttempt = async (isRetry: boolean) => {
-    const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "opay").trim().toLowerCase();
-    if (!/^(paystack|opay)$/.test(providerId)) {
+    const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase();
+    if (providerId !== "paystack") {
       throw new PaymentProviderError("The configured payment provider is not available for checkout.", "not_configured", false);
     }
     const enabled = (env.PAYMENT_ENABLED_PROVIDERS ?? "").split(",").map((value) => value.trim().toLowerCase());
