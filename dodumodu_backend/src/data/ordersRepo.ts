@@ -219,6 +219,7 @@ export const ordersRepo = {
       providerDomain: "test" | "live" | null;
       source: string;
       currentOrderStatus: string;
+      failureCode?: string | null;
     },
   ): Promise<{ applied: boolean; order: OrderRow | null }> {
     // One PostgreSQL function call atomically updates the attempt, legacy order
