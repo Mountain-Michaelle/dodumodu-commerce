@@ -350,7 +350,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
           eventType: target === "paid" ? "payment_succeeded" : "payment_failed",
           payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency },
         }).onConflictDoNothing();
-      } else if (verified.status === "success" && order.status !== "paid" && order.status !== "delivered") {
+      } else if (verified.status === "success") {
         await db.insert(paymentAuditEvents).values({
           orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
           eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
@@ -388,13 +388,13 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   const reference = c.req.query("reference") ?? "";
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference)) return c.json({ error: "Invalid reference" }, 400);
   const db = createDb(c.env.DATABASE_URL);
-  const order = await ordersRepo.findByReference(db, reference);
-  if (!order) return c.json({ error: "Order not found" }, 404);
   const [attempt] = await db.select().from(paymentAttempts)
     .where(eq(paymentAttempts.reference, reference)).limit(1);
-  if (!attempt || attempt.orderId !== order.id || attempt.provider !== "paystack") {
+  if (!attempt || attempt.provider !== "paystack") {
     return c.json({ error: "Payment attempt not found" }, 404);
   }
+  const order = await ordersRepo.findById(db, attempt.orderId);
+  if (!order) return c.json({ error: "Order not found" }, 404);
   if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
     return c.json({ error: "No Paystack payment is associated with this order" }, 409);
   }
@@ -412,7 +412,9 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   }
   if (verified.status === "success" || verified.status === "failed") {
     const target = verified.status === "success" ? "paid" : "failed";
-    const transition = await ordersRepo.applyStatusTransition(db, order.id, "awaiting_payment", target, "paystack_callback_verify");
+    const transition = order.status === "awaiting_payment" || (target === "paid" && order.status === "failed")
+      ? await ordersRepo.applyStatusTransition(db, order.id, order.status, target, "paystack_callback_verify")
+      : { applied: false, order, illegal: false };
     if (transition.applied) {
       await db.insert(paymentOutbox).values({
         eventKey: `payment:${order.id}:${target}`,
