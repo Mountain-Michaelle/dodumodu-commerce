@@ -136,6 +136,15 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
       return c.json({ received: true, queued: true });
     }
 
+    if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "dead_letter",
+        lastErrorCode: "provider_not_expected_for_order",
+        processedAt: new Date(),
+      }).where(eq(paymentWebhookEvents.id, accepted.id));
+      return c.json({ received: true, reviewRequired: true });
+    }
+
     const verified = await provider.verify(event.reference);
     const matches = verified.reference === order.reference
       && verified.amountKobo === order.amount
@@ -196,6 +205,9 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const order = await ordersRepo.findByReference(db, reference);
   if (!order) return c.json({ error: "Order not found" }, 404);
+  if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
+    return c.json({ error: "No Paystack payment is associated with this order" }, 409);
+  }
   const provider = resolvePaymentProvider({
     ...c.env,
     PAYMENT_DEFAULT_PROVIDER: "paystack",
