@@ -256,11 +256,12 @@ export const paymentService = {
     if (!validSignature) return { kind: "ignored_bad_signature" };
 
     const payload = JSON.parse(rawBody) as OpayWebhookPayload;
-    const order = await ordersRepo.findByReference(db, payload.reference);
-    if (!order) return { kind: "order_not_found" };
-
     const [attempt] = await db.select().from(paymentAttempts)
-      .where(eq(paymentAttempts.reference, order.reference)).limit(1);
+      .where(eq(paymentAttempts.reference, payload.reference)).limit(1);
+    const order = attempt
+      ? await ordersRepo.findById(db, attempt.orderId)
+      : await ordersRepo.findByReference(db, payload.reference);
+    if (!order) return { kind: "order_not_found" };
     // Before the attempt ledger was deployed, existing OPay orders have no
     // attempt row. They remain verifiable through the historical OPay route.
     if (attempt && attempt.provider !== "opay") return { kind: "no_op", order };
@@ -387,7 +388,7 @@ export const paymentService = {
       let status: "SUCCESS" | "FAILED" | null = null;
       if (!attempt || attempt.provider === "opay") {
         try {
-          const opayStatus = await opayClient.getPaymentStatus(env, order.reference);
+          const opayStatus = await opayClient.getPaymentStatus(env, attempt?.reference ?? order.reference);
           if (opayStatus?.status === "SUCCESS" || opayStatus?.status === "FAILED") status = opayStatus.status;
         } catch {
           // A provider/network failure is unknown, never a failed payment.
