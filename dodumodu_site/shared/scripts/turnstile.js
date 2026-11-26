@@ -6,12 +6,16 @@
 //
 // LIFECYCLE (one cycle per order that needs a token):
 //  1. NOTHING on page load, reload, scroll, or the form coming into view: no request, no timer, no observer.
-//  2. The FIRST real interaction with the order form (focus, typing, a change) loads Cloudflare's api.js, once, as an async
-//     script with `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern). It is appended
-//     at once, with no idle-callback delay, at the browser's normal script priority. turnstile.ready() is NOT used: it is not
-//     for async-loaded scripts and may never call back.
+//  2. The customer entering a PHONE NUMBER (a `change` on the phone field with at least 8 digits) loads Cloudflare's api.js, once, as
+//     an async script with `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern). `change`
+//     fires when the customer leaves the field AND when the browser autofills it, which a plain blur or focus would miss. Focus,
+//     typing in any other field and every other change load nothing. Phone is the earliest field that means "this is an order":
+//     name comes first but costs nothing to type, and the address, state and date still take the customer a good while. If no
+//     trigger ever fired (a very short form, an unusual autofill), Place order starts it. turnstile.ready() is NOT used: it is
+//     not for async-loaded scripts and may never call back.
 //  3. When the script has loaded, the widget is RENDERED (execution:"execute": the frame loads, the challenge does not run)
-//     at the first pause in typing. The challenge is EXECUTED when the whole form is valid, again only at a pause in typing.
+//     at the first pause in typing, scheduled with requestIdleCallback (500 ms timeout; a plain 500 ms timer where it does not
+//     exist) so the keyboard and typing never wait on it. The challenge is EXECUTED when the whole form is valid, again only at a pause in typing.
 //     Staging is a deliberate, unmeasured bet: it moves the network part (frame + challenge page) into the time the customer
 //     spends filling the form, so the CPU-heavy solve starts when they finish. Rendering an iframe is not free on a low-memory
 //     phone; the trace below (window.__tsLog, open the page with #tsdebug) separates script load, render, execute and token
@@ -19,6 +23,10 @@
 //  4. The token is stored in the form, and the widget (a whole cross-origin iframe) is REMOVED right after the callback returns,
 //     so token delivery and cleanup never race. A token stays reusable for TOKEN_FRESH_MS and works once: after the server has
 //     seen it, resetTurnstile() drops it. Only a new order needing a token starts a new cycle (the next real interaction).
+//
+// PLACE ORDER MAY WAIT, A LITTLE. With no fresh token, the order form calls waitForToken(10000): a token that arrives in that time is
+// sent with the order, otherwise the order goes without one (never an error, never a retry button). A customer who already holds a
+// fresh token is never made to wait and never sees a challenge: the widget is not drawn while a fresh token exists.
 //
 // ONE SCHEDULER. `kick()`/`pump()` is the only place that decides when to render or execute. At most one timer exists, it exists
 // only while the customer is mid-keystroke, and nothing polls. Without a complete form the execute step is parked with no timer.
@@ -83,6 +91,9 @@ let lastField = null; // the field the customer was last in
 let timer = null; // THE scheduler timer (exists only while the customer is mid-keystroke, or for the next macrotask)
 let removeTimer = null;
 let stopFocusGuard = null;
+let renderHandle = null; // the pending idle/timeout that releases the render ({ idle: id } | { timeout: id })
+let renderDue = false; // the idle slot came: the next pump may draw the widget
+const waiters = new Set(); // Place order calls waiting in waitForToken; each takes the token or "" and removes itself
 let gen = 0; // identity of the widgets rendered so far
 let activeGen = 0; // the generation allowed to change state: 0 while no widget is live (removed, reset or disposed)
 let scriptRetryTimer = null;
@@ -156,11 +167,61 @@ function pump() {
   if (typingNow()) return void kick(Math.max(50, QUIET_MS - (Date.now() - lastActivity)));
   if (widgetId === null) {
     if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || draws >= MAX_DRAWS) return;
+    // Drawing the frame is the heavy step on a weak phone: wait for an idle moment (a customer who pressed Place order is not made to).
+    if (!renderDue && waiters.size === 0) return void scheduleRender();
+    renderDue = false;
     gaveUp = null; // "exhausted" ends here: this interaction starts a new cycle
     errors = 0;
     try { return void renderWidget(); } catch { return void giveUp("exhausted", "render-threw"); }
   }
   if (!started && formValid()) execute();
+}
+
+function scheduleRender() {
+  if (renderHandle) return;
+  const fire = () => { renderHandle = null; renderDue = true; if (!disposed) kick(); };
+  if (typeof requestIdleCallback === "function") renderHandle = { idle: requestIdleCallback(fire, { timeout: 500 }) };
+  else renderHandle = { timeout: setTimeout(fire, 500) };
+}
+
+function cancelRender() {
+  if (renderHandle) {
+    if (renderHandle.idle !== undefined) cancelIdleCallback(renderHandle.idle);
+    else clearTimeout(renderHandle.timeout);
+  }
+  renderHandle = null;
+  renderDue = false;
+}
+
+/** Hands the token (or "" when there will be none) to every Place order that is waiting, once. */
+function releaseWaiters(value) { for (const w of [...waiters]) w(value); }
+
+function scrollToBox() { try { hostEl()?.scrollIntoView?.({ behavior: "smooth", block: "center" }); } catch { /* cosmetic */ } }
+
+/** Whether a token can still arrive: a site key exists, the page is not leaving, and the check has not given up for good. */
+export function canAwaitToken() {
+  return turnstileConfigured() && !disposed && gaveUp !== "config" && gaveUp !== "clock" && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+}
+
+/**
+ * Resolves with a fresh token as soon as there is one, or "" after timeoutMs (default 10 s) or as soon as it is certain none will
+ * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (autofill, a form
+ * with no phone entry), and if Cloudflare asks the customer to tick its box while this waits, the box is scrolled into view.
+ */
+export function waitForToken(timeoutMs = 10000) {
+  const have = freshToken();
+  if (have) return Promise.resolve(have);
+  if (!canAwaitToken()) return Promise.resolve("");
+  return new Promise((resolve) => {
+    let done = false;
+    let to = null;
+    const finish = (value) => { if (done) return; done = true; clearTimeout(to); waiters.delete(finish); resolve(value || ""); };
+    to = setTimeout(() => { trace("submit-wait-timeout"); finish(""); }, timeoutMs);
+    waiters.add(finish);
+    trace("submit-wait");
+    if (interactive) scrollToBox();
+    try { arm(); kick(); } catch { trace("submit-wait-start-failed"); finish(""); } // a script that cannot even be requested: nothing to wait for
+  });
 }
 
 function execute() {
@@ -194,6 +255,7 @@ function giveUp(kind, detail) {
   clearToken();
   removeWidget();
   trace("final-failure", `${kind}${detail ? ` ${detail}` : ""}`);
+  releaseWaiters("");
 }
 
 // ---- Focus ------------------------------------------------------------------------------------------------------------
@@ -262,6 +324,7 @@ function renderWidget() {
       const sawBox = interactive;
       interactive = false;
       trace("token");
+      releaseWaiters(token);
       if (!sawBox) showBox(false);
       // Out of Cloudflare's callback first, then free the iframe (after the check mark has been seen, if there was a box).
       clearTimeout(removeTimer);
@@ -286,6 +349,7 @@ function renderWidget() {
       interactive = true;
       showBox(true);
       trace("interaction-required");
+      if (waiters.size) scrollToBox(); // a Place order is waiting on this tick: bring the box into view
     },
     "after-interactive-callback"() { if (g === activeGen) interactive = false; },
   }); } catch (e) { activeGen = 0; throw e; }
@@ -314,7 +378,7 @@ function loadScript() {
     if (scriptTries <= SCRIPT_RETRIES_AT_ONCE && !disposed) {
       scriptRetryTimer = setTimeout(() => { scriptRetryTimer = null; if (scriptState === "failed" && !disposed) loadScript(); }, 1500 * scriptTries); // dropped mobile data
     }
-    else trace("final-failure", "script");
+    else { trace("final-failure", "script"); releaseWaiters(""); }
   };
   document.head.appendChild(script);
 }
@@ -325,8 +389,8 @@ function arm() {
 }
 
 /**
- * Wires the order form. The ONLY triggers are the customer focusing, typing in or changing a field. Four tiny passive
- * listeners, no observers, no scroll or pointer listener, no timer, no request until the first one fires.
+ * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: a `change` on the phone field
+ * holding at least 8 digits. No observers, no scroll or pointer listener, no timer, no request until then.
  */
 export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
@@ -338,8 +402,10 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
-    if (first) { first = false; trace("interaction"); }
-    arm();
+    if (e && e.type === "change" && t && t.name === "phone" && String(t.value || "").replace(/\D/g, "").length >= 8) {
+      if (first) { first = false; trace("phone-entered"); }
+      arm();
+    }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
   };
   for (const ev of ["focusin", "focusout", "input", "change"]) formEl.addEventListener(ev, go, { passive: true });
@@ -356,9 +422,11 @@ function stopAll(why) {
   trace(why);
   for (const t of [timer, scriptRetryTimer, removeTimer]) clearTimeout(t);
   timer = scriptRetryTimer = removeTimer = null;
+  cancelRender();
   removeWidget(); // also invalidates every callback of the widget
   gaveUp = null;
   errors = 0;
+  releaseWaiters("");
 }
 
 export function resetTurnstile() {

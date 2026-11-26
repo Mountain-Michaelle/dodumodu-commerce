@@ -47,11 +47,13 @@ const BUDGETS = {
   // 11.2 (was 11.0): package radios + the quantity stepper under them, priced by one shared price card (~0.4 KB gzipped).
   // 11.6 (was 11.2 on main): + the human check's one scheduler, parked-order completion on a late token and the success linger (~0.4 KB gzipped).
   // 10.9 (was 11.9): the human check no longer owns a restart policy, a parked-order completion or a verification wait (the order never waits for it).
-  js: 11.3 * 1024,     // the whole customer bundle (main allows 11.9)
+  // 11.7 (was 11.3): the human check starts at the phone number, draws from an idle slot and gives Place order a bounded (10 s) wait for
+  // a token: waitForToken, its release paths and the scroll-to-box (~0.45 KB gzipped). Still under main's 11.9.
+  js: 11.7 * 1024,     // the whole customer bundle (main allows 11.9)
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 26.7 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 26.9 * 1024,  // +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -236,7 +238,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.e238c093.min.js", css: "site.b581e59a.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.c0c891bb.min.js", css: "site.b581e59a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

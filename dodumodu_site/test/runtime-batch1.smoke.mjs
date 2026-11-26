@@ -38,6 +38,12 @@ async function boot({ mutate, respond } = {}) {
   window.requestIdleCallback = (fn) => fn();
   window.Element.prototype.scrollIntoView = function () {};
   if (!window.crypto?.randomUUID) window.crypto = Object.assign(window.crypto ?? {}, { randomUUID: () => "key-0001" });
+  // Test-only clock changes: the order form's 10 s wait for the check runs as 300 ms, and there is an idle slot a few ms after a request
+  // (jsdom has no requestIdleCallback). Nothing else about timing is altered.
+  const realSetTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 10000 ? 300 : ms, ...a);
+  window.requestIdleCallback = (fn) => realSetTimeout(() => fn({ didTimeout: false }), 5);
+  window.cancelIdleCallback = (id) => window.clearTimeout(id);
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
@@ -47,6 +53,8 @@ async function boot({ mutate, respond } = {}) {
 function fill(doc) {
   const set = (n, v) => { const el = doc.querySelector(`[name='${n}']`); el.value = v; el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
+  // leaving the phone field (or an autofill) raises `change`: the one event that starts the human check
+  doc.querySelector("[name='phone']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
 }
 const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
@@ -253,15 +261,70 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4b. NO token yet: the order is sent at once without one, accepted, and the customer proceeds immediately (no waiting, no message about verification)
+// 4b. NO token yet: Place order holds the customer for the check (here 300 ms stands in for the 10 s bound), says so, then sends the
+// order without one; no error, no retry button, and the customer proceeds to the thank-you page as soon as the server accepts it
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(150);
-  assert.equal(t.posts.length, 1, "exactly one request");
+  submit(t.doc); await sleep(60);
+  assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
+  assert.equal(t.status(), "Securing order...");
+  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
+  assert.equal(t.button.disabled, true);
+  assert.equal(t.button.dataset.loading, "true");
+  submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
+  await sleep(400);
+  assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
-  assert.doesNotMatch(t.status(), /verif|human check/i, "the customer is never told to wait for, or tap, a check");
+  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
+  assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
+  t.window.close();
+}
+
+// 4b2. a token that arrives while Place order is waiting goes out WITH the order, at once (no waiting out the rest)
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60); // the check is already running when the customer taps
+  submit(t.doc); await sleep(30);
+  assert.equal(t.posts.length, 0);
+  t.solve("tok-in-time"); await sleep(60);
+  assert.equal(t.posts.length, 1, "released by the token, not by the timeout");
+  assert.equal(t.posts[0].turnstileToken, "tok-in-time");
+  t.window.close();
+}
+
+// 4b3. Cloudflare asks the customer to tick while the order waits: the box is scrolled into view, and the wait covers the tap
+{
+  const t = await withCheck();
+  let scrolled = 0;
+  t.doc.getElementById("cf-turnstile").scrollIntoView = (o) => { scrolled += 1; assert.deepEqual(o, { behavior: "smooth", block: "center" }); };
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  assert.equal(scrolled, 0, "while the customer is still on the form, the page is left where it is");
+  submit(t.doc); await sleep(20);
+  assert.equal(scrolled, 1, "Place order while the box is up brings it into view");
+  assert.equal(t.status(), "Securing order...");
+  t.solve("tok-ticked"); await sleep(60);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].turnstileToken, "tok-ticked");
+  t.window.close();
+}
+
+// 4b4. nothing started the check (no phone change): Place order starts it itself, and a token that comes in time is sent
+{
+  const t = await withCheck();
+  const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
+  set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
+  set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
+  assert.equal(t.window.__cfgs.length, 0);
+  submit(t.doc); await sleep(30);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "the check was started by Place order");
+  t.solve("tok-started-late"); await sleep(60);
+  assert.equal(t.posts[0].turnstileToken, "tok-started-late");
   t.window.close();
 }
 
@@ -271,7 +334,7 @@ async function withCheck(opts = {}) {
   fill(t.doc);
   await sleep(1500);
   t.window.__turnstileLoaded?.(); await sleep(60);
-  submit(t.doc); await sleep(150);
+  submit(t.doc); await sleep(450);
   assert.equal(t.posts.length, 1);
   t.solve("tok-late"); await sleep(300);
   assert.equal(t.posts.length, 1, "a late token does not send a second order, and does not replay the first");

@@ -8,7 +8,7 @@ import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
+import { armTurnstile, freshToken, waitForToken, canAwaitToken, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -427,12 +427,19 @@ export function initProductPage({ slug, productId }) {
     say(statusEl, "Placing your order...", "loading");
     busy = true;
 
-    // ONE REQUEST. The order goes to the server now, with a fresh unused token if the optional human check already produced one
-    // and without one otherwise (the server stores a tokenless order as unconfirmed; nothing here decides that). The customer
-    // is taken to the thank-you page the moment the server accepts the order. Nothing waits for the check, nothing is stored
-    // "quietly" first and nothing is ever sent a second time to attach a token that arrives later: a late token is dropped.
+    // ONE REQUEST. The order goes to the server with a fresh unused token if the optional human check has one. With none, the
+    // customer is held for at most 10 seconds for the check to finish (a customer who already has a token is never held); if it
+    // has not, the order is sent without one (the server stores a tokenless order as unconfirmed; nothing here decides that).
+    // Never an error and never a retry button for the check. The customer is taken to the thank-you page the moment the server
+    // accepts the order. Nothing is stored "quietly" first and nothing is ever sent a second time to attach a token that arrives
+    // later: a late token is dropped.
     await attempt(async () => {
       const idempotencyKey = getOrCreateIdempotencyKey();
+      if (!freshToken() && canAwaitToken()) {
+        say(statusEl, "Securing order...", "loading");
+        const waited = await waitForToken(10000);
+        if (!waited) say(statusEl, "Submitting order...", "loading");
+      }
       const payload = collectOrderPayload(form, productId);
       payload.turnstileToken = freshToken();
       lastAttemptPayload = payload;

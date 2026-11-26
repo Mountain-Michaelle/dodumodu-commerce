@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 
 const input = { value: "" };
-const host = { dataset: { sitekey: "0x4AAAAAAAtestkey" }, firstChild: null, parentNode: null, contains: (n) => n === host || n === frame, removeChild() {} };
+let scrolls = 0;
+const host = { scrollIntoView() { scrolls += 1; }, dataset: { sitekey: "0x4AAAAAAAtestkey" }, firstChild: null, parentNode: null, contains: (n) => n === host || n === frame, removeChild() {} };
 const frame = { tag: "iframe" };
 const scripts = [];
 const docListeners = {};
@@ -36,6 +37,11 @@ const realSetTimeout = globalThis.setTimeout;
 let timerCalls = 0;
 globalThis.setTimeout = (fn, ms, ...a) => { timerCalls += 1; return realSetTimeout(fn, ms, ...a); };
 const wait = (ms) => new Promise((r) => realSetTimeout(r, ms));
+// A browser with requestIdleCallback: the idle slot comes a few ms later (the mocked stand-in for "the main thread is free").
+// Section 9 removes it to exercise the 500 ms timer fallback.
+const idleCalls = [];
+globalThis.requestIdleCallback = (fn, opts) => { idleCalls.push(opts); return realSetTimeout(() => fn({ didTimeout: false }), 5); };
+globalThis.cancelIdleCallback = (id) => clearTimeout(id);
 
 async function page(tag, ready) {
   const mod = await import(`../shared/scripts/turnstile.js?${tag}`);
@@ -45,25 +51,38 @@ async function page(tag, ready) {
   scripts.length = 0; input.value = ""; host.dataset.ready = "false"; activeEl = null;
   mod.armTurnstile(form, ready);
   const fire = (ev = "input", target) => { for (const fn of listeners[ev] || []) fn({ type: ev, target }); };
-  return { mod, listeners, fire };
+  // the one thing that starts the check: the customer leaves the phone field with a number in it (or the browser autofills it)
+  const phone = (value = "08012345678") => fire("change", { name: "phone", value, matches: () => false }); // not tracked as the focus field (the real phone input is superseded by the next focusin)
+  return { mod, listeners, fire, phone };
 }
 
 // ---- 1. Nothing at load; the first interaction loads api.js once, at once, the documented way --------------------------------
 {
   const t0 = timerCalls;
   const t = await page("lifecycle");
-  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "the ONLY triggers are focus/input/change on the form");
+  assert.deepEqual(Object.keys(t.listeners).sort(), ["change", "focusin", "focusout", "input"], "four passive form listeners (activity only; only a phone change loads)");
   assert.equal(scripts.length, 0, "nothing requested at page load");
   assert.equal(counts(), 0, "no document listener at load");
   assert.equal(timerCalls, t0, "no timer at load");
   await wait(300);
   assert.equal(scripts.length, 0, "and nothing starts by itself as time passes");
-  t.fire("focusin");
-  assert.equal(scripts.length, 1, "the first interaction appends api.js immediately (no idle-callback delay)");
+  // Focus, typing and changes to any other field never load it; neither does a phone number that is too short to be one.
+  const other = { tagName: "INPUT", type: "text", name: "customerName", value: "Ada Obi", matches: () => true };
+  for (const ev of ["focusin", "input", "focusout", "change"]) t.fire(ev, other);
+  t.fire("focusin", { name: "address", matches: () => true });
+  t.fire("change", { name: "state", value: "Lagos", matches: () => true });
+  t.fire("input", { name: "phone", value: "080123456789", matches: () => true }); // typing in the phone field is not the trigger
+  t.fire("change", { name: "phone", value: "0801234", matches: () => true }); // 7 digits
+  t.fire("change", { name: "phone", value: "+23 4 8", matches: () => true });
+  await wait(100);
+  assert.equal(scripts.length, 0, "no script from focus, typing or other fields");
+  t.phone("0801 234 5678");
+  assert.equal(scripts.length, 1, "leaving the phone field with a number appends api.js immediately");
   assert.match(scripts[0].src, /render=explicit&onload=__turnstileLoaded/, "documented explicit loading with the onload callback");
   assert.equal(scripts[0].async, true);
-  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3]);
-  assert.equal(scripts.length, 1, "more interaction never loads it again");
+  t.phone(); t.phone("08099999999");
+  for (let i = 0; i < 5; i++) t.fire(["input", "change", "focusin"][i % 3], other);
+  assert.equal(scripts.length, 1, "more interaction, or the phone changing again, never loads it again");
   assert.equal(cf.renders, 0, "no widget until the script reports it has loaded");
   window.__turnstileLoaded();
   await wait(20);
@@ -72,7 +91,7 @@ async function page(tag, ready) {
   assert.equal(cf.opts.retry, "auto", "Cloudflare owns retrying");
   assert.equal(cf.opts["refresh-expired"], "manual");
 }
-console.log("PASS  lifecycle: nothing at load; first interaction loads api.js once via onload; widget rendered from the callback");
+console.log("PASS  lifecycle: nothing at load or on focus/typing/other fields; a phone number loads api.js once via onload; widget rendered from the callback");
 
 // ---- 2. Staged render/execute: execute only when the form is valid; typing pauses respected -----------------------------------
 {
@@ -80,7 +99,7 @@ console.log("PASS  lifecycle: nothing at load; first interaction loads api.js on
   const t = await page("staged", () => valid);
   const typing = { tagName: "INPUT", type: "text", matches: () => true };
   activeEl = typing;
-  t.fire("input", typing);
+  t.fire("input", typing); t.phone();
   window.__turnstileLoaded();
   await wait(200);
   assert.equal(cf.renders, 0, "never while the customer is mid-keystroke");
@@ -101,7 +120,7 @@ console.log("PASS  lifecycle: nothing at load; first interaction loads api.js on
 }
 {
   const t = await page("valid-first", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(50);
+  t.phone(); window.__turnstileLoaded(); await wait(50);
   assert.equal(cf.opts.execution, "render", "a valid form is drawn running (nothing to stage)");
   assert.equal(cf.executes, 0);
 }
@@ -110,7 +129,7 @@ console.log("PASS  staged: render at a pause, execute once when the form is vali
 // ---- 3. Token: stored, widget removed after the callback (no race), reused while fresh, never after expiry/spend ---------------
 {
   const t = await page("token", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("tok-1");
   assert.equal(input.value, "tok-1");
   assert.equal(t.mod.freshToken(), "tok-1", "a fresh token is offered");
@@ -134,7 +153,7 @@ console.log("PASS  staged: render at a pause, execute once when the form is vali
 }
 { // a visible box is left up for the customer to see the check mark, and is never removed while the customer is being asked
   const t = await page("box", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts["before-interactive-callback"]();
   assert.equal(host.dataset.ready, "true", "Cloudflare's box is shown normally");
   t.fire("input"); t.fire("change"); await wait(1500);
@@ -164,7 +183,7 @@ console.log("PASS  classification: config / clock / transient / unknown as docum
 // ---- 5. Failures: Cloudflare retries (no custom resets); permanent errors never; bounded; recoverable --------------------------
 {
   const t = await page("errors", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   const first = cf.opts;
   for (let i = 0; i < 6; i++) assert.equal(first["error-callback"]("200500"), false, "a transient error is left to Cloudflare's retry:auto");
   await wait(100);
@@ -178,30 +197,30 @@ console.log("PASS  classification: config / clock / transient / unknown as docum
 }
 {
   const t = await page("permanent", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   assert.equal(cf.opts["error-callback"]("110200"), true);
   assert.equal(cf.removes, 1);
-  for (let i = 0; i < 5; i++) { t.fire("input"); t.fire("focusin"); }
+  for (let i = 0; i < 5; i++) { t.fire("input"); t.phone(); }
   await wait(100);
   assert.equal(cf.renders, 1, "a permanent configuration error is never retried, however much the customer types");
   assert.equal(t.mod.freshToken(), "");
 }
 {
   const t = await page("clock", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts["error-callback"]("200100");
   t.fire("input"); await wait(50);
   assert.equal(cf.renders, 1, "a wrong clock is not retried either");
 }
 { // widget cap: no rebuild loop however often it fails and the customer returns
   const t = await page("cap", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   for (let i = 0; i < 12; i++) { for (let e = 0; e < 7; e++) cf.opts?.["error-callback"]?.("300030"); t.fire("input"); await wait(30); }
   assert.ok(cf.renders <= 4, `at most 4 widgets in one visit (saw ${cf.renders})`);
 }
 { // the unsupported browser
   const t = await page("unsupported", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts["unsupported-callback"](); t.fire("input"); await wait(50);
   assert.equal(cf.renders, 1);
 }
@@ -211,7 +230,7 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
 {
   const t = await page("slow", () => false);
   const typing = { tagName: "INPUT", type: "text", matches: () => true };
-  t.fire("focusin", typing);
+  t.fire("focusin", typing); t.phone();
   for (let i = 0; i < 30; i++) { activeEl = typing; t.fire("input", typing); await wait(10); } // typing while the script is still downloading
   assert.equal(scripts.length, 1, "typing while api.js downloads never requests it again");
   window.__turnstileLoaded();
@@ -230,7 +249,7 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
 }
 { // intermittent connection: the script request itself fails
   const t = await page("script-fail", () => true);
-  t.fire("focusin");
+  t.phone();
   scripts[0].onerror(); await wait(1600);
   assert.equal(scripts.length, 2, "a dropped script request is retried after a pause");
   scripts[1].onerror(); await wait(3100);
@@ -238,7 +257,9 @@ console.log("PASS  failures: retry:auto untouched, permanent errors never retrie
   scripts[2].onerror(); await wait(100);
   assert.equal(scripts.length, 3, "bounded: no more automatic tries");
   t.fire("input"); await wait(20);
-  assert.equal(scripts.length, 4, "...the customer's next interaction may try again");
+  assert.equal(scripts.length, 3, "typing never retries the script");
+  t.phone(); await wait(20);
+  assert.equal(scripts.length, 4, "...the customer's next phone entry may try again");
   window.__turnstileLoaded(); await wait(30);
   assert.equal(cf.renders, 1);
 }
@@ -252,7 +273,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (a) the frame steals focus from the field being typed in: given back, once
   {
     const t = await page("focus-auto", () => true);
-    activeEl = a; t.fire("focusin", a);
+    activeEl = a; t.fire("focusin", a); t.phone();
     window.__turnstileLoaded(); await wait(1400);
     activeEl = frame; focused = [];
     for (const fn of [...(docListeners.focusin || [])]) fn({ target: frame });
@@ -264,7 +285,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (b) the customer deliberately moved to another field: that one is never overridden
   {
     const t = await page("focus-other", () => true);
-    activeEl = a; t.fire("focusin", a);
+    activeEl = a; t.fire("focusin", a); t.phone();
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
     activeEl = b; for (const fn of [...(docListeners.focusin || [])]) fn({ target: b });
@@ -275,7 +296,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (c) a tap on the box is deliberate
   {
     const t = await page("focus-tap", () => true);
-    activeEl = a; t.fire("focusin", a);
+    activeEl = a; t.fire("focusin", a); t.phone();
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
     for (const fn of [...(docListeners.pointerdown || [])]) fn({ type: "pointerdown", target: frame });
@@ -286,7 +307,7 @@ console.log("PASS  slow/intermittent: typing while loading, late script, slow ch
   // (d) Tab key navigation into the box is deliberate
   {
     const t = await page("focus-tab", () => true);
-    activeEl = a; t.fire("focusin", a);
+    activeEl = a; t.fire("focusin", a); t.phone();
     window.__turnstileLoaded(); await wait(1400);
     focused = [];
     for (const fn of [...(docListeners.keydown || [])]) fn({ type: "keydown", key: "Tab", target: a });
@@ -299,7 +320,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 // ---- 8. Widget generations and terminal disposal (MOCKED Cloudflare: proves our guards, not Cloudflare's behaviour) ----------
 { // 1. a token callback after the widget was removed is ignored
   const t = await page("gen-token", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   const old = cf.all[0];
   t.mod.resetTurnstile(); // removes the widget
   old.callback("ghost-token");
@@ -330,7 +351,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 { // 4 + 5. terminal disposal: pending script retry and a late onload create nothing
   const t = await page("dispose", () => true);
-  t.fire("focusin");
+  t.phone();
   assert.equal(scripts.length, 1);
   scripts[0].onerror(); // a retry is now pending (1.5 s)
   t.mod.disposeTurnstile();
@@ -343,7 +364,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 { // disposal also frees a live widget, drops the token and silences its callbacks
   const t = await page("dispose-live", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   const w = cf.opts;
   w.callback("tok-d"); await wait(30);
   t.mod.disposeTurnstile();
@@ -359,7 +380,7 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 { // 6. plain reset between two legitimate orders
   const t = await page("reset-cycle", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("order-1"); await wait(30);
   assert.equal(t.mod.freshToken(), "order-1");
   t.mod.resetTurnstile();
@@ -374,18 +395,146 @@ console.log("PASS  generations: stale token/error/expiry/interaction callbacks i
 {
   delete window.__tsLog;
   const t = await page("trace-off", () => true);
-  t.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
   assert.equal(window.__tsLog, undefined, "no trail is kept for a normal customer");
   location.hash = "#tsdebug";
   const u = await page("trace-on", () => true);
-  u.fire("focusin"); window.__turnstileLoaded(); await wait(30);
+  u.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("SECRET-TOKEN-VALUE"); await wait(30);
   const events = window.__tsLog.map((r) => r[1]);
-  for (const e of ["interaction", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
+  for (const e of ["phone-entered", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
   assert.ok(!JSON.stringify(window.__tsLog).includes("SECRET-TOKEN-VALUE"), "a token is never written to the trail");
   for (let i = 0; i < 100; i++) u.mod.trace("x", i);
   assert.ok(window.__tsLog.length <= 60, "bounded");
   location.hash = "";
 }
 console.log("PASS  diagnostics: off for customers, bounded and free of tokens with #tsdebug");
+// ---- 9. The render waits for an idle slot (requestIdleCallback, 500 ms timeout; a 500 ms timer without it) -----------------------
+{
+  const t = await page("idle", () => true);
+  idleCalls.length = 0;
+  t.phone(); window.__turnstileLoaded();
+  assert.equal(cf.renders, 0, "nothing is drawn inside the onload callback or the phone event");
+  await wait(2);
+  assert.equal(cf.renders, 0, "...it waits for the idle slot");
+  await wait(40);
+  assert.equal(cf.renders, 1, "drawn once the idle slot comes");
+  assert.deepEqual(idleCalls, [{ timeout: 500 }], "one idle request, never later than 500 ms");
+
+  const saved = { r: globalThis.requestIdleCallback, c: globalThis.cancelIdleCallback };
+  delete globalThis.requestIdleCallback; delete globalThis.cancelIdleCallback;
+  const u = await page("no-idle", () => true);
+  u.phone(); window.__turnstileLoaded();
+  await wait(300);
+  assert.equal(cf.renders, 0, "no requestIdleCallback: not drawn before the 500 ms fallback");
+  await wait(350);
+  assert.equal(cf.renders, 1, "...and drawn by it");
+  Object.assign(globalThis, { requestIdleCallback: saved.r, cancelIdleCallback: saved.c });
+}
+console.log("PASS  idle: the widget is drawn from an idle slot (500 ms bound) or the 500 ms timer fallback");
+
+// ---- 10. waitForToken: never throws, never waits when it cannot help, and is released by a token / failure / disposal ------------
+{
+  const t = await page("wait-have", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  cf.opts.callback("tok-A"); await wait(30);
+  const rendersBefore = cf.renders, scriptsBefore = scripts.length;
+  const t0 = Date.now();
+  assert.equal(await t.mod.waitForToken(10000), "tok-A", "a fresh token resolves at once");
+  assert.ok(Date.now() - t0 < 50);
+  t.phone(); t.fire("focusin"); t.fire("input"); await wait(60);
+  assert.equal(await t.mod.waitForToken(10000), "tok-A");
+  assert.equal(cf.renders, rendersBefore, "a customer who holds a fresh token is never given another widget, so never a challenge");
+  assert.equal(scripts.length, scriptsBefore);
+  assert.equal(cf.executes, 0, "and no execute() is issued: the widget (drawn running, form valid) is not touched");
+}
+{
+  const t = await page("wait-token", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  scrolls = 0;
+  const w1 = t.mod.waitForToken(5000), w2 = t.mod.waitForToken(5000);
+  assert.equal(scrolls, 0, "no interactive box, no scrolling");
+  await wait(20);
+  cf.opts.callback("tok-B");
+  assert.deepEqual(await Promise.all([w1, w2]), ["tok-B", "tok-B"], "every waiting submit gets the token");
+}
+{
+  const t = await page("wait-timeout", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  const t0 = Date.now();
+  const got = await t.mod.waitForToken(150);
+  const took = Date.now() - t0;
+  assert.equal(got, "", "no token in time: resolves with an empty string, never throws or rejects");
+  assert.ok(took >= 140 && took < 400, `waited about the timeout (${took} ms)`);
+  cf.opts.callback("late"); await wait(20);
+  assert.equal(t.mod.freshToken(), "late", "a token that arrives after the wait is simply stored (the order form never uses it for that order)");
+}
+{
+  // Cloudflare asks the customer to tick while Place order waits: the box is brought into view
+  const t = await page("wait-box", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  scrolls = 0;
+  cf.opts["before-interactive-callback"](); // while the customer is still filling the form: no scrolling
+  assert.equal(scrolls, 0, "the page is never scrolled from under a customer who is still typing");
+  const w = t.mod.waitForToken(5000);
+  assert.equal(scrolls, 1, "a submit that starts while the box is up scrolls to it");
+  cf.opts.callback("tok-C"); await w;
+  const t2 = await page("wait-box2", () => true);
+  t2.phone(); window.__turnstileLoaded(); await wait(30);
+  scrolls = 0;
+  const w2 = t2.mod.waitForToken(5000);
+  cf.opts["before-interactive-callback"]();
+  assert.equal(scrolls, 1, "the box appears while a submit waits: scrolled into view once");
+  cf.opts.callback("tok-D"); await w2;
+}
+{
+  // a permanent failure releases the wait at once and never starts a wait it cannot satisfy
+  const t = await page("wait-fail", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  const w = t.mod.waitForToken(5000); const t0 = Date.now();
+  cf.opts["error-callback"]("110200");
+  assert.equal(await w, "");
+  assert.ok(Date.now() - t0 < 100, "a configuration error releases the wait immediately");
+  assert.equal(t.mod.canAwaitToken(), false);
+  const t1 = Date.now();
+  assert.equal(await t.mod.waitForToken(5000), "");
+  assert.ok(Date.now() - t1 < 50, "and later submits do not wait at all");
+}
+{
+  // no trigger ever fired (autofill that raised no change event, or a form with no phone): Place order starts the check itself, with no idle delay
+  const t = await page("wait-start", () => true);
+  assert.equal(scripts.length, 0);
+  const w = t.mod.waitForToken(5000);
+  assert.equal(scripts.length, 1, "the wait starts the script");
+  window.__turnstileLoaded(); await wait(2);
+  assert.equal(cf.renders, 1, "and, with a customer waiting, the widget is drawn without the idle delay");
+  assert.equal(cf.opts.execution, "render", "the form is valid: the challenge runs straight away");
+  cf.opts.callback("tok-E");
+  assert.equal(await w, "tok-E");
+}
+{
+  // script that never loads: bounded, then empty
+  const t = await page("wait-noscript", () => true);
+  const w = t.mod.waitForToken(200);
+  assert.equal(await w, "", "a script that never arrives costs the customer at most the timeout");
+}
+{
+  // not configured (no site key): nothing to wait for, nothing requested
+  host.dataset.sitekey = "";
+  const t = await page("wait-off", () => true);
+  assert.equal(t.mod.canAwaitToken(), false);
+  assert.equal(await t.mod.waitForToken(5000), "");
+  assert.equal(scripts.length, 0);
+  host.dataset.sitekey = "0x4AAAAAAAtestkey";
+}
+{
+  // the page is leaving: waiters are released, nothing is drawn
+  const t = await page("wait-dispose", () => true);
+  t.phone(); window.__turnstileLoaded(); await wait(30);
+  const w = t.mod.waitForToken(5000);
+  t.mod.disposeTurnstile();
+  assert.equal(await w, "");
+  assert.equal(t.mod.canAwaitToken(), false);
+}
+console.log("PASS  waitForToken: immediate when fresh, released by token/failure/disposal, bounded, scrolls only for a waiting submit");
 process.exit(0);
