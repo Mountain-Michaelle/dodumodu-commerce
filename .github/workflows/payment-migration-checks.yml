@@ -45,8 +45,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
     defaults:
       run:
         working-directory: dodumodu_backend
@@ -86,8 +84,12 @@ jobs:
         run: npm test
       - name: Apply the complete migration chain to disposable PostgreSQL
         run: npm run db:migrate
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
       - name: Run database-backed backend regression suite
         run: npm run test:db
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
       - name: Run storefront and admin UI unit tests
         run: npm run test:ui
       - name: Run storefront browser regression tests
