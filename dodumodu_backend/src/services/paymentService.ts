@@ -5,7 +5,7 @@ import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
 import { createPaymentProviderRegistry } from "../payments/registry";
 import { PaymentProviderError } from "../payments/types";
-import { paymentAttempts, paymentOutbox } from "../schema";
+import { paymentAttempts, paymentAuditEvents, paymentOutbox } from "../schema";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
@@ -266,15 +266,23 @@ export const paymentService = {
     // attempt row. They remain verifiable through the historical OPay route.
     if (attempt && attempt.provider !== "opay") return { kind: "no_op", order };
 
-    if (payload.amount !== order.amount || payload.currency !== order.currency) {
+    if (payload.amount !== (attempt?.amountKobo ?? order.amount)
+      || payload.currency !== (attempt?.currency ?? order.currency)) {
+      if (attempt) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: "opay",
+          eventType: "payment_verification_mismatch", outcome: "manual_review",
+          detail: { reference: payload.reference, amountMatches: payload.amount === attempt.amountKobo, currencyMatches: payload.currency === attempt.currency },
+        });
+      }
       return { kind: "mismatch_flagged", order };
     }
     if (payload.status !== "SUCCESS" && payload.status !== "FAILED") return { kind: "no_op", order };
 
     const toStatus = payload.status === "SUCCESS" ? "paid" : "failed";
-    const { applied, order: updated } = await ordersRepo.applyStatusTransition(
-      db, order.id, "awaiting_payment", toStatus, "webhook",
-    );
+    const transition = order.status === "awaiting_payment" || (toStatus === "paid" && order.status === "failed")
+      ? await ordersRepo.applyStatusTransition(db, order.id, order.status, toStatus, "webhook")
+      : { applied: false, order, illegal: false };
     if (attempt) {
       await db.update(paymentAttempts).set({
         status: toStatus === "paid" ? "succeeded" : "failed",
@@ -283,8 +291,16 @@ export const paymentService = {
         updatedAt: new Date(),
       }).where(eq(paymentAttempts.id, attempt.id));
     }
-    if (applied) await enqueuePaymentNotification(db, order, toStatus);
-    return applied ? { kind: "applied", order: updated! } : { kind: "no_op", order: updated ?? order };
+    if (transition.applied || order.status === toStatus || (toStatus === "paid" && order.status === "delivered")) {
+      await enqueuePaymentNotification(db, order, toStatus);
+    } else if (payload.status === "SUCCESS") {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
+        eventType: "late_or_duplicate_payment_success", outcome: "manual_review",
+        detail: { reference: payload.reference, orderStatus: order.status },
+      });
+    }
+    return transition.applied ? { kind: "applied", order: transition.order! } : { kind: "no_op", order: transition.order ?? order };
   },
 
   /** Deliver durable payment notifications independently of webhook acknowledgement. */
