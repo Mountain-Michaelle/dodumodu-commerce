@@ -405,7 +405,7 @@ export const paymentService = {
       const currency = payload.currency;
       if (typeof orderId !== "number" || typeof reference !== "string"
         || typeof amount !== "number" || typeof currency !== "string"
-        || (item.eventType !== "payment_succeeded" && item.eventType !== "payment_failed")) {
+        || !["payment_succeeded", "payment_failed", "payment_review_required"].includes(item.eventType)) {
         await db.update(paymentOutbox).set({
           status: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_outbox_payload", deliveredAt: new Date(),
         }).where(eq(paymentOutbox.id, item.id));
@@ -415,10 +415,12 @@ export const paymentService = {
 
       try {
         const succeeded = item.eventType === "payment_succeeded";
+        const review = item.eventType === "payment_review_required";
         await notificationService.createForAdmins(db, {
-          type: succeeded ? "payment_succeeded" : "payment_failed",
-          title: succeeded ? "Payment received" : "Payment failed",
-          body: `${reference} - ${amount} ${currency}`,
+          type: review ? "payment_review_required" : succeeded ? "payment_succeeded" : "payment_failed",
+          title: review ? "Payment requires review" : succeeded ? "Payment received" : "Payment failed",
+          body: review ? `${reference} - ${String(payload.reason ?? "Provider event requires operator review")}`
+            : `${reference} - ${amount} ${currency}`,
           href: `/orders/${orderId}`,
           dedupeKey: item.eventKey,
         });
