@@ -930,6 +930,17 @@ export function ordersView({ shell, identity }) {
               ["Failure code", attempt.failureCode || el("span", { class: "muted", text: "None" })],
             ]))),
 
+        el("h3", { class: "detail-heading", text: "Payment review history" }),
+        (Array.isArray(data.paymentAudit) ? data.paymentAudit : []).length === 0
+          ? el("p", { class: "muted", text: "No payment review events recorded." })
+          : (data.paymentAudit || []).map((event) => el("div", { class: "detail-block" },
+            definitionList([
+              ["Event", event.eventType],
+              ["Provider", event.provider],
+              ["Outcome", event.outcome],
+              ["Recorded", event.createdAt ? formatDateTime(event.createdAt) : "—"],
+              ["Details", JSON.stringify(event.detail || {})],
+            ]))),
         // The spam panel sits ABOVE the history, and only when a flag is active: an
         // unflagged order shows no section at all rather than an empty one.
         // Evidence first: whether this is a returning customer or a possible duplicate
