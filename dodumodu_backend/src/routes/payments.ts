@@ -253,6 +253,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     payload: JSON.parse(rawBody) as Record<string, unknown>,
     signatureVersion: signature.signatureVersion ?? "unknown",
     processingStatus: "processing",
+    leaseUntil: new Date(Date.now() + 30_000),
   }).onConflictDoNothing().returning();
   if (!accepted) return c.json({ received: true, duplicate: true });
 
@@ -261,6 +262,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     if (!order) {
       await db.update(paymentWebhookEvents).set({
         processingStatus: "retry",
+        leaseUntil: null,
         lastErrorCode: "order_not_found",
         nextAttemptAt: new Date(Date.now() + 60_000),
       }).where(eq(paymentWebhookEvents.id, accepted.id));
@@ -282,6 +284,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
       await db.update(paymentWebhookEvents).set({
         processingStatus: "dead_letter",
+        leaseUntil: null,
         lastErrorCode: "provider_not_expected_for_order",
         processedAt: new Date(),
       }).where(eq(paymentWebhookEvents.id, accepted.id));
@@ -306,7 +309,7 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
           currencyMatches: verified.currency === order.currency, referenceMatches: verified.reference === order.reference },
       });
       await db.update(paymentWebhookEvents).set({
-        processingStatus: "dead_letter", lastErrorCode: "verification_mismatch",
+        processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "verification_mismatch",
         processedAt: new Date(),
       }).where(eq(paymentWebhookEvents.id, accepted.id));
       return c.json({ received: true, reviewRequired: true });
@@ -334,12 +337,13 @@ paymentsRoute.post("/paystack-webhook", async (c) => {
     }
 
     await db.update(paymentWebhookEvents).set({
-      processingStatus: "processed", processedAt: new Date(), lastErrorCode: null,
+      processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
     }).where(eq(paymentWebhookEvents.id, accepted.id));
     return c.json({ received: true });
   } catch (error) {
     await db.update(paymentWebhookEvents).set({
       processingStatus: "retry",
+      leaseUntil: null,
       attemptCount: 1,
       lastErrorCode: "processing_error",
       nextAttemptAt: new Date(Date.now() + 60_000),
@@ -404,6 +408,15 @@ paymentsRoute.get("/payment-status/:reference", async (c) => {
     : attempt?.status === "failed" || order.status === "failed" ? "failed" : "pending";
   return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
 });
+paymentsRoute.post("/process-webhook-inbox", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json(await processPaystackInboxBatch(db, c.env, 20));
+});
+
 // cron-job.org hits this every 5 minutes with a shared secret header — not a
 // public route, and not a Workers Cron Trigger (per the stack table in §1).
 paymentsRoute.post("/reconcile-pending", async (c) => {
