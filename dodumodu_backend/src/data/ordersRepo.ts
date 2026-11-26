@@ -228,7 +228,7 @@ export const ordersRepo = {
     await db.execute(sql`SELECT apply_payment_result(
       ${input.attemptId}, ${input.orderId}, ${input.provider}, ${input.reference},
       ${input.amountKobo}, ${input.currency}, ${input.target}, ${input.transactionId},
-      ${input.providerDomain}, ${input.source}
+      ${input.providerDomain}, ${input.source}, ${input.failureCode ?? null}
     )`);
     const order = await this.findById(db, input.orderId);
     return { applied: Boolean(order && order.status !== input.currentOrderStatus), order };
