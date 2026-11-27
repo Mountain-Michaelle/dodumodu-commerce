@@ -488,7 +488,7 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
+  const CONFIRMED = "Order saved. Continuing...";
 
   function navigateAfterOrder(result) {
     window.location.href = result.checkoutUrl || (result.paymentMethod === "pay_now"
@@ -575,7 +575,7 @@ export function initProductPage({ slug, productId }) {
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
-        navigateAfterOrder(result, payload);
+        navigateAfterOrder(result);
       }
       return;
     }
