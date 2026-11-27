@@ -9,7 +9,6 @@ ALTER TABLE payment_webhook_events ADD CONSTRAINT payment_webhook_events_provide
 -- Atomic payment result application for Neon HTTP. The order row is always
 -- locked before an attempt row, matching reserve_payment_attempt and avoiding
 -- lock-order inversion during a concurrent late-success/retry race.
-DROP FUNCTION IF EXISTS apply_payment_result(INTEGER, INTEGER, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION apply_payment_result(
   p_attempt_id INTEGER,
