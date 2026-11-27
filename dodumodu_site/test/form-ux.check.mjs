@@ -613,8 +613,8 @@ ok("perf: the preload declares the same srcset, so no image is downloaded twice"
    behavioural counterpart is test/order-success.smoke.mjs; these are the cheap
    ones that run without a build. */
 const successBlock = orchestrateSource.slice(orchestrateSource.indexOf("function finishOrder"));
-ok("order-success: the form is reset before the page navigates, not after",
-  /restForm\(\);\s*[\s\S]*?window\.location\.href/.test(successBlock));
+ok("order-success: the form is reset before payment/thank-you navigation, not after",
+  /restForm\(\);\s*[\s\S]*?navigateAfterOrder\(/.test(successBlock));
 ok("order-success: the reset clears the draft, not just the inputs",
   /clearDraft\(slug\)/.test(successBlock));
 ok("order-success: loading is turned off, so the spinner cannot outlive the order",
