@@ -45,7 +45,7 @@ async function boot({ mutate, respond } = {}) {
   // Test-only clock changes: the order form's 10 s wait for the check runs as 300 ms, and there is an idle slot a few ms after a request
   // (jsdom has no requestIdleCallback). Nothing else about timing is altered.
   const realSetTimeout = window.setTimeout.bind(window);
-  window.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 10000 ? 300 : ms, ...a);
+  window.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 10000 ? 300 : ms === 600 ? 40 : ms, ...a);
   window.requestIdleCallback = (fn) => realSetTimeout(() => fn({ didTimeout: false }), 5);
   window.cancelIdleCallback = (id) => window.clearTimeout(id);
   if (mutate) mutate(window, window.document);
@@ -66,9 +66,10 @@ function fill(doc) {
     el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
   };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
-  // leaving the phone field (or an autofill) raises `change`: the one event that starts the human check
-  doc.querySelector("[name='phone']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
-  set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
+  set("address", "12 Allen Avenue, Ikeja");
+  // First field selection (or a restored filled form) starts the human check.
+  doc.querySelector("[name='address']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
+  set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
 }
 const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
 
@@ -309,15 +310,15 @@ async function withCheck(opts = {}) {
   fill(t.doc);
   submit(t.doc); await sleep(60);
   assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
-  assert.equal(t.status(), "Securing order...");
+  assert.equal(t.status(), "Securing your details...");
   assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
-  assert.equal(t.button.disabled, true);
+  assert.equal(t.button.disabled, false, "the button stays live during the bounded check wait");
   assert.equal(t.button.dataset.loading, "true");
   submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
   await sleep(400);
   assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
-  assert.equal(t.posts[0].checkSignal, "none", "evidence: no challenge appeared and no token arrived");
+  assert.equal(t.posts[0].checkSignal, "slow", "evidence: Cloudflare script was still loading when the wait ended");
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
   assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
@@ -377,8 +378,8 @@ async function withCheck(opts = {}) {
   const t = await withCheck();
   fill(t.doc);
   await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
-  submit(t.doc); await sleep(20);
-  assert.equal(t.status(), "Securing order...");
+  submit(t.doc); await sleep(70);
+  assert.equal(t.status(), "Securing your details...");
   t.window.__cfgs.at(-1)["before-interactive-callback"](); await sleep(20);
   assert.match(t.status(), /^Please tick the box above within \d+s$/, "a light countdown, nothing else");
   assert.equal(t.doc.querySelector(".form-status").dataset.tone, "info");
@@ -428,6 +429,32 @@ async function withCheck(opts = {}) {
   assert.equal(t.posts.length, 1);
   assert.notEqual(t.posts[0].checkSignal, "failed_click");
   assert.equal(t.posts[0].checkSignal, "error");
+  t.window.close();
+}
+
+
+ // 4d. a prefilled saved draft starts the human check once without another input event
+{
+  const t = await boot({ mutate(w, d) {
+    d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
+    w.__cfgs = [];
+    w.turnstile = { execute() {}, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now(), customerName: "Chioma", phone: "08012345678", address: "12 Allen Avenue, Ikeja" }));
+  } });
+  await sleep(150);
+  assert.equal(typeof t.window.__turnstileLoaded, "function", "a restored draft requests Cloudflare automatically");
+  t.window.__turnstileLoaded(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "the widget is drawn once");
+  t.window.close();
+}
+{
+  const t = await boot({ mutate(w, d) {
+    d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
+    w.turnstile = { execute() {}, render() { return "w1"; }, remove() {}, reset() {} };
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() }));
+  } });
+  await sleep(150);
+  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "an empty draft does not start the check");
   t.window.close();
 }
 
