@@ -488,8 +488,6 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  const CONFIRMED = "Order saved. Continuing...";
-
   function navigateAfterOrder(result) {
     window.location.href = result.checkoutUrl || (result.paymentMethod === "pay_now"
       ? "/thank-you.html?reference=" + result.reference : "/thank-you.html");
@@ -571,7 +569,7 @@ export function initProductPage({ slug, productId }) {
         report("response", err, true);
         leaving = true;
         getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
-        say(ui.statusEl, CONFIRMED, "success");
+        say(ui.statusEl, "Order saved.", "success");
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
