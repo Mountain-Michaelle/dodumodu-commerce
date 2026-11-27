@@ -463,10 +463,10 @@ async function withCheck(opts = {}) {
 {
   const t = await withCheck();
   fill(t.doc);
-  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
   submit(t.doc); await sleep(450);
   assert.equal(t.posts.length, 1);
-  assert.equal(t.posts[0].checkSignal, "none", "no box and no token is recorded as none");
+  assert.equal(t.posts[0].checkSignal, "none", "the script is loaded but no box or token is recorded as none");
   t.window.close();
 }
 
