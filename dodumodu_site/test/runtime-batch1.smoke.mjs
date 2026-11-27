@@ -458,6 +458,51 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
+
+// 4b8. script loaded and widget ran, but no token or box appeared within the bounded wait
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "none", "no box and no token is recorded as none");
+  t.window.close();
+}
+
+// 4d2. a tokenless request rejected by the server gets a fresh Turnstile cycle on the next attempt
+{
+  let n = 0;
+  const t = await withCheck({ respond: () => (++n === 1
+    ? { ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) }
+    : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "slow");
+  const started = Date.now();
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 2);
+  assert.equal(t.posts[1].checkSignal, "slow", "the second attempt records its own fresh check");
+  assert.ok(Date.now() - started >= 250);
+  t.window.close();
+}
+
+// 4e. an already-issued token is sent immediately without displaying a waiting message
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.solve("tok-auto"); await sleep(30);
+  const seen = [];
+  new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true });
+  submit(t.doc); await sleep(700);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "auto");
+  assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), JSON.stringify(seen));
+  t.window.close();
+}
+
 // 4c. a token that arrives AFTER the order was accepted can never send anything
 {
   const t = await withCheck();
