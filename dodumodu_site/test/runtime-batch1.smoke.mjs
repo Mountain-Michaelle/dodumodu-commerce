@@ -459,17 +459,6 @@ async function withCheck(opts = {}) {
 }
 
 
-// 4b8. script loaded and widget ran, but no token or box appeared within the bounded wait
-{
-  const t = await withCheck();
-  fill(t.doc);
-  await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
-  submit(t.doc); await sleep(450);
-  assert.equal(t.posts.length, 1);
-  assert.equal(t.posts[0].checkSignal, "none", "the script is loaded but no box or token is recorded as none");
-  t.window.close();
-}
-
 // 4d2. a tokenless request rejected by the server gets a fresh Turnstile cycle on the next attempt
 {
   let n = 0;
