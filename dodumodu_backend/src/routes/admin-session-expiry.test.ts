@@ -81,6 +81,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     SITE_URL: "https://yoursite.com",
     MAX_ORDER_QUANTITY: "20",
     ALLOWED_ORIGINS: "https://yoursite.com",
+    OPAY_BASE_URL: "https://sandboxapi.opaycheckout.com",
     ADMIN_OPERATORS: "",
     ALLOW_TEST_IP: "",
     OTP_KEY: "",

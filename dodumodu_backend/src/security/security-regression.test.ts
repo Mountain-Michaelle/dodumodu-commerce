@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { app } from "../app";
 import { ADMIN_CONSOLE_ASSETS } from "../generated/adminPages";
-import { verifyPaystackWebhookSignature } from "../payments/paystack";
+import { opayClient } from "../external/opayClient";
 
 const kv = { get: async () => null, put: async () => {}, delete: async () => {} };
 const baseEnv = (over: Record<string, unknown> = {}) => ({
@@ -47,13 +47,11 @@ test("admin: CI bearer equal to the placeholder is refused", async () => {
 });
 
 for (const secret of ["", PLACEHOLDER]) {
-  test(`provider webhook: unusable signing secrets are rejected (${JSON.stringify(secret)})`, async () => {
-    const body = JSON.stringify({ event: "charge.success" });
-    const result = await verifyPaystackWebhookSignature(
-      body, `t=1800000000,v1=whk_abcd1234:${"a".repeat(128)}`, null,
-      secret, undefined, false, 1800000000,
-    );
-    assert.equal(result.valid, false);
+  test(`OPay webhook: signature made with a known key (${JSON.stringify(secret)}) is not valid`, async () => {
+    const body = JSON.stringify({ x: 1 });
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret || " "), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+    const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    assert.equal(await opayClient.verifyWebhookSignature({ OPAY_WEBHOOK_SECRET: secret } as never, body, sig), false);
   });
 }
 
@@ -68,6 +66,6 @@ test("wrangler.toml [vars] carries no placeholder secrets and a well-formed orig
   const vars = toml.split("[vars]")[1].split(/\n\[/)[0];
   const live = vars.split("\n").filter((l: string) => l.trim() && !l.trim().startsWith("#"));
   assert.deepEqual(live.filter((l: string) => /FILL-IN/i.test(l)), []);
-  assert.deepEqual(live.filter((l: string) => /^(PAYSTACK_(SECRET_KEY|WEBHOOK_SECRET)|DEPLOY_TRIGGER_SECRET|GITHUB_DEPLOY_TOKEN|RECONCILE_CRON_SECRET)\s*=/.test(l.trim())), []);
+  assert.deepEqual(live.filter((l: string) => /^(OPAY_(SECRET_KEY|WEBHOOK_SECRET|PUBLIC_KEY)|DEPLOY_TRIGGER_SECRET|GITHUB_DEPLOY_TOKEN|RECONCILE_CRON_SECRET)\s*=/.test(l.trim())), []);
   assert.deepEqual(live.filter((l: string) => /https:\/\/https:\/\//.test(l)), []);
 });

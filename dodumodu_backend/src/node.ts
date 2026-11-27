@@ -83,13 +83,7 @@ const env: Env = {
   SITE_URL: process.env.SITE_URL ?? "",
   MAX_ORDER_QUANTITY: process.env.MAX_ORDER_QUANTITY ?? "20",
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS ?? "",
-  PAYMENT_DEFAULT_PROVIDER: process.env.PAYMENT_DEFAULT_PROVIDER ?? "paystack",
-  PAYMENT_ENABLED_PROVIDERS: process.env.PAYMENT_ENABLED_PROVIDERS ?? "paystack",
-  PAYSTACK_SECRET_KEY: process.env.PAYSTACK_SECRET_KEY ?? "",
-  PAYSTACK_WEBHOOK_SECRET: process.env.PAYSTACK_WEBHOOK_SECRET ?? "",
-  PAYSTACK_EXPECTED_DOMAIN: process.env.PAYSTACK_EXPECTED_DOMAIN as "test" | "live" | undefined,
-  PAYSTACK_CALLBACK_URL: process.env.PAYSTACK_CALLBACK_URL ?? "",
-  PAYSTACK_ALLOW_LEGACY_SIGNATURE: process.env.PAYSTACK_ALLOW_LEGACY_SIGNATURE ?? "false",
+  OPAY_BASE_URL: process.env.OPAY_BASE_URL ?? "",
   ADMIN_OPERATORS: process.env.ADMIN_OPERATORS ?? "",
 
   // Abuse layer. Every one of these defaults to the SAFE value: shadow means
@@ -119,6 +113,10 @@ const env: Env = {
   SUPPORT_WHATSAPP_URL: process.env.SUPPORT_WHATSAPP_URL ?? "",
 
   DATABASE_URL: databaseUrl,
+  OPAY_PUBLIC_KEY: process.env.OPAY_PUBLIC_KEY ?? "",
+  OPAY_SECRET_KEY: process.env.OPAY_SECRET_KEY ?? "",
+  OPAY_MERCHANT_ID: process.env.OPAY_MERCHANT_ID ?? "",
+  OPAY_WEBHOOK_SECRET: process.env.OPAY_WEBHOOK_SECRET ?? "",
   TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY ?? "",
   RECONCILE_CRON_SECRET: process.env.RECONCILE_CRON_SECRET ?? "",
 
@@ -225,7 +223,7 @@ const server = serve({ fetch: fetchWithLocalIdentity, port }, (info) => {
     "",
   ];
   if (!env.ENVIRONMENT || env.ENVIRONMENT === "sandbox") {
-    lines.push("  Pay Now needs the configured payment provider sandbox credentials in .env; pay on delivery works offline.");
+    lines.push("  Pay Now needs OPay sandbox credentials in .env; pay on delivery works offline.");
   }
   if (!env.TURNSTILE_SECRET_KEY) {
     lines.push("  Turnstile is off locally (no secret set) — orders skip bot verification.");
