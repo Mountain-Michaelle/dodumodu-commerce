@@ -140,7 +140,7 @@ async function processRegisteredProviderInboxBatch(
         && verified.currency === attempt.currency
         && attempt.amountKobo === order.amount
         && attempt.currency === order.currency
-        && (providerId !== "paystack" || !env.PAYSTACK_EXPECTED_DOMAIN || verified.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
+        ;
       if (!matches) {
         await db.insert(paymentAuditEvents).values({
           orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
