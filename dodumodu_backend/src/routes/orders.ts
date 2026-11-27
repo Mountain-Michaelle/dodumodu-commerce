@@ -163,7 +163,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   }
 
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
-  // Product lookup and spam-hold decision are independent. Start both together, then handle their results in the original order.
+  // Two independent reads (the product, and the spam-hold decision) go out together instead of one after the other. The hold
+  // decision's outcome, including a thrown domain error, is kept as a value and handled below exactly where it always was.
   const productRead = productsRepo.findById(db, parsed.data.productId).catch(() => null);
   const holdRead = isReplay ? null : decideHold(db, c.env, parsed.data, reqMeta).then(
     (value) => ({ ok: true as const, value }),
@@ -249,7 +250,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       clientKind: c.get("clientKind") ?? null,
       botCheck,
       riskFlags: creationFlags,
-      // The order is already durable; status history, auto-assignment and admin notification must not delay checkout.
+      // Status history, auto-assign and the admin notification follow the stored order; none of them is part of the answer.
       defer: (work) => runInBackground(c, work, "order_bookkeeping_failed"),
     });
     created = true;

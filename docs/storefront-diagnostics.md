@@ -80,7 +80,7 @@ What the pasted log shows: repeated challenge-frame runs and errors on a phone t
 ## Human check: lifecycle (Nov 24 2026, replaces the earlier scheduling/staging/restart notes)
 
 1. Page load, scroll, view: nothing. No request, timer, observer or listener but four passive form listeners.
-2. The customer leaves the PHONE field holding at least 8 digits (a `change` event, which an autofill also raises): `api.js?render=explicit&onload=__turnstileLoaded` is appended at once (no delay, normal priority) - exactly once. Focus, typing and other fields load nothing. If nothing started it (no phone change), Place order starts it. `turnstile.ready()` is not used.
+2. The FIRST selection in the form (focusing or changing any field), OR the form arriving already filled (saved draft, browser restore, autofill: no event fires, so `syncTurnstile` looks at the values once after the draft is restored and on `pageshow`): `api.js?render=explicit&onload=__turnstileLoaded` is appended at once (no delay, normal priority) - exactly once. Focus, typing and other fields load nothing. If nothing started it (no phone change), Place order starts it. `turnstile.ready()` is not used.
 3. When the script reports loaded, at the first pause in typing AND an idle slot (`requestIdleCallback`, 500 ms timeout; a 500 ms timer where it does not exist; no idle wait while a Place order is holding) the widget is rendered with `execution:"execute"` (frame loads, challenge does not run) if the form is incomplete, or running if it is already valid. At the next pause with a valid form it is executed once on the same widget. This staging is an UNMEASURED bet (rendering an iframe is not free on a low-memory phone); the trace separates the stages.
 4. Token: stored in the form; the widget is removed right after Cloudflare's callback returns (after 1.5 s if a box was shown). A fresh token (under 4.5 min) is reused and sent with the order; an expired/spent one never is. A new cycle starts only at the next interaction when a new token is needed. A customer holding a fresh token never gets another widget, so never a challenge.
 5. Errors go through ONE table, `classifyTurnstileError()`: config 110100/110110/110200/400020/400021/400070 (never retried), clock 200100 (never retried), transient 110600/110620/200500/300xxx/600xxx and unknown codes (Cloudflare's `retry:"auto"` retries; we never reset/rebuild a progressing challenge). Bounds: 6 errors per cycle, 4 widgets per visit, 6 script requests per visit. After a bounded failure the customer's next interaction may start one fresh cycle. The customer is told nothing: the order does not depend on it. When Cloudflare needs a tap its own box is shown normally and never reset.
@@ -123,8 +123,12 @@ risk flag (allowlist; unknown values are ignored and never reject an order; only
 | stalled | check_stalled | the customer interacted but no token arrived in time |
 | failed_click | check_failed_click | the customer interacted and Cloudflare then reported a failure (no reload, no retry) |
 | none | check_none | no box and no token within the 10 s wait: stays unverified |
+| slow | check_slow | the script was still downloading when the 10 s wait ended (slow network) |
 | script | check_script | Cloudflare's script could not load |
 | error | check_error | Cloudflare reported an error and nothing else explains it |
+
+When the wait is over with no token, the widget, its timers and its listeners are removed before the request goes out (`abandonCheck`). The
+words "Securing your details..." appear only if the token is not instant (after 600 ms); a token that is already there goes straight to the order.
 
 Timing: Place order waits up to 10 s for the check. If the box appears (before or during that wait) a fresh 10 s window starts with a
 one-second countdown ("Please tick the box above within Ns"). Then the order is sent regardless. A failed click shows

@@ -542,7 +542,7 @@ ok("checkout: a late token can never send another order (the thank-you navigatio
 const turnstileSource = readFileSync(new URL("../shared/scripts/turnstile.js", import.meta.url), "utf8");
 const turnstileCode = turnstileSource.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 const armBody = turnstileCode.slice(turnstileCode.indexOf("export function armTurnstile"), turnstileCode.indexOf("export function resetTurnstile"));
-ok("turnstile: the first field selection or a prefilled form starts the check (no observer, scroll, pointer, anchor or load timer)",
+ok("turnstile: nothing but the FIRST selection in the form (focus or change on a field), a form that arrives already filled, or Place order can start it (no observer, scroll, pointer, anchor or load timer)",
   !/IntersectionObserver/.test(turnstileCode) && !/["']scroll["']/.test(armBody) && !/pointerdown|requestIdleCallback|setTimeout|preconnect|onAnchor/.test(armBody)
     && /e\.type === "focusin" \|\| e\.type === "change"/.test(armBody) && /first-selection/.test(armBody) && /export function syncTurnstile/.test(turnstileCode) && (armBody.match(/\barm\(\);/g) || []).length === 1);
 ok("turnstile: api.js is appended at once (no delay) when started, and loaded the documented way (onload=, not ready()); only the widget draw waits for an idle slot",

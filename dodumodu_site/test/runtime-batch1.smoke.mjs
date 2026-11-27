@@ -67,7 +67,7 @@ function fill(doc) {
   };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja");
-  // First field selection (or a restored filled form) starts the human check.
+  // leaving the address field (or an autofill) raises `change`: the one event that starts the human check
   doc.querySelector("[name='address']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
   set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
 }
@@ -295,7 +295,7 @@ async function withCheck(opts = {}) {
   assert.equal(t.posts.length, 1, "Pay Now posts immediately without waiting for the challenge");
   assert.equal(t.posts[0].paymentMethod, "pay_now");
   assert.equal(t.posts[0].turnstileToken, "", "no fresh token means no wait and no token");
-  assert.equal(t.posts[0].checkSignal, "none");
+  assert.equal(t.posts[0].checkSignal, "slow", "script still loading at tap time: main's evidence taxonomy");
   const order = t.last();
   assert.ok(order?.reference, "the saved order remains available for the callback");
   assert.ok(t.navigations.length > 0, "the browser starts navigation to hosted checkout");
@@ -308,17 +308,20 @@ async function withCheck(opts = {}) {
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(60);
+  submit(t.doc); await sleep(5);
+  assert.equal(t.button.dataset.loading, "true", "the tap is acknowledged at once (loading state)");
+  assert.equal(t.status(), "Placing your order...", "the existing instant words stay; the waiting words only replace them if the token is not instant");
+  await sleep(60);
   assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
   assert.equal(t.status(), "Securing your details...");
   assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
-  assert.equal(t.button.disabled, false, "the button stays live during the bounded check wait");
+  assert.equal(t.button.disabled, false, "the human check never disables Place order: it stays live while the check is waited for");
   assert.equal(t.button.dataset.loading, "true");
   submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
   await sleep(400);
   assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
-  assert.equal(t.posts[0].checkSignal, "slow", "evidence: Cloudflare script was still loading when the wait ended");
+  assert.equal(t.posts[0].checkSignal, "slow", "evidence: Cloudflare's script never finished loading (a slow network), so no challenge could appear");
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
   assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
@@ -388,6 +391,7 @@ async function withCheck(opts = {}) {
   assert.equal(t.posts.length, 1, "countdown over: the order is submitted");
   assert.equal(t.posts[0].turnstileToken, "");
   assert.equal(t.posts[0].checkSignal, "refused", "evidence: challenge shown, not completed");
+  assert.ok(t.window.__removed >= 1, "out of time: the widget is removed before the order goes out");
   assert.ok(t.last()?.reference, "straight to the thank-you page");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false");
   t.window.close();
@@ -432,8 +436,8 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-
- // 4d. a prefilled saved draft starts the human check once without another input event
+// 4d. the form arrives already filled (a saved draft; the same for browser restore / autofill): no event, so the page looks
+// at the values and starts the check once
 {
   const t = await boot({ mutate(w, d) {
     d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
@@ -442,53 +446,57 @@ async function withCheck(opts = {}) {
     w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now(), customerName: "Chioma", phone: "08012345678", address: "12 Allen Avenue, Ikeja" }));
   } });
   await sleep(150);
-  assert.equal(typeof t.window.__turnstileLoaded, "function", "a restored draft requests Cloudflare automatically");
+  assert.equal(typeof t.window.__turnstileLoaded, "function", "a restored draft with an address requested Cloudflare's script by itself");
   t.window.__turnstileLoaded(); await sleep(60);
-  assert.equal(t.window.__cfgs.length, 1, "the widget is drawn once");
+  assert.equal(t.window.__cfgs.length, 1, "and the widget is drawn exactly once");
   t.window.close();
 }
 {
-  const t = await boot({ mutate(w, d) {
-    d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
-    w.turnstile = { execute() {}, render() { return "w1"; }, remove() {}, reset() {} };
-    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() }));
-  } });
+  const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; w.turnstile = { execute() {}, render() { return "w1"; }, remove() {}, reset() {} };
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() })); } });
   await sleep(150);
-  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "an empty draft does not start the check");
+  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "nothing restored (an empty draft) starts nothing");
   t.window.close();
 }
 
+// 4b8. the script loaded and the widget ran, but no token and no box came within the wait: "none"
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "none", "evidence: nothing was shown and nothing was issued");
+  t.window.close();
+}
 
-// 4d2. a tokenless request rejected by the server gets a fresh Turnstile cycle on the next attempt
+// 4d2. a tokenless order that ran out of time is rejected: the next tap gets a FRESH check (not a dead one that mislabels the evidence)
 {
   let n = 0;
-  const t = await withCheck({ respond: () => (++n === 1
-    ? { ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) }
-    : { ok: true, status: 200, json: async () => OK }) });
+  const t = await withCheck({ respond: () => (++n === 1 ? { ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) } : { ok: true, status: 200, json: async () => OK }) });
   fill(t.doc);
   submit(t.doc); await sleep(450);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].checkSignal, "slow");
-  const started = Date.now();
+  const t1 = Date.now();
   submit(t.doc); await sleep(450);
-  assert.equal(t.posts.length, 2);
-  assert.equal(t.posts[1].checkSignal, "slow", "the second attempt records its own fresh check");
-  assert.ok(Date.now() - started >= 250);
+  assert.equal(t.posts.length, 2, "the corrected order is sent");
+  assert.equal(t.posts[1].checkSignal, "slow", "evidence of the second attempt is what really happened, not an error left over from the first");
+  assert.ok(Date.now() - t1 >= 250, "and it waited for a fresh check like any first tap");
   t.window.close();
 }
 
-// 4e. an already-issued token is sent immediately without displaying a waiting message
+// 4e. a token that was issued on its own goes straight to the order: no waiting words at any point
 {
   const t = await withCheck();
   fill(t.doc);
   await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
   t.solve("tok-auto"); await sleep(30);
-  const seen = [];
-  new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true });
+  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true });
   submit(t.doc); await sleep(700);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].checkSignal, "auto");
-  assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), JSON.stringify(seen));
+  assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), `no waiting message: ${JSON.stringify(seen)}`);
   t.window.close();
 }
 

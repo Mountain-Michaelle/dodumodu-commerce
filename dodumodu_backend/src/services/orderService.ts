@@ -131,7 +131,12 @@ export const orderService = {
       botCheck?: string | null;
       /** Evidence tags known at creation (e.g. check_auto). Stored with the order in the same insert. */
       riskFlags?: string[];
-      /** Public route may defer non-critical bookkeeping until after the order response. */
+      /**
+       * When given (the public order route), the bookkeeping that follows the insert (status history, auto-assign, the admin
+       * notification) is handed to it instead of being awaited, so the customer's response does not wait for three more
+       * database round trips. It runs in the same order, and each step still logs and swallows its own failure. Absent
+       * (admin console, scripts, tests), or with ASSIGNMENT_MODE_ENABLED on: everything runs inline exactly as before.
+       */
       defer?: (work: () => Promise<void>) => void;
     } = {},
   ): Promise<{ order: OrderRow; checkoutUrl?: string }> {
@@ -173,9 +178,11 @@ export const orderService = {
     // authority. A duplicate retry returns above this point on purpose — the
     // first successfully created order stands even if the rules have since
     // changed (§8.7: an order never gets re-judged after the fact).
-    // COD rules and discount tiers are independent reads. Fetch them together without changing validation or pricing order.
+    // The two reads below do not depend on each other, so they are in flight together (one round trip of waiting, not two). If
+    // COD is refused the tier read was simply not needed; nothing is written either way.
     const [rules, tiers] = await Promise.all([
       input.paymentMethod === "cod" ? paymentRulesRepo.get(db) : null,
+      // A package carries its own discount, so only a product WITHOUT packages needs the tier table (its own tiers, or the global ones).
       selection.lines ? [] : discountTiersRepo.findActive(db, product.id),
     ]);
     if (input.paymentMethod === "cod" && rules) {
@@ -190,6 +197,7 @@ export const orderService = {
     }
 
     // NEVER read subtotal/discountPercent/discountAmount/amount from the request. Ever. §8.1.
+
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
@@ -266,9 +274,12 @@ export const orderService = {
       throw err;
     }
 
-    // These bookkeeping tasks cannot change the already-persisted order or its checkout URL.
-    // The public route can schedule them after the response; admin and script callers remain inline.
+    // The order row already exists. None of the three steps below changes what the customer is told, and each already logs and
+    // swallows its own failure, so on the public route they run after the response (see options.defer) and inline everywhere else.
     const bookkeeping = async (): Promise<void> => {
+      // A failed history write must not turn a placed order
+      // into a 500 (the customer would retry and be answered with the same order anyway,
+      // but would first be told it failed): log it for repair and carry on.
       try {
         await ordersRepo.writeStatusHistory(db, order.id, null, order.status, options.createdBy ? `admin:${options.createdBy}` : "system");
       } catch (err) {
@@ -303,6 +314,8 @@ export const orderService = {
         }));
       }
     };
+    // Auto-assign (a switch that is OFF by default) writes its own history and makes the order visible as "assigned" at once, and its
+    // history row must come after the creation row: with it ON everything stays inline and in order, exactly as before.
     if (options.defer && env.ASSIGNMENT_MODE_ENABLED !== "true") options.defer(bookkeeping);
     else await bookkeeping();
     if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {

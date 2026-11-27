@@ -145,7 +145,7 @@ export function initProductPage({ slug, productId }) {
     refreshPaymentOptions();
   }
 
-  // The anti-spam check is armed here but does NOTHING until the customer first types in or changes a field of this form
+  // The anti-spam check is armed here but does NOTHING until the customer first selects a field of this form (or the form arrives filled)
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle. The order never waits for it.
   optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
     maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: pricing.packageOptions.length >= 2,
@@ -423,7 +423,8 @@ export function initProductPage({ slug, productId }) {
       }
     }
 
-    // Keep the button live while the COD check is awaited; `busy` still prevents duplicate submissions.
+    // NOT disabled yet: while the human check is still being waited for the button stays live (a second tap is ignored by `busy`).
+    // It is disabled only once the order request itself is on its way.
     submitButton.dataset.loading = "true";
     retryBanner.dataset.visible = "false";
     say(statusEl, "Placing your order...", "loading");
@@ -448,11 +449,13 @@ export function initProductPage({ slug, productId }) {
       const payload = collectOrderPayload(form, productId);
       payload.turnstileToken = freshToken();
       payload.checkSignal = checkSignal(); // what really happened with the check, for the evidence tab (a note; the server never trusts it)
-      if (!payload.turnstileToken) abandonCheck();
+      if (!payload.turnstileToken) abandonCheck(); // out of time: the widget and its timers go before the request, nothing competes with it
       lastAttemptPayload = payload;
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
-      submitButton.disabled = true; // disable only when the order request is on its way
+      submitButton.disabled = true; // the order is on its way
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+      // Sent without a token and the order did not go through: the check was taken away (abandonCheck), so the next tap starts a fresh one
+      // instead of finding it dead and recording a false "error". (A held token is left alone: it may still be valid for the next try.)
       if (!payload.turnstileToken && !leaving) resetTurnstile();
     });
   });

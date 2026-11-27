@@ -37,14 +37,25 @@ export async function decideHold(db: Db, env: Env, input: OrderInput, meta: Requ
     const cfg = spamConfigFrom(raw(env));
     if (cfg.action === "off") return { hold: false };
 
+    const phoneNorm = normalizePhone(input.phone);
+    // The phone facts do not depend on the held-retry lookup, so both reads go out together. The facts' outcome is kept as a value
+    // (never left unhandled) and only looked at where it was always needed.
+    const factsRead = phoneNorm
+      ? repo.phoneFacts(db, cfg, { phoneNorm, customerName: input.customerName, address: input.address }).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+      : null;
+
     // A retry of an order that was already held is answered the same way and never counted twice.
     const existing = await repo.findHeldByKey(db, input.idempotencyKey);
     if (existing) return { hold: true, held: existing, retry: true, view: await orderService.previewOrder(db, env, input) };
 
-    const phoneNorm = normalizePhone(input.phone);
-    if (!phoneNorm) return { hold: false };                       // cannot identify the customer: never judge them
+    if (!phoneNorm || !factsRead) return { hold: false };         // cannot identify the customer: never judge them
 
-    const facts = await repo.phoneFacts(db, cfg, { phoneNorm, customerName: input.customerName, address: input.address });
+    const factsOutcome = await factsRead;
+    if (!factsOutcome.ok) throw factsOutcome.error;
+    const facts = factsOutcome.value;
     const verdict = decideSpam(facts, cfg);
     if (!verdict.spam) return { hold: false };
 
