@@ -58,7 +58,6 @@ before(async () => {
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
-    else if (u === "/mock-paystack-checkout") res.writeHead(200, { "content-type": "text/html" }).end("<h1>PAYSTACK CHECKOUT</h1>");
     else res.writeHead(404).end();
   }).listen(0);
   base = `http://localhost:${server.address().port}`;
@@ -93,6 +92,7 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
     : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
   await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? (orderBody || { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 }) : (orderBody || { error: "Busy" })) }); });
+  await page.route("https://checkout.paystack.com/mock-session", (rt) => rt.fulfill({ contentType: "text/html", body: "<h1>PAYSTACK CHECKOUT</h1>" }));
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
   if (tweak) await tweak(page);
   await page.goto(`${base}/serum-two`);
@@ -252,12 +252,12 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
 });
 
 test("Pay Now: an early tap submits immediately without waiting for a still-running Turnstile challenge", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 4000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: `${base}/mock-paystack-checkout` } });
+  const { ctx, page, log } = await open({ cfDelay: 4000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
   assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
   await page.click("button[type=submit]");
-  await page.waitForURL("**/mock-paystack-checkout", { timeout: 3000 });
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
   const took = Date.now() - t0;
   assert.ok(took < 2500, `Pay Now was not blocked on Turnstile (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
@@ -267,12 +267,12 @@ test("Pay Now: an early tap submits immediately without waiting for a still-runn
 });
 
 test("Pay Now: a challenge that finishes later never causes a second order submission", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 16000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: `${base}/mock-paystack-checkout` } });
+  const { ctx, page, log } = await open({ cfDelay: 16000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
   assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
   await page.click("button[type=submit]");
-  await page.waitForURL("**/mock-paystack-checkout", { timeout: 3000 });
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
   const took = Date.now() - t0;
   assert.ok(took < 2500, `Pay Now proceeded immediately (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
