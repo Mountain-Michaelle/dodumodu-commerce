@@ -139,8 +139,7 @@ async function processRegisteredProviderInboxBatch(
         && verified.amountKobo === attempt.amountKobo
         && verified.currency === attempt.currency
         && attempt.amountKobo === order.amount
-        && attempt.currency === order.currency
-        ;
+        && attempt.currency === order.currency;
       if (!matches) {
         await db.insert(paymentAuditEvents).values({
           orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
