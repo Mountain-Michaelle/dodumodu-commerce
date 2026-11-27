@@ -175,17 +175,18 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 0.12s, opacity 0.15s;
+  transition: transform 0.12s;
 }
 
 .submit-button:active:not(:disabled) { transform: scale(0.99); }
 .submit-button:focus-visible { outline: 3px solid rgba(207, 127, 0, 0.4); }
 
+/* Loading / in flight: the look is unchanged (no colour change), only the cursor says "not now". The human check never disables the button. */
+.submit-button[data-loading=true] { cursor: not-allowed; } /* set for the whole wait and the request; disabled never happens without it */
 .submit-button:disabled {
   background: linear-gradient(135deg, var(--color-primary), var(--color-primary-dark));
   color: #fff;
   opacity: 0.7;
-  cursor: progress;
 }
 
 /* Spinner while the order is in flight — data-loading is set by the page
