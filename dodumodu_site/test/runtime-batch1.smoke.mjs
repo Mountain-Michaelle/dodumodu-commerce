@@ -284,7 +284,8 @@ async function withCheck(opts = {}) {
     }),
   });
   fill(t.doc);
-  t.doc.querySelector('[name="paymentMethod"][value="pay_now"]').checked = true;
+  t.doc.getElementById("order-form").elements["paymentMethod"].value = "pay_now";
+  assert.equal(t.doc.getElementById("order-form").elements["paymentMethod"].value, "pay_now");
   submit(t.doc);
   await sleep(80);
   assert.equal(t.posts.length, 1, "Pay Now posts immediately without waiting for the challenge");
