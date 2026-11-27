@@ -250,36 +250,35 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("early tap: Place order holds for the check (up to 10 s), says so, then sends the order WITH the token", async () => {
+test("Pay Now: an early tap submits immediately without waiting for a still-running Turnstile challenge", async () => {
   const { ctx, page, log } = await open({ cfDelay: 4000 });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
-  await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing order...", null, { timeout: 3000 });
-  assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
-  assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
-  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 3000 });
   const took = Date.now() - t0;
-  assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);
+  assert.ok(took < 2500, `Pay Now was not blocked on Turnstile (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
-  assert.match(log.posts[0].turnstileToken, /^tok-/, "carrying the token");
-  assert.equal(log.orders.size, 1);
+  assert.equal(log.posts[0].turnstileToken, "", "a token that is not ready is not awaited");
+  assert.equal(log.orders.size, 1, "one order is recorded");
   await ctx.close();
 });
 
-test("early tap, check slower than 10 s: the order is sent without a token at the bound, thanked on acceptance, and a late token sends nothing", async () => {
+test("Pay Now: a challenge that finishes later never causes a second order submission", async () => {
   const { ctx, page, log } = await open({ cfDelay: 16000 });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 14000 });
+  await page.waitForURL("**/thank-you.html", { timeout: 3000 });
   const took = Date.now() - t0;
-  assert.ok(took >= 9500 && took < 13500, `sent at the 10 s bound (${took} ms)`);
+  assert.ok(took < 2500, `Pay Now proceeded immediately (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
-  assert.equal(log.posts[0].turnstileToken, "", "without a token (the server classifies it)");
+  assert.equal(log.posts[0].turnstileToken, "", "no waiting for the challenge");
   assert.equal(log.orders.size, 1, "the server holds one order");
   await page.waitForTimeout(500);
-  assert.equal(log.posts.length, 1, "nothing else is ever sent");
+  assert.equal(log.posts.length, 1, "late token does not resubmit the order");
   await ctx.close();
 });
 
