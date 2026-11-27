@@ -490,28 +490,18 @@ export function initProductPage({ slug, productId }) {
 
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
-  function isTrustedPaystackCheckout(value) {
-    try {
-      const url = new URL(value);
-      return url.protocol === "https:" &&
-        (url.hostname === "paystack.com" || url.hostname.endsWith(".paystack.com"));
-    } catch {
-      return false;
-    }
-  }
-
-  /** Send Pay Now straight to hosted checkout; COD and unresolved initialization use the status page. */
+  /** Send Pay Now to hosted checkout; otherwise show the order/payment status page. */
   function navigateAfterOrder(result, payload) {
-    const paymentMethod = result.paymentMethod || payload?.paymentMethod;
-    if (paymentMethod === "pay_now" && result.checkoutUrl && isTrustedPaystackCheckout(result.checkoutUrl)) {
-      window.location.href = result.checkoutUrl;
-      return;
+    const payNow = (result.paymentMethod || payload?.paymentMethod) === "pay_now";
+    let destination = "/thank-you.html";
+    if (payNow && result.reference) destination += "?reference=" + encodeURIComponent(result.reference);
+    if (payNow && result.checkoutUrl) {
+      try {
+        const checkout = new URL(result.checkoutUrl);
+        if (checkout.protocol === "https:" && checkout.hostname === "checkout.paystack.com") destination = result.checkoutUrl;
+      } catch { /* an invalid provider URL must never become an open redirect */ }
     }
-    if (paymentMethod === "pay_now" && result.reference) {
-      window.location.href = "/thank-you.html?reference=" + encodeURIComponent(result.reference);
-      return;
-    }
-    window.location.href = "/thank-you.html";
+    window.location.href = destination;
   }
 
   /** The order is already recorded; never send it again during response handling. */
