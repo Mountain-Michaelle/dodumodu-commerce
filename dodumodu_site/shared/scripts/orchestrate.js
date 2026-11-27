@@ -489,8 +489,7 @@ export function initProductPage({ slug, productId }) {
   owned = true;
 
   function navigateAfterOrder(result) {
-    window.location.href = result.checkoutUrl || (result.paymentMethod === "pay_now"
-      ? "/thank-you.html?reference=" + result.reference : "/thank-you.html");
+    window.location.href = result.checkoutUrl || "/thank-you.html";
   }
 
   /** The order is already recorded; never send it again during response handling. */
