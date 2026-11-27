@@ -284,6 +284,9 @@ async function withCheck(opts = {}) {
     }),
   });
   fill(t.doc);
+  const email = t.doc.querySelector('[name="customerEmail"]');
+  email.value = "chioma@example.com";
+  email.dispatchEvent(new t.window.Event("input", { bubbles: true }));
   t.doc.getElementById("order-form").elements["paymentMethod"].value = "pay_now";
   assert.equal(t.doc.getElementById("order-form").elements["paymentMethod"].value, "pay_now");
   submit(t.doc);
