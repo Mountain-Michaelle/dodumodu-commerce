@@ -8,7 +8,7 @@
 // The rules it enforces, in order of how much damage breaking them would do:
 //
 //  1. MONEY FIRST. Purchase is only ever built for a payment the business has
-//     actually secured: a prepaid order already `paid` by the OPay webhook, or a
+//     actually secured: a prepaid order already `paid` by a verified provider event, or a
 //     pay-on-delivery order with a recorded collection. There is deliberately no
 //     code path that builds a purchase from an unpaid order, because a purchase
 //     the customer never made cannot be unsent — the platform will have trained
