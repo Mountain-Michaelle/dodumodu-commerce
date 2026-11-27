@@ -286,7 +286,7 @@ async function withCheck(opts = {}) {
   assert.ok(order?.reference, "the saved order remains available for the callback");
   assert.ok(t.navigations.length > 0, "the browser starts navigation to hosted checkout");
   const source = readFileSync(new URL("../shared/scripts/orchestrate.js", import.meta.url), "utf8");
-  assert.match(source, /destination\s*=\s*result\.checkoutUrl/, "Pay Now uses the backend-provided checkout URL directly");
+  assert.match(source, /window\.location\.href = payNow[\s\S]*?result\.checkoutUrl/, "Pay Now uses the backend-provided checkout URL directly");
   t.window.close();
 }
 
