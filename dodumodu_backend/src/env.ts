@@ -102,22 +102,14 @@ export type Env = {
   MAX_ORDER_QUANTITY: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
-  /** Active provider is deliberately opt-in; absent configuration preserves legacy OPay behaviour. */
+  /** Provider selected for new checkout attempts. */
   PAYMENT_DEFAULT_PROVIDER?: string;
-  /** Comma-separated provider IDs allowed for new checkout attempts. */
   PAYMENT_ENABLED_PROVIDERS?: string;
-  /** Paystack API secret; server-only Worker secret. */
   PAYSTACK_SECRET_KEY?: string;
-  /** Current Paystack webhook signing secret (whsec_...). */
   PAYSTACK_WEBHOOK_SECRET?: string;
-  /** Expected Paystack verification domain, preventing test/live environment confusion. */
   PAYSTACK_EXPECTED_DOMAIN?: "test" | "live";
-  /** Optional trusted callback URL configured on the server, never supplied by the browser. */
   PAYSTACK_CALLBACK_URL?: string;
-  /** Deprecated X-Paystack-Signature compatibility; enable only during a controlled migration. */
   PAYSTACK_ALLOW_LEGACY_SIGNATURE?: string;
-  /** OPay API root, e.g. the sandbox or production host. */
-  OPAY_BASE_URL: string;
   /**
    * Optional comma-separated operator allowlist. Empty means "anyone Cloudflare
    * Access vouched for", which is correct while Access admits only the owner.
@@ -157,10 +149,6 @@ export type Env = {
 
   // secrets (wrangler secret put / .env)
   DATABASE_URL: string;
-  OPAY_PUBLIC_KEY: string;
-  OPAY_SECRET_KEY: string;
-  OPAY_MERCHANT_ID: string;
-  OPAY_WEBHOOK_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   /** The PUBLIC Turnstile site key. Applied to every storefront page at request time (see services/turnstileInjection.ts). */
   TURNSTILE_SITE_KEY?: string;
