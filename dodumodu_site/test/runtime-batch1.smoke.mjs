@@ -212,7 +212,7 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
   assert.equal(key, t.posts[0].idempotencyKey, "the same key is kept, so a second tap can only ever be the SAME order");
   assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "thank-you still gets the server's answer");
-  assert.match(t.doc.querySelector(".form-status").textContent, /received your order|have your order/i);
+  assert.match(t.doc.querySelector(".form-status").textContent, /order saved/i);
   assert.ok(t.warnings.some((w) => /critical response: reset boom/.test(w)));
   t.window.close();
 }
