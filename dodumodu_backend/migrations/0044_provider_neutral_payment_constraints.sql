@@ -67,8 +67,7 @@ BEGIN
     RAISE EXCEPTION 'payment attempt required';
   END IF;
 
-  IF p_attempt_id IS NOT NULL THEN
-    IF p_target = 'paid' THEN
+  IF p_target = 'paid' THEN
       IF v_order_status NOT IN ('awaiting_payment', 'failed') AND v_attempt_status NOT IN ('succeeded', 'overpaid') THEN
         v_attempt_status := 'overpaid';
         v_duplicate_success := TRUE;
@@ -110,7 +109,6 @@ BEGIN
             updated_at = now()
         WHERE id = p_attempt_id;
     END;
-  END IF;
 
   IF p_target = 'paid' AND v_order_status IN ('awaiting_payment', 'failed') THEN
     UPDATE orders SET status = 'paid', updated_at = now() WHERE id = p_order_id;
@@ -118,7 +116,7 @@ BEGIN
       VALUES (p_order_id, v_order_status, 'paid', p_source, 'Provider-verified payment success');
     v_order_status := 'paid';
   ELSIF p_target = 'failed' AND v_order_status = 'awaiting_payment'
-    AND (p_attempt_id IS NULL OR v_attempt.status <> 'succeeded') THEN
+    AND v_attempt.status <> 'succeeded' THEN
     UPDATE orders SET status = 'failed', updated_at = now() WHERE id = p_order_id;
     INSERT INTO order_status_history(order_id, old_status, new_status, changed_by, reason)
       VALUES (p_order_id, v_order_status, 'failed', p_source, 'Provider-verified payment failure');
@@ -141,7 +139,7 @@ BEGIN
 
   IF (p_target = 'paid' AND v_order_status IN ('paid', 'delivered'))
     OR (p_target = 'failed' AND v_order_status = 'failed'
-      AND (p_attempt_id IS NULL OR v_attempt_status NOT IN ('succeeded', 'overpaid', 'cancelled'))) THEN
+      AND v_attempt_status NOT IN ('succeeded', 'overpaid', 'cancelled')) THEN
     INSERT INTO payment_outbox(event_key, event_type, payload)
       SELECT
         'payment:' || id::text || ':' || p_target,
