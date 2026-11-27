@@ -131,6 +131,13 @@ export const orderService = {
       botCheck?: string | null;
       /** Evidence tags known at creation (e.g. check_auto). Stored with the order in the same insert. */
       riskFlags?: string[];
+      /**
+       * When given (the public order route), the bookkeeping that follows the insert (status history, auto-assign, the admin
+       * notification) is handed to it instead of being awaited, so the customer's response does not wait for three more
+       * database round trips. It runs in the same order, and each step still logs and swallows its own failure. Absent
+       * (admin console, scripts, tests), or with ASSIGNMENT_MODE_ENABLED on: everything runs inline exactly as before.
+       */
+      defer?: (work: () => Promise<void>) => void;
     } = {},
   ): Promise<{ order: OrderRow; checkoutUrl?: string }> {
     // Fast path for an obvious retry. This is an optimization, NOT the protection —
@@ -171,8 +178,14 @@ export const orderService = {
     // authority. A duplicate retry returns above this point on purpose — the
     // first successfully created order stands even if the rules have since
     // changed (§8.7: an order never gets re-judged after the fact).
-    if (input.paymentMethod === "cod") {
-      const rules = await paymentRulesRepo.get(db);
+    // The two reads below do not depend on each other, so they are in flight together (one round trip of waiting, not two). If
+    // COD is refused the tier read was simply not needed; nothing is written either way.
+    const [rules, tiers] = await Promise.all([
+      input.paymentMethod === "cod" ? paymentRulesRepo.get(db) : null,
+      // A package carries its own discount, so only a product WITHOUT packages needs the tier table (its own tiers, or the global ones).
+      selection.lines ? [] : discountTiersRepo.findActive(db, product.id),
+    ]);
+    if (input.paymentMethod === "cod" && rules) {
       const decision = codPolicyService.decideCod(input.state, selection.units, rules);
       if (!decision.allowed) {
         console.log(JSON.stringify({
@@ -185,9 +198,6 @@ export const orderService = {
 
     // NEVER read subtotal/discountPercent/discountAmount/amount from the request. Ever. §8.1.
 
-    // One tier lookup, for THIS product: its own tiers, or the global ones when it has none.
-    // A package carries its own discount, so only a product WITHOUT packages needs the tier table (one lookup, for that product).
-    const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
@@ -270,42 +280,50 @@ export const orderService = {
       throw err;
     }
 
-    // The order row already exists. A failed history write must not turn a placed order
-    // into a 500 (the customer would retry and be answered with the same order anyway,
-    // but would first be told it failed): log it for repair and carry on.
-    try {
-      await ordersRepo.writeStatusHistory(db, order.id, null, order.status, options.createdBy ? `admin:${options.createdBy}` : "system");
-    } catch (err) {
-      console.error(JSON.stringify({
-        event: "order_history_write_failed",
-        orderId: order.id,
-        detail: err instanceof Error ? err.message : String(err),
-      }));
-    }
-    if (env.ASSIGNMENT_MODE_ENABLED === "true") {
+    // The order row already exists. None of the three steps below changes what the customer is told, and each already logs and
+    // swallows its own failure, so on the public route they run after the response (see options.defer) and inline everywhere else.
+    const bookkeeping = async (): Promise<void> => {
+      // A failed history write must not turn a placed order
+      // into a 500 (the customer would retry and be answered with the same order anyway,
+      // but would first be told it failed): log it for repair and carry on.
       try {
-        await assignmentRepo.autoAssignToPrimary(db, order.id);
+        await ordersRepo.writeStatusHistory(db, order.id, null, order.status, options.createdBy ? `admin:${options.createdBy}` : "system");
       } catch (err) {
         console.error(JSON.stringify({
-          event: "order_auto_assign_failed", orderId: order.id,
+          event: "order_history_write_failed",
+          orderId: order.id,
           detail: err instanceof Error ? err.message : String(err),
         }));
       }
-    }
-    try {
-      await notificationService.createForAdmins(db, {
-        type: "order_created",
-        title: "New order received",
-        body: `${order.reference} - ${order.quantity} item${order.quantity === 1 ? "" : "s"} (${order.status === "confirmed_cod" ? "Pay on delivery" : "Payment pending"})`,
-        href: `/orders/${order.id}`,
-        dedupeKey: `order-created:${order.id}`,
-      });
-    } catch (err) {
-      console.error(JSON.stringify({
-        event: "notification_create_failed", notificationType: "order_created",
-        orderId: order.id, error: err instanceof Error ? err.message : String(err),
-      }));
-    }
+      if (env.ASSIGNMENT_MODE_ENABLED === "true") {
+        try {
+          await assignmentRepo.autoAssignToPrimary(db, order.id);
+        } catch (err) {
+          console.error(JSON.stringify({
+            event: "order_auto_assign_failed", orderId: order.id,
+            detail: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      }
+      try {
+        await notificationService.createForAdmins(db, {
+          type: "order_created",
+          title: "New order received",
+          body: `${order.reference} - ${order.quantity} item${order.quantity === 1 ? "" : "s"} (${order.status === "confirmed_cod" ? "Pay on delivery" : "Payment pending"})`,
+          href: `/orders/${order.id}`,
+          dedupeKey: `order-created:${order.id}`,
+        });
+      } catch (err) {
+        console.error(JSON.stringify({
+          event: "notification_create_failed", notificationType: "order_created",
+          orderId: order.id, error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    };
+    // Auto-assign (a switch that is OFF by default) writes its own history and makes the order visible as "assigned" at once, and its
+    // history row must come after the creation row: with it ON everything stays inline and in order, exactly as before.
+    if (options.defer && env.ASSIGNMENT_MODE_ENABLED !== "true") options.defer(bookkeeping);
+    else await bookkeeping();
     console.log(JSON.stringify({
       event: "order_created", reference: order.reference,
       quantity: order.quantity, discountPercent: order.discountPercent,
