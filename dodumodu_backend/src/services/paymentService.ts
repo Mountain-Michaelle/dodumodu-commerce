@@ -79,8 +79,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     if (registeredProvider) {
       const verified = await registeredProvider.verify(attempt.reference);
       if (verified.provider !== attempt.provider || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
-        || verified.currency !== attempt.currency
-        || (attempt.provider === "paystack" && env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== env.PAYSTACK_EXPECTED_DOMAIN)) {
+        || verified.currency !== attempt.currency) {
         throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
       }
       verifiedStatus = verified.status;
@@ -362,8 +361,7 @@ export const paymentService = {
           const matches = result.provider === providerId
             && result.reference === expectedReference
             && result.amountKobo === expectedAmount
-            && result.currency === expectedCurrency
-            && (providerId !== "paystack" || !env.PAYSTACK_EXPECTED_DOMAIN || result.providerDomain === env.PAYSTACK_EXPECTED_DOMAIN);
+            && result.currency === expectedCurrency;
           if (matches && (result.status === "success" || result.status === "failed")) {
             verification = {
               status: result.status === "success" ? "SUCCESS" : "FAILED",

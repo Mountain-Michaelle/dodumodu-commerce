@@ -325,8 +325,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   const verified = await provider.verify(reference);
   if (verified.provider !== "paystack" || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
     || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
-    || attempt.currency !== order.currency
-    || (c.env.PAYSTACK_EXPECTED_DOMAIN && verified.providerDomain !== c.env.PAYSTACK_EXPECTED_DOMAIN)) {
+    || attempt.currency !== order.currency) {
     await db.insert(paymentAuditEvents).values({
       orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
       eventType: "callback_verification_mismatch", outcome: "manual_review",
