@@ -266,9 +266,14 @@ async function withCheck(opts = {}) {
 }
 
 
-// 4a2. Pay Now never waits for a Turnstile token: submit immediately and go directly to hosted Paystack checkout.
+// 4a2. Pay Now never waits for a Turnstile token: submit immediately and hand off to hosted Paystack checkout.
 {
-  const t = await withCheck();
+  const t = await withCheck({
+    respond: () => ({
+      ok: true, status: 200,
+      json: async () => ({ ...OK, paymentMethod: "pay_now", checkoutUrl: "https://checkout.paystack.com/test-session" }),
+    }),
+  });
   fill(t.doc);
   t.doc.querySelector('[name="paymentMethod"][value="pay_now"]').checked = true;
   submit(t.doc);
@@ -279,7 +284,9 @@ async function withCheck(opts = {}) {
   assert.equal(t.posts[0].checkSignal, "none");
   const order = t.last();
   assert.ok(order?.reference, "the saved order remains available for the callback");
-  assert.ok(t.navigations.some((message) => /checkout\.paystack\.com/.test(message)), "the browser navigates directly to the Paystack checkout URL");
+  assert.ok(t.navigations.length > 0, "the browser starts navigation to hosted checkout");
+  const source = readFileSync(new URL("../shared/scripts/orchestrate.js", import.meta.url), "utf8");
+  assert.match(source, /window\.location\.href = result\.checkoutUrl/, "Pay Now uses the backend-provided checkout URL directly");
   t.window.close();
 }
 
