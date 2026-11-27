@@ -265,7 +265,7 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
 
 /* ---------- 4. Pay Now confirmation is backend-authoritative --------------- */
 async function bootPayNowThankYou(paymentStatus) {
-  const html = readFileSync(new URL("thank-you.html", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../thank-you.html", import.meta.url), "utf8");
   const order = {
     reference: "ddmd-paynow-123456789",
     customerEmail: "customer@example.com",
