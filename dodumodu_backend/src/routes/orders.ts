@@ -204,6 +204,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
         return c.json({
           orderId: HELD_ORDER_ID_BASE + hold.held.id,
           reference: hold.held.reference,
+          paymentMethod: parsed.data.paymentMethod,
           status: "confirmed_cod",
           flaggedLate: view.flaggedLate, packageId: view.packageId, packageItems: view.packageItems, quantity: view.quantity, unitPrice: view.unitPrice,
           subtotal: view.subtotal, discountPercent: view.discountPercent, discountAmount: view.discountAmount, amount: view.amount,
@@ -260,6 +261,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       orderId: order.id,
       reference: order.reference,
       customerEmail: order.customerEmail,
+      paymentMethod: order.paymentMethod,
       status: order.status,
       flaggedLate: order.flaggedLate,
       packageId: order.packageId,
@@ -296,8 +298,33 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       }, 400);
     }
     if (err instanceof PaymentUnavailableError) {
-      // Pay Now can't proceed (payment provider not configured, or provider unavailable).
-      // Return 400 so the client shows a real message instead of a 500.
+      // Payment initialization can fail AFTER orderService has committed the order.
+      // Recover that row by idempotency key and return it as an accepted order so the
+      // browser keeps the same reference and the thank-you page can show pending/failed
+      // status from the backend, with the existing-order retry path when eligible.
+      const saved = await ordersRepo.findByIdempotencyKey(db, parsed.data.idempotencyKey).catch(() => null);
+      if (saved && saved.paymentMethod === "pay_now") {
+        created = true;
+        noteOrderOutcomeInBackground(c, "created", { status: saved.status, id: saved.id });
+        return c.json({
+          orderId: saved.id,
+          reference: saved.reference,
+          customerEmail: saved.customerEmail,
+          paymentMethod: saved.paymentMethod,
+          status: saved.status,
+          flaggedLate: saved.flaggedLate,
+          packageId: saved.packageId,
+          packageItems: saved.packageItems ?? null,
+          quantity: saved.quantity,
+          unitPrice: saved.unitPrice,
+          subtotal: saved.subtotal,
+          discountPercent: saved.discountPercent,
+          discountAmount: saved.discountAmount,
+          amount: saved.amount,
+          checkoutUrl: null,
+          paymentInitializationPending: true,
+        });
+      }
       failed("payment_unavailable");
       return c.json({ error: err.message }, 400);
     }

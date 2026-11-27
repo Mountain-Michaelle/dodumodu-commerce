@@ -337,7 +337,9 @@ paymentsRoute.get("/paystack/callback", async (c) => {
       eventType: "payment_review_required",
       payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "callback_verification_mismatch" },
     }).onConflictDoNothing();
-    return c.json({ paymentStatus: "review_required" }, 409);
+    const destination = new URL("/thank-you.html", c.env.SITE_URL);
+    destination.searchParams.set("reference", order.reference);
+    return c.redirect(destination.toString(), 303);
   }
   if (verified.status === "success" || verified.status === "failed") {
     const target = verified.status === "success" ? "paid" : "failed";

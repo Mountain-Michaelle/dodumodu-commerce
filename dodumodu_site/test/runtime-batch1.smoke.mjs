@@ -23,8 +23,12 @@ async function boot({ mutate, respond } = {}) {
   const js = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.js/)[0], DIST), "utf8");
   html = html.replace(/<script data-role="preview">[\s\S]*?<\/script>/g, ""); // a published page does not carry them
   const warnings = [];
+  const navigations = [];
   const vc = new VirtualConsole();
-  vc.on("jsdomError", (e) => { if (!/Not implemented: navigation/.test(e.message)) warnings.push(`jsdomError ${e.message}`); });
+  vc.on("jsdomError", (e) => {
+    if (/Not implemented: navigation/.test(e.message)) navigations.push(e.message);
+    else warnings.push(`jsdomError ${e.message}`);
+  });
   vc.on("warn", (m) => warnings.push(m));
   vc.on("error", (m) => warnings.push(m));
   const dom = new JSDOM(html, { url: "https://shop.example/products/glow-serum/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc });
@@ -47,7 +51,7 @@ async function boot({ mutate, respond } = {}) {
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
-  return { window, doc: window.document, posts, warnings };
+  return { window, doc: window.document, posts, warnings, navigations };
 }
 
 function fill(doc) {
@@ -261,8 +265,25 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4b. NO token yet: Place order holds the customer for the check (here 300 ms stands in for the 10 s bound), says so, then sends the
-// order without one; no error, no retry button, and the customer proceeds to the thank-you page as soon as the server accepts it
+
+// 4a2. Pay Now never waits for a Turnstile token: submit immediately and go directly to hosted Paystack checkout.
+{
+  const t = await withCheck();
+  fill(t.doc);
+  t.doc.querySelector('[name="paymentMethod"][value="pay_now"]').checked = true;
+  submit(t.doc);
+  await sleep(80);
+  assert.equal(t.posts.length, 1, "Pay Now posts immediately without waiting for the challenge");
+  assert.equal(t.posts[0].paymentMethod, "pay_now");
+  assert.equal(t.posts[0].turnstileToken, "", "no fresh token means no wait and no token");
+  assert.equal(t.posts[0].checkSignal, "none");
+  const order = t.last();
+  assert.ok(order?.reference, "the saved order remains available for the callback");
+  assert.ok(t.navigations.some((message) => /checkout\.paystack\.com/.test(message)), "the browser navigates directly to the Paystack checkout URL");
+  t.window.close();
+}
+
+// 4b. NO token yet on Pay on Delivery: retain the existing bounded challenge window, then submit without a token.
 {
   const t = await withCheck();
   fill(t.doc);

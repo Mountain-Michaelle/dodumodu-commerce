@@ -427,15 +427,14 @@ export function initProductPage({ slug, productId }) {
     say(statusEl, "Placing your order...", "loading");
     busy = true;
 
-    // ONE REQUEST. The order goes to the server with a fresh unused token if the optional human check has one. With none, the
-    // customer is held for at most 10 seconds for the check to finish (a customer who already has a token is never held); if it
-    // has not, the order is sent without one (the server stores a tokenless order as unconfirmed; nothing here decides that).
-    // Never an error and never a retry button for the check. The customer is taken to the thank-you page the moment the server
-    // accepts the order. Nothing is stored "quietly" first and nothing is ever sent a second time to attach a token that arrives
-    // later: a late token is dropped.
+    // Pay Now is conversion-sensitive: never hold checkout for a Turnstile challenge.
+    // Use a fresh token already available at click time, otherwise send immediately without one.
+    // Pay on Delivery retains its existing short anti-abuse interaction window. In both cases
+    // the order is sent only once; a token arriving after submission is never replayed.
     await attempt(async () => {
       const idempotencyKey = getOrCreateIdempotencyKey();
-      if (!freshToken() && canAwaitToken()) {
+      const paymentMethod = form.elements["paymentMethod"].value;
+      if (paymentMethod !== "pay_now" && !freshToken() && canAwaitToken()) {
         say(statusEl, "Securing order...", "loading");
         // 10 s for the check; if Cloudflare shows its box, a fresh 10 s with a light countdown. Never an error, never a retry.
         const waited = await waitForToken(10000, { onCountdown: (n) => say(statusEl, `Please tick the box above within ${n}s`, "info") });
@@ -491,19 +490,40 @@ export function initProductPage({ slug, productId }) {
 
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
-  /** The order is recorded and nothing more is needed: leave for the thank-you page. */
-  function finishOrder(result) {
+  function isTrustedPaystackCheckout(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" &&
+        (url.hostname === "paystack.com" || url.hostname.endsWith(".paystack.com"));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Send Pay Now straight to hosted checkout; COD and unresolved initialization use the status page. */
+  function navigateAfterOrder(result, payload) {
+    const paymentMethod = result.paymentMethod || payload?.paymentMethod;
+    if (paymentMethod === "pay_now" && result.checkoutUrl && isTrustedPaystackCheckout(result.checkoutUrl)) {
+      window.location.href = result.checkoutUrl;
+      return;
+    }
+    if (paymentMethod === "pay_now" && result.reference) {
+      window.location.href = "/thank-you.html?reference=" + encodeURIComponent(result.reference);
+      return;
+    }
+    window.location.href = "/thank-you.html";
+  }
+
+  /** The order is already recorded; never send it again during response handling. */
+  function finishOrder(result, payload) {
     leaving = true;
     clearIdempotencyKey();
-    // The order exists: the draft of the same details must not come back on the next visit and fill a second order.
     clearTimeout(draftTimer);
     clearDraft(slug);
-    // Rest the page BEFORE leaving it (see restForm): the browser snapshots the document for the Back button.
     restForm();
-    // The thank-you page shows this verbatim - it is the server's breakdown, never recomputed in the browser.
-    try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* thank-you falls back */ }
-    disposeTurnstile(); // terminal: the order is accepted. Free the frame, drop the token, cancel every pending timer and callback
-    window.location.href = "/thank-you.html";
+    try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* callback reference remains sufficient */ }
+    disposeTurnstile();
+    navigateAfterOrder(result, payload);
   }
 
   async function submitWithRetry(payload, idempotencyKey, ui) {
@@ -565,7 +585,7 @@ export function initProductPage({ slug, productId }) {
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
       try {
-        finishOrder(result);
+        finishOrder(result, payload);
       } catch (err) {
         report("response", err, true);
         leaving = true;
@@ -574,7 +594,7 @@ export function initProductPage({ slug, productId }) {
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
-        window.location.href = "/thank-you.html";
+        navigateAfterOrder(result, payload);
       }
       return;
     }

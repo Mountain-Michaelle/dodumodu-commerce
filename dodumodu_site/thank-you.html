@@ -235,7 +235,7 @@
             if (response.ok) {
               var result = await response.json();
               if (result.paymentStatus === "success") {
-                messageEl.textContent = "Your payment is confirmed. Your order is secured.";
+                messageEl.textContent = "Your payment is confirmed. Your order is secured and is being processed.";
                 statusEl.textContent = "Payment successful.";
                 paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
                 return;
@@ -277,7 +277,9 @@
           }
           if (attempt < 7) await new Promise(function (resolve) { setTimeout(resolve, 2000); });
         }
-        statusEl.textContent = "Your payment is still being checked. Please contact us with your order reference if this message remains.";
+        messageEl.textContent = "Your order is saved, but payment has not been confirmed yet.";
+        statusEl.textContent = "Payment is still pending verification. Please do not treat this order as paid.";
+        paymentNoteEl.textContent = "If this message remains, contact our team with your order reference. You can retry once the previous attempt is confirmed as unsuccessful.";
       })();
     }
   })();
