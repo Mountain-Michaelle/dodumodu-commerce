@@ -169,7 +169,8 @@
     // Each branch says what actually happens next, and roughly how long it takes.
     // A bare "we received it" leaves the customer unsure whether the order went
     // through, what they are waiting for, and whether they owe anything else.
-    if (order.status === "confirmed_cod") {
+    var isCodOrder = order.paymentMethod === "cod" || (!order.paymentMethod && order.status === "confirmed_cod");
+    if (isCodOrder) {
       messageEl.textContent = "Your pay-on-delivery order is in. There is nothing more to pay online \u2014 our rider settles with you when your order arrives.";
       statusEl.textContent = "We will call you shortly to agree a delivery time.";
       paymentNoteEl.textContent = "Nothing more to pay online: you pay the rider in cash on delivery.";
@@ -222,7 +223,7 @@
 
     // The browser displays only the backend's read-only payment projection.
     // Redirect parameters and sessionStorage are never treated as proof of payment.
-    if (paymentReference && order.status !== "confirmed_cod") {
+    if (paymentReference && !isCodOrder) {
       (async function pollPaymentStatus() {
         var apiBase = window.API_BASE || window.location.origin;
         for (var attempt = 0; attempt < 8; attempt += 1) {
