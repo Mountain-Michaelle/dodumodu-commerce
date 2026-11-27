@@ -15,7 +15,7 @@ export function configProblems(env: Record<string, unknown>): string[] {
   const problems: string[] = [];
   const text = (key: string): string | undefined => (typeof env[key] === "string" ? (env[key] as string) : undefined);
 
-  for (const key of ["DATABASE_URL", "RECONCILE_CRON_SECRET", "OPAY_WEBHOOK_SECRET", "OPAY_SECRET_KEY", "TURNSTILE_SECRET_KEY"]) {
+  for (const key of ["DATABASE_URL", "RECONCILE_CRON_SECRET", "TURNSTILE_SECRET_KEY"]) {
     if (!isUsableSecret(text(key))) problems.push(`${key}: missing or a placeholder`);
   }
   if (text("ADMIN_AUTH_V2") !== "1") problems.push("ADMIN_AUTH_V2: must be exactly \"1\" in production");

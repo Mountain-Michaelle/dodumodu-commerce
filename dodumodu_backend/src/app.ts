@@ -103,8 +103,8 @@ app.route("/", catalogRoute);
 app.route("/", ordersRoute);
 
 // Webhook + reconcile are authenticated by signature/shared secret, not the
-// general per-IP limiter — provider webhook retries and scheduled reconciliation
-// should not compete with customer traffic for the same bucket.
+// general per-IP limiter — OPay's own retry behavior and cron-job.org's fixed
+// schedule shouldn't compete with customer traffic for the same bucket.
 app.use("/payment-status/*", apiRateLimit);
 app.use("/paystack/retry", apiRateLimit);
 app.use("/paystack/callback", apiRateLimit);

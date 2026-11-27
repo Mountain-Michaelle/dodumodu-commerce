@@ -2,14 +2,23 @@ import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
+import { opayClient, type OpayWebhookPayload } from "../external/opayClient";
 import { createPaymentProviderRegistry } from "../payments/registry";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
-import { paymentAttempts, paymentAuditEvents, paymentOutbox } from "../schema";
+import { paymentAttempts, paymentAuditEvents, paymentOutbox, paymentWebhookEvents } from "../schema";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
 const RECONCILE_ALERT_RETRY_THRESHOLD = 5;
 const INITIALIZATION_LEASE_MS = 30_000;
+
+export type WebhookOutcome =
+  | { kind: "ignored_bad_signature" }
+  | { kind: "invalid_event" }
+  | { kind: "order_not_found" }
+  | { kind: "mismatch_flagged"; order: OrderRow }
+  | { kind: "applied"; order: OrderRow }
+  | { kind: "no_op"; order: OrderRow };
 
 export type CheckoutSubject = Pick<OrderRow, "id" | "idempotencyKey" | "reference" | "amount" | "currency" | "customerEmail" | "status">;
 
@@ -24,7 +33,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
 
   const createAttempt = async (isRetry: boolean) => {
     const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase();
-    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(providerId)) {
+    if (!/^(paystack|opay|monnify|flutterwave)$/.test(providerId)) {
       throw new PaymentProviderError("The configured payment provider is invalid.", "not_configured", false);
     }
     const enabled = (env.PAYMENT_ENABLED_PROVIDERS ?? "").split(",").map((value) => value.trim().toLowerCase());
@@ -86,6 +95,13 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       verifiedStatus = verified.status;
       transactionId = verified.transactionId;
       providerDomain = verified.providerDomain;
+    } else if (attempt.provider === "opay") {
+      const verified = await opayClient.getPaymentStatus(env, attempt.reference);
+      if (verified && verified.reference === attempt.reference
+        && verified.amount === attempt.amountKobo && verified.currency === attempt.currency) {
+        verifiedStatus = verified.status === "SUCCESS" ? "success"
+          : verified.status === "FAILED" ? "failed" : "pending";
+      }
     }
     if (verifiedStatus === "success" || verifiedStatus === "failed") {
       const target = verifiedStatus === "success" ? "paid" : "failed";
@@ -164,6 +180,12 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       checkoutUrl = initialized.checkoutUrl;
       providerReference = initialized.providerReference;
       accessCode = initialized.accessCode;
+    } else if (attempt.provider === "opay") {
+      // Legacy only: do not select OPay for new attempts, but retain the adapter
+      // path for a pre-migration attempt that still needs its existing session.
+      const initialized = await opayClient.createCheckoutSession(env, order);
+      checkoutUrl = initialized.checkoutUrl;
+      providerReference = attempt.reference;
     } else {
       throw new PaymentProviderError("The pinned payment provider has no installed adapter.", "not_configured", false);
     }
@@ -236,6 +258,155 @@ export const paymentService = {
 
   async createRetryCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
     return createOrResumeCheckout(db, env, order, true);
+  },
+
+  /** §5.8 — OPay's historical webhook path remains available for attempts pinned to OPay. */
+  async handleWebhook(
+    db: Db,
+    env: Env,
+    rawBody: string,
+    signatureHeader: string | null,
+  ): Promise<WebhookOutcome> {
+    if (rawBody.length > 256 * 1024) return { kind: "invalid_event" };
+    const validSignature = await opayClient.verifyWebhookSignature(env, rawBody, signatureHeader);
+    if (!validSignature) return { kind: "ignored_bad_signature" };
+
+    let payload: OpayWebhookPayload;
+    try {
+      const parsed: unknown = JSON.parse(rawBody);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { kind: "invalid_event" };
+      const candidate = parsed as Record<string, unknown>;
+      if (typeof candidate.reference !== "string" || candidate.reference.length < 8 || candidate.reference.length > 100
+        || !Number.isSafeInteger(candidate.amount) || typeof candidate.currency !== "string"
+        || !["SUCCESS", "FAILED", "PENDING"].includes(String(candidate.status))) {
+        return { kind: "invalid_event" };
+      }
+      payload = candidate as unknown as OpayWebhookPayload;
+    } catch {
+      return { kind: "invalid_event" };
+    }
+
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawBody)));
+    const eventId = "sha256:" + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const now = new Date();
+    const [accepted] = await db.insert(paymentWebhookEvents).values({
+      provider: "opay",
+      eventId,
+      eventType: "opay." + payload.status.toLowerCase(),
+      paymentReference: payload.reference,
+      payload: payload as unknown as Record<string, unknown>,
+      signatureVersion: "legacy",
+      processingStatus: "processing",
+      attemptCount: 1,
+      leaseUntil: new Date(now.getTime() + INITIALIZATION_LEASE_MS),
+    }).onConflictDoNothing().returning();
+
+    let inboxRow = accepted;
+    if (!inboxRow) {
+      const [existing] = await db.select().from(paymentWebhookEvents)
+        .where(and(eq(paymentWebhookEvents.provider, "opay"), eq(paymentWebhookEvents.eventId, eventId))).limit(1);
+      if (!existing) throw new Error("OPay webhook inbox row could not be recovered.");
+      if (existing.processingStatus === "processed" || existing.processingStatus === "dead_letter") {
+        const [knownAttempt] = await db.select().from(paymentAttempts)
+          .where(eq(paymentAttempts.reference, payload.reference)).limit(1);
+        const knownOrder = knownAttempt
+          ? await ordersRepo.findById(db, knownAttempt.orderId)
+          : await ordersRepo.findByReference(db, payload.reference);
+        return knownOrder ? { kind: "no_op", order: knownOrder } : { kind: "order_not_found" };
+      }
+      const leaseUntil = new Date(Date.now() + INITIALIZATION_LEASE_MS);
+      const [claimed] = await db.update(paymentWebhookEvents).set({
+        processingStatus: "processing",
+        attemptCount: existing.attemptCount + 1,
+        leaseUntil,
+      }).where(and(
+        eq(paymentWebhookEvents.id, existing.id),
+        inArray(paymentWebhookEvents.processingStatus, ["retry", "processing", "pending"]),
+        or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, new Date())),
+      )).returning();
+      if (!claimed) {
+        const [knownAttempt] = await db.select().from(paymentAttempts)
+          .where(eq(paymentAttempts.reference, payload.reference)).limit(1);
+        const knownOrder = knownAttempt
+          ? await ordersRepo.findById(db, knownAttempt.orderId)
+          : await ordersRepo.findByReference(db, payload.reference);
+        return knownOrder ? { kind: "no_op", order: knownOrder } : { kind: "order_not_found" };
+      }
+      inboxRow = claimed;
+    }
+
+    const [attempt] = await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.reference, payload.reference)).limit(1);
+    const order = attempt
+      ? await ordersRepo.findById(db, attempt.orderId)
+      : await ordersRepo.findByReference(db, payload.reference);
+    if (!order) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "retry", leaseUntil: null, lastErrorCode: "order_not_found",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+      }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+      return { kind: "order_not_found" };
+    }
+    if (attempt && attempt.provider !== "opay") {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "attempt_provider_mismatch", processedAt: new Date(),
+      }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+      return { kind: "no_op", order };
+    }
+
+    const expectedAmount = attempt?.amountKobo ?? order.amount;
+    const expectedCurrency = attempt?.currency ?? order.currency;
+    if (payload.amount !== expectedAmount || payload.currency !== expectedCurrency) {
+      await db.insert(paymentAuditEvents).values({
+        orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
+        eventType: "payment_verification_mismatch", outcome: "manual_review",
+        detail: { reference: payload.reference, amountMatches: payload.amount === expectedAmount, currencyMatches: payload.currency === expectedCurrency },
+      });
+      await db.insert(paymentOutbox).values({
+        eventKey: "payment-review:opay:" + inboxRow.id,
+        eventType: "payment_review_required",
+        payload: { orderId: order.id, reference: order.reference, amount: payload.amount, currency: payload.currency, reason: "opay_amount_currency_mismatch" },
+      }).onConflictDoNothing();
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "amount_currency_mismatch", processedAt: new Date(),
+      }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+      return { kind: "mismatch_flagged", order };
+    }
+
+    try {
+      if (payload.status === "SUCCESS" || payload.status === "FAILED") {
+        const target = payload.status === "SUCCESS" ? "paid" : "failed";
+        const result = await ordersRepo.applyPaymentResult(db, {
+          attemptId: attempt?.id ?? null,
+          orderId: order.id,
+          provider: "opay",
+          reference: payload.reference,
+          amountKobo: expectedAmount,
+          currency: expectedCurrency,
+          target,
+          transactionId: null,
+          providerDomain: null,
+          source: "opay_webhook",
+          currentOrderStatus: order.status,
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+        }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+        return result.applied
+          ? { kind: "applied", order: result.order! }
+          : { kind: "no_op", order: result.order ?? order };
+      }
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+      }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+      return { kind: "no_op", order };
+    } catch (error) {
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "retry", leaseUntil: null, lastErrorCode: "processing_error",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+      }).where(eq(paymentWebhookEvents.id, inboxRow.id));
+      throw error;
+    }
   },
 
   /** Deliver durable payment notifications independently of webhook acknowledgement. */
@@ -344,8 +515,7 @@ export const paymentService = {
         if (!lease) continue;
       }
 
-      if (!attempt) continue;
-      const providerId = attempt.provider;
+      const providerId = attempt?.provider ?? "opay";
       const expectedReference = attempt?.reference ?? order.reference;
       const expectedAmount = attempt?.amountKobo ?? order.amount;
       const expectedCurrency = attempt?.currency ?? order.currency;
@@ -359,7 +529,29 @@ export const paymentService = {
       } | null = null;
 
       try {
-
+        if (providerId === "opay") {
+          const result = await opayClient.getPaymentStatus(env, expectedReference);
+          if (result && result.reference === expectedReference
+            && result.amount === expectedAmount && result.currency === expectedCurrency
+            && (result.status === "SUCCESS" || result.status === "FAILED")) {
+            verification = {
+              status: result.status,
+              reference: result.reference,
+              amountKobo: result.amount,
+              currency: result.currency,
+              transactionId: null,
+              providerDomain: null,
+            };
+          } else if (result && (result.reference !== expectedReference
+            || result.amount !== expectedAmount || result.currency !== expectedCurrency)) {
+            await db.insert(paymentAuditEvents).values({
+              orderId: order.id, paymentAttemptId: attempt?.id ?? null, provider: "opay",
+              eventType: "reconciliation_verification_mismatch", outcome: "manual_review",
+              detail: { referenceMatches: result.reference === expectedReference,
+                amountMatches: result.amount === expectedAmount, currencyMatches: result.currency === expectedCurrency },
+            });
+          }
+        } else if (attempt) {
           const provider = createPaymentProviderRegistry(env).get(providerId as PaymentProviderId);
           if (provider) {
             const result = await provider.verify(expectedReference);
@@ -386,6 +578,7 @@ export const paymentService = {
               });
             }
           }
+        }
       } catch {
         // Provider outages and timeouts are unknown, never payment failures.
       }

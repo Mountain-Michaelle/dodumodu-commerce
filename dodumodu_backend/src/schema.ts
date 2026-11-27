@@ -372,8 +372,8 @@ export const abuseObservations = pgTable("abuse_observations", {
 // A moderation state that is deliberately NOT an order status. An order can be
 // `awaiting_payment` while its phone carries an active flag, and flagging an
 // order never touches orders.status, any payment state, or any fulfilment state.
-// Folding "spam" into the status enum would couple moderation to payment
-// reconciliation and delivery transitions, which are separate concerns.
+// Folding "spam" into the status enum would force the OPay webhook, reconciliation
+// and the delivery transitions to learn a concept none of them has.
 //
 // Nothing here is automatic: a flag only exists because an authorized admin gave a
 // reason. Reverting fills in the revert columns rather than deleting, so "this was

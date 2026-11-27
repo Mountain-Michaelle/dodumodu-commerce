@@ -232,7 +232,7 @@ test("late success and retry reservation serialize on the order row", async () =
 test("provider and amount snapshots cannot be mutated after attempt creation", async () => {
   const { order, attempt } = await createFixture();
   await assert.rejects(
-    db.update(paymentAttempts).set({ provider: "monnify" }).where(eq(paymentAttempts.id, attempt.id)),
+    db.update(paymentAttempts).set({ provider: "opay" }).where(eq(paymentAttempts.id, attempt.id)),
   );
   const [unchanged] = await db.select().from(paymentAttempts).where(eq(paymentAttempts.id, attempt.id));
   assert.equal(unchanged.provider, "paystack");

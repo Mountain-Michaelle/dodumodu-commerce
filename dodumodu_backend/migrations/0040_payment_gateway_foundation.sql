@@ -1,4 +1,4 @@
--- Additive, provider-neutral payment lifecycle foundation.
+-- Additive payment lifecycle foundation. Existing order columns and OPay
 -- callbacks remain intact so outstanding historical attempts stay verifiable.
 ALTER TABLE orders
   ADD COLUMN IF NOT EXISTS customer_email TEXT;
@@ -6,7 +6,7 @@ ALTER TABLE orders
 CREATE TABLE IF NOT EXISTS payment_attempts (
   id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
-  provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,31}$'),
+  provider TEXT NOT NULL CHECK (provider IN ('paystack', 'opay', 'monnify', 'flutterwave')),
   reference TEXT NOT NULL UNIQUE,
   idempotency_key TEXT NOT NULL UNIQUE,
   amount_kobo INTEGER NOT NULL CHECK (amount_kobo > 0),
@@ -40,7 +40,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_attempts_provider_transaction
 
 CREATE TABLE IF NOT EXISTS payment_webhook_events (
   id SERIAL PRIMARY KEY,
-  provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,31}$'),
+  provider TEXT NOT NULL CHECK (provider IN ('paystack', 'opay', 'monnify', 'flutterwave')),
   event_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
   payment_reference TEXT,
