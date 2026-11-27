@@ -2,7 +2,7 @@
 --
 -- What this migration does NOT do, deliberately:
 --   - It adds no order status. There is no "spam" or "blocked" status here, and
---     adding one would mean rewriting the order state machine that OPay, the
+--     adding one would mean rewriting the order state machine that the payment provider, the
 --     reconciliation job and the admin panel all share. Spam is a moderation
 --     concern, not a fulfilment one.
 --   - It writes nothing to `orders`. Observation lives beside the orders so that

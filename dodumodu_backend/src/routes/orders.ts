@@ -296,7 +296,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       }, 400);
     }
     if (err instanceof PaymentUnavailableError) {
-      // Pay Now can't proceed (payment provider not configured, or provider unavailable).
+      // Pay Now can't proceed (OPay not configured, or provider down).
       // Return 400 so the client shows a real message instead of a 500.
       failed("payment_unavailable");
       return c.json({ error: err.message }, 400);

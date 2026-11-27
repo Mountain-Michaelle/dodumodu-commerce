@@ -7,7 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../shared/httpErr
 
 // The CRM's own transition rules, kept separate from ordersRepo's LEGAL_TRANSITIONS
 // on purpose. That map belongs to the PAYMENT lifecycle: awaiting_payment ->
-// paid/failed is settled by the provider webhook and by reconciliation, and nothing
+// paid/failed is settled by the OPay webhook and by reconciliation, and nothing
 // else is entitled to assert it. Folding "an admin pressed a button" into the same
 // table would let a click mark a payment as settled, which is exactly the
 // authority separation the payment design depends on. The two rule sets
@@ -188,7 +188,7 @@ export const orderCrmService = {
    * This is the escape hatch for a payment the gateway never reported: cash
    * handed over at a counter, a transfer the operator can see in the bank app.
    * It is recorded as an admin override rather than as a webhook event, so the
-   * audit trail never implies the provider confirmed something it did not.
+   * audit trail never implies OPay confirmed something it did not.
    *
    * It does not weaken the normal path either. The webhook and reconciliation
    * keep their own rules, and this only ever moves an order still awaiting

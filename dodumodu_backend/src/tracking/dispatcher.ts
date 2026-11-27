@@ -2,7 +2,7 @@
 //
 // This is the boundary the whole module exists to hold. It runs on the path that
 // confirms a customer paid, and its single most important property is NEGATIVE:
-// nothing it does may change the HTTP response to a payment provider, alter an order's status,
+// nothing it does may change the HTTP response to OPay, alter an order's status,
 // or throw into the caller. An ad platform being down, slow, or misconfigured is
 // an advertising problem, never a payment problem.
 //

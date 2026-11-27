@@ -6,7 +6,7 @@
 --   A spam flag is NOT an order status. An order can be `awaiting_payment` while
 --   its phone carries an active flag, and flagging an order does not touch
 --   orders.status, any payment state, or any fulfilment state. Folding "spam"
---   into the status enum would mean the OPay webhook, reconciliation and the
+--   into the status enum would mean the payment provider webhook, reconciliation and the
 --   delivery transitions all have to learn about a concept none of them has, and
 --   it would make "refused by the customer" and "blocked by the business"
 --   indistinguishable in the order history.

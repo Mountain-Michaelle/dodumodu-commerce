@@ -55,10 +55,11 @@ wrangler secret put RESEND_API_KEY
 wrangler secret put TURNSTILE_SECRET
 wrangler secret put AUTH_FROM_EMAIL
 wrangler secret put TURNSTILE_SECRET_KEY
-wrangler secret put OPAY_PUBLIC_KEY
-wrangler secret put OPAY_SECRET_KEY
-wrangler secret put OPAY_MERCHANT_ID
-wrangler secret put OPAY_WEBHOOK_SECRET
+wrangler secret put PAYSTACK_SECRET_KEY
+wrangler secret put PAYSTACK_WEBHOOK_SECRET
+
+
+
 ## 6. Build the admin site bundle
 
 The Worker serves a pre-built admin frontend:
@@ -113,7 +114,8 @@ DATABASE_URL
 OTP_KEY, THROTTLE_KEY, TOTP_ENC_KEY   (base64, 32 bytes each, distinct)
 RESEND_API_KEY, TURNSTILE_SECRET, AUTH_FROM_EMAIL
 TURNSTILE_SECRET_KEY
-OPAY_PUBLIC_KEY, OPAY_SECRET_KEY, OPAY_MERCHANT_ID, OPAY_WEBHOOK_SECRET
+wrangler secret put PAYSTACK_SECRET_KEY
+wrangler secret put PAYSTACK_WEBHOOK_SECRET
 RECONCILE_CRON_SECRET, ANALYTICS_IP_HMAC_SECRET
 ```
 
@@ -157,7 +159,8 @@ Each command prompts you to paste the value. Sources:
 - **Neon dashboard** → `DATABASE_URL`
 - **Resend** → `RESEND_API_KEY`, `AUTH_FROM_EMAIL` (verified sender)
 - **Turnstile** → `TURNSTILE_SECRET` / `TURNSTILE_SECRET_KEY` (+ `TURNSTILE_SITE_KEY` frontend var)
-- **OPay** → `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`, `OPAY_MERCHANT_ID`, `OPAY_WEBHOOK_SECRET`
+wrangler secret put PAYSTACK_SECRET_KEY
+wrangler secret put PAYSTACK_WEBHOOK_SECRET
 - **OTP_KEY / THROTTLE_KEY / TOTP_ENC_KEY** → 32-byte base64 strings; must be distinct
 
 Confirm: `wrangler secret list`
@@ -243,7 +246,8 @@ R2 free tier does not always include a custom domain. Two options:
 DATABASE_URL          (Neon connection string)
 OTP_KEY, THROTTLE_KEY, TOTP_ENC_KEY   (base64, 32 bytes, distinct)
 RESEND_API_KEY, TURNSTILE_SECRET, AUTH_FROM_EMAIL
-OPAY_PUBLIC_KEY, OPAY_SECRET_KEY, OPAY_MERCHANT_ID, OPAY_WEBHOOK_SECRET
+wrangler secret put PAYSTACK_SECRET_KEY
+wrangler secret put PAYSTACK_WEBHOOK_SECRET
 RECONCILE_CRON_SECRET, ANALYTICS_IP_HMAC_SECRET
 ```
 
