@@ -29,7 +29,7 @@ BEGIN
     RAISE EXCEPTION 'invalid payment target';
   END IF;
 
-  -- Lock and validate the order first. This also protects legacy OPay events
+  -- Lock and validate the order first. This also protects legacy provider events
   -- which predate payment_attempts and use the order reference directly.
   SELECT * INTO v_order FROM orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -56,11 +56,11 @@ BEGIN
     END IF;
     v_attempt_status := v_attempt.status;
   ELSE
-    IF p_provider <> 'opay' THEN
-      RAISE EXCEPTION 'attempt required for non-legacy provider';
+    IF p_attempt_id IS NULL THEN
+      RAISE EXCEPTION 'payment attempt required';
     END IF;
     IF v_order.reference <> p_reference THEN
-      RAISE EXCEPTION 'legacy payment reference mismatch';
+      RAISE EXCEPTION 'payment reference mismatch';
     END IF;
   END IF;
 
