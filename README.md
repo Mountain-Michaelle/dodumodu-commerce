@@ -214,7 +214,7 @@ captures the previous Lagos month once and never overwrites an existing snapshot
   Cloudflare Image Transformations) and set it as `IMAGE_DELIVERY_BASE`.
 - **Turnstile**: create a widget for your domain(s) in the dashboard; put the
   site key in Pages and the secret key in the Worker.
-- **OPay**: point the merchant's webhook at `https://<your-worker>/opay-webhook`
+- **Payment provider**: configure the registered adapter webhook URL and server-side credentials. Paystack is the currently installed adapter; see `dodumodu_backend/src/payments/README.md` for setup.
 - **Access**: put Cloudflare Access in front of `/admin/*` — every admin route
   checks the identity header Access supplies, and refuses without it.
 
