@@ -160,7 +160,7 @@ test("the real product source: preview-only inline scripts are not copied into p
   // the sticky fallback
   assert.ok(!shipped.includes("--stick-h") && !shipped.includes("stick-on"), "no inline sticky controller is published");
   // what production does need survives
-  assert.ok(shipped.includes("onTurnstileToken"), "the Turnstile callback is production");
+  assert.ok(!shipped.includes("onTurnstileToken"), "no legacy global Turnstile callback: the widget's callbacks are set where it is rendered");
   assert.ok(shipped.includes("dataset.enhanced"), "the not-yet-owned submit guard is production");
   assert.ok(parts.runtimeConfig.includes("window.API_BASE"), "runtime config is kept");
 });

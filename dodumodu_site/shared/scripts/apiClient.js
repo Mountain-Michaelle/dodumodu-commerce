@@ -11,8 +11,11 @@ export async function getPageData(slug) {
   return res.json();
 }
 
+// The order address is written into the page by the Worker (ORDER_PUBLIC_API) as <meta name="rt">. Absent = the default.
+const orderPath = () => document.querySelector('meta[name="rt"]')?.content || "/create-order";
+
 export async function createOrder(payload, idempotencyKey) {
-  const res = await fetch(`${API_BASE}/create-order`, {
+  const res = await fetch(`${API_BASE}${orderPath()}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...payload, idempotencyKey }),
@@ -22,11 +25,17 @@ export async function createOrder(payload, idempotencyKey) {
   try { data = await res.json(); } catch { /* non-JSON error body */ }
 
   if (!res.ok) {
-    const err = new Error(data?.error || `create-order failed: ${res.status}`);
+    // Two shapes: { error: "Sentence", fields? } and the refusal { error: "ORDER_NOT_ACCEPTED", message, retryAfterSeconds, contactUrl }.
+    // A SHOUTING_CASE `error` is a code, never text for the customer.
+    const code = /^[A-Z][A-Z0-9_]+$/.test(data?.error) ? data.error : data?.code;
+    const err = new Error(data?.message || (code ? "" : data?.error) || `create-order failed: ${res.status}`);
     err.status = res.status;
     err.fields = data?.fields;
-    err.code = data?.code;
+    err.code = code;
     err.detail = data?.detail;
+    const wait = Math.ceil(Number(res.headers?.get?.("Retry-After") ?? data?.retryAfterSeconds)); // the header is authoritative
+    err.retryAfterSeconds = wait > 0 ? wait : undefined;
+    err.contactUrl = data?.contactUrl;
     throw err;
   }
   return data;

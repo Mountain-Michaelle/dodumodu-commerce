@@ -1,8 +1,8 @@
 import { decideHold, evaluateRpf } from "../abuse/spamDiversion";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { Env } from "../env";
 import { createDb } from "../db";
-import { orderGuard, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
+import { orderGuard, type OrderGuardVars, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
 import { orderSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
@@ -15,6 +15,7 @@ import { findDuplicates } from "../abuse/duplicateOrders";
 import { normalizePhone } from "../shared/normalizePhone";
 import type { Db } from "../db";
 import type { OrderInput } from "../validation/orderSchema";
+import { resolveOrderApi, isOrderPath, checkOrderOrigin, LEGACY_ORDER_PATH } from "../config/orderApi";
 
 export const ordersRoute = new Hono<{ Bindings: Env; Variables: { parsedBody: unknown; prefetchedOrder?: OrderRow | null } }>();
 
@@ -102,9 +103,37 @@ export async function verifyTurnstile(env: Env, token: string, remoteIp: string)
 // behaves exactly as it did before the abuse layer existed.
 // A held order has no row in `orders`; this offset keeps the id the storefront is handed clearly apart from real ones.
 const HELD_ORDER_ID_BASE = 1_000_000_000;
+// What the browser reports about the human check -> the evidence tag stored with the order. A Map: an arbitrary client string
+// ("constructor", "__proto__") can never resolve to anything but a listed signal.
+const CHECK_SIGNAL_FLAGS = new Map([
+  ["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"],
+  ["failed_click", "check_failed_click"], ["none", "check_none"], ["script", "check_script"], ["error", "check_error"],
+]);
 const UNVERIFIED_PER_IP_PER_HOUR = 8;
 
-ordersRoute.post("/create-order", orderGuard, async (c) => {
+
+// The order address and its Origin gate (config/orderApi.ts). With ORDER_PUBLIC_API unset this is a pass-through: "/create-order"
+// behaves exactly as it always did. With it set, only the listed addresses take orders (every other path falls through to the normal
+// 404) and a request must carry an Origin this site recognises: a browser on the storefront does, Postman/curl by default do not.
+// The refusal body is deliberately generic and the same for every reason; the reason goes to the log (no customer data).
+async function orderAddressGate(c: Context<{ Bindings: Env; Variables: OrderGuardVars }>): Promise<Response | "pass" | "go"> {
+  const api = resolveOrderApi(c.env);
+  if (!isOrderPath(new URL(c.req.url).pathname, api)) return "pass";
+  if (api) {
+    const verdict = checkOrderOrigin(
+      { origin: c.req.header("origin") },
+      { requestOrigin: new URL(c.req.url).origin, siteUrl: c.env.SITE_URL, allowedOrigins: c.env.ALLOWED_ORIGINS },
+    );
+    if (!verdict.ok) {
+      const report = c.env.ORDER_ORIGIN_CHECK === "report";
+      console.warn(JSON.stringify({ event: "order_origin_refused", reason: verdict.reason, enforced: !report }));
+      if (!report) return c.json({ error: "Not found" }, 404);
+    }
+  }
+  return "go";
+}
+
+const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars }>) => {
   const body = c.get("parsedBody");
   const parsed = orderSchema.safeParse(body);
   if (!parsed.success) {
@@ -157,6 +186,10 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
   }
 
   const riskFlags: string[] = [];
+  // The browser's account of the check, recorded as an evidence tag (allowlist: anything else is ignored). Only when the check
+  // applies to this product and only for a NEW order: a replay keeps the tags its order already has.
+  const signalFlag = CHECK_SIGNAL_FLAGS.get(parsed.data.checkSignal);
+  const creationFlags = checkEnabled && !isReplay && signalFlag ? [signalFlag] : [];
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
 
   // Verified spam (one unproven phone flooding the form) is HELD instead of stored: the customer still sees the normal
@@ -206,6 +239,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
       deviceId: c.get("deviceId") ?? null,
       clientKind: c.get("clientKind") ?? null,
       botCheck,
+      riskFlags: creationFlags,
     });
     created = true;
     // Everything below is internal bookkeeping about an order that is ALREADY stored: the Cloudflare verification, the
@@ -247,8 +281,9 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     };
     if (err instanceof ProductNotFoundError) { failed("product_not_found"); return c.json({ error: "Product not found" }, 404); }
     if (err instanceof PackageNotFoundError) return c.json({ error: "Invalid package selected" }, 400);
-    // 409: nothing was written. The customer was shown a different total than the server computes now.
-    if (err instanceof PriceChangedError) return c.json({ error: err.message, code: "price_changed", amount: err.currentAmount }, 409);
+    // 409: nothing was written. The customer was shown a different total than the server computes now. The body follows the
+    // storefront client's refusal shape ({ error: CODE, message }): it shows `message` to the customer and treats the code as a code.
+    if (err instanceof PriceChangedError) return c.json({ error: "PRICE_CHANGED", message: err.message, amount: err.currentAmount }, 409);
     if (err instanceof InvalidQuantityError) {
       return c.json({ error: "Invalid request", fields: { quantity: [err.message] } }, 400);
     }
@@ -282,7 +317,22 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     failed("order_not_saved");
     throw err;
   }
-});
+};
+
+// Both registrations use ONE entry handler. A request whose path is not an order address returns next() from here - and because this is
+// the only handler of its route, next() moves on to the NEXT ROUTE (it would not if the guard and handler were chained after the gate
+// on the same registration), so no other single-segment POST route is shadowed. For an order address the guard and the handler run in
+// the same order as before: orderGuard first, then createOrder.
+async function orderEntry(c: Context<{ Bindings: Env; Variables: OrderGuardVars }>, next: Next) {
+  const gate = await orderAddressGate(c);
+  if (gate === "pass") return next();
+  if (gate !== "go") return gate;
+  let out: Response | undefined;
+  const early = await orderGuard(c, async () => { out = await createOrder(c); });
+  return early ?? out;
+}
+ordersRoute.post(LEGACY_ORDER_PATH, orderEntry);
+ordersRoute.post("/:orderAddress", orderEntry);
 
 
 /**

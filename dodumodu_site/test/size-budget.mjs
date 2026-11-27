@@ -47,14 +47,22 @@ const BUDGETS = {
   // tap box, rebuilds a failed one from a clean container, and tells the customer what to do (~0.45 KB gzipped for all of it).
   // 11.2 (was 11.0): package radios + the quantity stepper under them, priced by one shared price card (~0.4 KB gzipped).
   // 11.6 (was 11.2 on main): + the human check's one scheduler, parked-order completion on a late token and the success linger (~0.4 KB gzipped).
-  // 12.5 (was 11.9): per-package quantity tiers in basis points (resolution, exact rounding, repricing every card from one quantity)
-  // and the shown-total check that lets the server refuse a changed price (~0.55 KB gzipped)
-  js: 12.5 * 1024,     // the whole customer bundle
+  // 10.9 (was 11.9): the human check no longer owns a restart policy, a parked-order completion or a verification wait (the order never waits for it).
+  // 11.7 (was 11.3): the human check starts at the phone number, draws from an idle slot and gives Place order a bounded (10 s) wait for
+  // a token: waitForToken, its release paths and the scroll-to-box (~0.45 KB gzipped). Still under main's 11.9.
+  // 12.0 (was 11.7): the check's evidence record (checkSignal: auto / clicked / refused / stalled / failed_click / none / script / error),
+  // the second 10 s window with its one-second countdown when Cloudflare shows its box, and failed-click detection with no retry
+  // (~0.3 KB gzipped after trimming; the on-page #tsdebug print was kept). This is 0.1 KB ABOVE main's 11.9: a deliberate, reviewed bump.
+  // 12.1 (was 12.0): the check script loads at the first selection in the form, or when a form arrives filled (syncTurnstile), and the widget is taken away
+  // once the wait is over (abandonCheck) (~0.1 KB gzipped). Now 0.2 KB ABOVE main's 11.9: a deliberate, reviewed bump.
+  // 12.6 (was 12.1 on main): per-package quantity tiers in basis points (resolution, exact rounding, repricing every card from
+  // one quantity) and the shown-total check that lets the server refuse a changed price (~0.5 KB gzipped)
+  js: 12.6 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  // 27.9 (was 27.1): the 0.6 KB of JS and 0.1 KB of CSS above, plus the longer labels in the page
-  criticalPath: 27.9 * 1024,  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  // 28.0 (was 27.3 on main): the ~0.5 KB of JS above plus the longer labels in the page
+  criticalPath: 28.0 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -239,7 +247,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.27f3fde4.min.js", css: "site.781f2ac2.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.331093a2.min.js", css: "site.9d863c3a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

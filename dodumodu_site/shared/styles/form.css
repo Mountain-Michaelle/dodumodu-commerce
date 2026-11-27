@@ -95,7 +95,7 @@
 }
 
 .field-error {
-  color: var(--color-error);
+  color: #991b1b;
   font-size: 0.78rem;
   line-height: 1.3;
   min-height: 1em;
@@ -109,7 +109,7 @@
 }
 
 .field[data-invalid="true"] label,
-.field[data-invalid="true"] legend { color: var(--color-error); }
+.field[data-invalid="true"] legend { color: #991b1b; }
 
 .radio-group {
   display: grid;
@@ -149,9 +149,6 @@
   display: none;
   align-items: flex-start;
   gap: 8px;
-  background: #fff4e5;
-  border: 1px solid #f2c894;
-  border-radius: var(--radius-md);
   padding: 12px;
   font-size: 0.82rem;
   line-height: 1.45;
@@ -178,18 +175,14 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 0.12s, opacity 0.15s;
+  transition: transform 0.12s;
 }
 
 .submit-button:active:not(:disabled) { transform: scale(0.99); }
 .submit-button:focus-visible { outline: 3px solid rgba(207, 127, 0, 0.4); }
 
-.submit-button:disabled {
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-dark));
-  color: #fff;
-  opacity: 0.7;
-  cursor: progress;
-}
+/* Disabled (only while the order request is in flight; the human check never disables it): a pale grey-green, clearly not tappable. */
+.submit-button:disabled { background: #bcb; color: #000 }
 
 /* Spinner while the order is in flight — data-loading is set by the page
    script (and mirrors orchestrate.js's disabled state). The actual spinner
@@ -204,9 +197,6 @@
   display: none;
   flex-direction: column;
   gap: 10px;
-  background: #fff4e5;
-  border: 1px solid #f2c894;
-  border-radius: var(--radius-md);
   padding: 12px;
   font-size: 0.85rem;
 }
@@ -229,28 +219,28 @@
   cursor: pointer;
 }
 
-.form-status {
-  font-size: 0.85rem;
-  color: var(--color-text-muted);
-  text-align: center;
-  min-height: 1.2em;
-}
 
-/* One look for every message the customer reads (reusable: give any element class "notice", set data-tone for a variant).
-   Solid orange-red with white text: 5.2:1 contrast, visible in sunlight on a cheap screen. Empty = invisible. */
-.notice, .form-status:not(:empty) {
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  margin: 8px 0; padding: 11px 14px; border-radius: var(--radius-sm);
-  background: #ff4d045c; color: #ff0000; font-size: 0.92rem; font-weight: 600; line-height: 1.35; text-align: center;
+/* ONE look for every message the customer reads, shown whenever an element carries data-tone (say() in notice.js sets it with the
+   text and removes it when the text is cleared, so an empty message is simply not there). Tones: success, warning, error, info,
+   loading. A soft translucent tint of the tone's hue, a thin border, deep text and a small marker, so colour is never the only
+   signal. Text colours: success #14532d, warning #78350f, error #991b1b, info #1e3a8a, loading #3f3a36: 6.5:1 or better on the
+   page background (measured; AA needs 4.5). The retry banner and late-delivery warning share the "warning" look and keep their own layout.
+   Plain rgba() on purpose: it works on every phone. */
+[data-tone], .late-warning, .retry-banner {
+  --f: #78350f; --c: 245, 158, 11; --m: "!";
+  background: rgba(var(--c), 0.14); color: var(--f); border: 1px solid rgba(var(--c), 0.4); border-radius: var(--radius-md);
 }
-.notice[data-tone="ok"], .form-status[data-tone="ok"]:not(:empty) { background: #166534; color: #fff; }
-.notice[data-tone="wait"]::before, .form-status[data-tone="wait"]:not(:empty)::before {
-  content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%;
-  border: 2px solid rgba(0, 0, 0, 0.15); border-top-color: currentColor; animation: notice-spin 0.8s linear infinite;
+[data-tone] { display: flex; gap: 10px; margin: 8px 0; padding: 12px; font-size: 0.92rem; }
+[data-tone]::before {
+  content: var(--m); flex: none; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--f); color: #fff; font: 700 12px/18px sans-serif; text-align: center;
 }
-@keyframes notice-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .notice[data-tone="wait"]::before, .form-status[data-tone="wait"]:not(:empty)::before { animation: none; } }
-
+[data-tone="success"] { --f: #14532d; --c: 34, 197, 94; --m: "\2713"; }
+[data-tone="error"] { --f: #991b1b; --c: 239, 68, 68; --m: "\00d7"; }
+[data-tone="info"] { --f: #1e3a8a; --c: 59, 130, 246; --m: "i"; }
+/* Loading: the same leaf wheel as the order button (brand-motion.css) takes the marker's place; the words say what is happening. */
+[data-tone="loading"] { --f: #3f3a36; --c: 107, 95, 89; }
+[data-tone] a { color: inherit; }
 
 /* ---- Desktop overrides ----
    Last in the file on purpose. These selectors have the same specificity as the

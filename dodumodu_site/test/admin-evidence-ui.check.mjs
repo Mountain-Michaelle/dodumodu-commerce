@@ -65,6 +65,27 @@ ok("a failed bot check says so, and is not green",
 ok("a product with the check off (or an old order with none) shows no bot-check badge",
   orderBadges({ botCheck: "off" }).textContent === "" && orderBadges({ botCheck: null }).textContent === "");
 
+/* ---- the check outcome: what really happened, never overstated ---- */
+const txt = (o) => orderBadges(o).textContent;
+const chip = (o) => orderBadges(o).querySelector(".reason");
+ok("reason chips carry their own colour class: refused red, no-challenge purple, auto orange-green, click green, failed orange",
+  chip({ botCheck: "missing", riskFlags: ["check_refused"] }).className.includes("reason-refused")
+  && chip({ botCheck: "missing", riskFlags: ["check_none"] }).className.includes("reason-none")
+  && chip({ botCheck: "verified", riskFlags: ["check_auto"] }).className.includes("reason-auto")
+  && chip({ botCheck: "verified", riskFlags: ["check_clicked"] }).className.includes("reason-click")
+  && chip({ botCheck: "missing", riskFlags: ["check_failed_click"] }).className.includes("reason-failed"));
+ok("a verified order shows BOTH the status and the reason chip", /Human verified/.test(txt({ botCheck: "verified", riskFlags: ["check_auto"] })) && !!chip({ botCheck: "verified", riskFlags: ["check_auto"] }));
+ok("verified + check_auto reads \"Auto verified\"", /Auto verified/.test(txt({ botCheck: "verified", riskFlags: ["check_auto"] })));
+ok("verified + check_clicked reads \"Verified by click\"", /Verified by click/.test(txt({ botCheck: "verified", riskFlags: ["check_clicked"] })));
+ok("an UNCONFIRMED auto/click claim is never shown as verified",
+  !/Auto verified|Verified by click/.test(txt({ botCheck: "unverified", riskFlags: ["check_auto"] })) && !/Auto verified|Verified by click/.test(txt({ botCheck: "failed", riskFlags: ["check_clicked"] })));
+ok("a refused challenge says \"Challenge refused\"", /Challenge refused/.test(txt({ botCheck: "missing", riskFlags: ["check_refused"] })));
+ok("a failed click says \"Failed click\"", /Failed click/.test(txt({ botCheck: "missing", riskFlags: ["check_failed_click"] })));
+ok("no challenge within 10 s reads unverified", /Unverified: no challenge/.test(txt({ botCheck: "missing", riskFlags: ["check_none"] })));
+ok("script blocked / error / stalled each have their own label",
+  /script blocked/i.test(txt({ botCheck: "missing", riskFlags: ["check_script"] })) && /Check error/.test(txt({ botCheck: "missing", riskFlags: ["check_error"] })) && /Check stalled/.test(txt({ botCheck: "missing", riskFlags: ["check_stalled"] })));
+ok("an order with no check tag shows no outcome badge", !/Auto|click|refused|Check/i.test(txt({ botCheck: "off", riskFlags: [] })));
+
 /* ---- the detail panel ---- */
 
 ok("no evidence means no panel at all",

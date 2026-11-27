@@ -279,7 +279,7 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
 
 /* ---------- 11. A price that changed after the page was built is refused, with a clear message, once ---------- */
 {
-  const refused = { ok: false, status: 409, json: async () => ({ error: "The price changed while you were ordering. Please refresh the page to see the current price.", code: "price_changed", amount: 123 }) };
+  const refused = { ok: false, status: 409, json: async () => ({ error: "PRICE_CHANGED", message: "The price changed while you were ordering. Please refresh the page to see the current price.", amount: 123 }) };
   const { doc, posted } = await boot(pageData(), refused);
   fill(doc); choose(doc, "duo"); submit(doc); await sleep(120);
   assert.equal(posted.length >= 1, true);

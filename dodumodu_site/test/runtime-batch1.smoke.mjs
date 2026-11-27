@@ -32,12 +32,18 @@ async function boot({ mutate, respond } = {}) {
   const posts = [];
   window.fetch = async (url, o) => {
     if (String(url).includes("/page-data/")) return { ok: true, json: async () => DATA };
-    if (String(url).includes("/create-order")) { const body = JSON.parse(o.body); posts.push(body); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
+    if (String(url).includes("/create-order") || String(url).includes("rfdgttddj_fggfghhjh")) { const body = JSON.parse(o.body); posts.push(body); (window.__orderUrls ??= []).push(String(url)); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
     throw new Error(`unexpected fetch ${url}`);
   };
   window.requestIdleCallback = (fn) => fn();
   window.Element.prototype.scrollIntoView = function () {};
   if (!window.crypto?.randomUUID) window.crypto = Object.assign(window.crypto ?? {}, { randomUUID: () => "key-0001" });
+  // Test-only clock changes: the order form's 10 s wait for the check runs as 300 ms, and there is an idle slot a few ms after a request
+  // (jsdom has no requestIdleCallback). Nothing else about timing is altered.
+  const realSetTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 10000 ? 300 : ms === 600 ? 40 : ms, ...a);
+  window.requestIdleCallback = (fn) => realSetTimeout(() => fn({ didTimeout: false }), 5);
+  window.cancelIdleCallback = (id) => window.clearTimeout(id);
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
@@ -47,7 +53,10 @@ async function boot({ mutate, respond } = {}) {
 function fill(doc) {
   const set = (n, v) => { const el = doc.querySelector(`[name='${n}']`); el.value = v; el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
-  set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
+  set("address", "12 Allen Avenue, Ikeja");
+  // leaving the address field (or an autofill) raises `change`: the one event that starts the human check
+  doc.querySelector("[name='address']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
+  set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
 }
 const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
 
@@ -175,16 +184,17 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   t.window.close();
 }
 
-// 3b. token acquisition throws (bot check configured, its script cannot even be requested)
+// 3b. the optional check cannot even request its script: the order is unaffected (one tokenless request, nothing thrown into the submit)
 {
   const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; } });
   const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
-  t.doc.head.appendChild = () => { throw new Error("token boom"); };
-  submit(t.doc); await sleep(100);
-  expectRecovered("token", t, 0);
-  assert.ok(t.warnings.some((w) => /critical submit: token boom/.test(w)));
+  t.doc.head.appendChild = () => { throw new Error("script boom"); };
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "the order is sent regardless of the check");
+  assert.equal(t.posts[0].turnstileToken, "", "...without a token");
+  assert.deepEqual(t.warnings.filter((w) => /critical/.test(w)), [], "nothing critical was reported");
   t.window.close();
 }
 
@@ -220,131 +230,389 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
 }
 console.log("PASS  submission: unexpected exceptions (payload, token, response, manual retry) restore the UI, keep the key, never duplicate");
 
-/* ---------- 4. RECORD QUIETLY, THEN VERIFY: an early tap stores the order at once, the token upgrades the SAME order ---------- */
+/* ---------- 4. The order never waits for the optional human check ---------- */
 async function withCheck(opts = {}) {
   const t = await boot({
     ...opts,
     mutate(w, d) {
       d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
       w.__cfgs = [];
-      w.turnstile = { ready() {}, execute() { w.__executes = (w.__executes || 0) + 1; }, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
-      const st = w.setTimeout.bind(w);
-      w.setTimeout = (fn, ms, ...a) => st(fn, ms >= 40000 ? 700 : ms, ...a); // the 45s human-check wait, compressed for the test
+      w.turnstile = { execute() { w.__executes = (w.__executes || 0) + 1; }, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() { w.__removed = (w.__removed || 0) + 1; }, reset() { w.__resets = (w.__resets || 0) + 1; } };
     },
   });
   const status = () => t.doc.querySelector(".form-status").textContent;
   const button = t.doc.querySelector(".submit-button");
   const solve = (token) => t.window.__cfgs.at(-1).callback(token);
-  return { ...t, status, button, solve };
+  const last = () => { try { return JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")); } catch { return null; } };
+  return { ...t, status, button, solve, last };
 }
 
-// 4a. tap before the check is done: told to wait (never told it is recorded); one tokenless post under the key, then the same key with the token
+// 4a. a fresh token is already in the form: it goes out with the order, straight away
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(50);
-  assert.match(t.status(), /completing the human verification/i, "the customer is told to wait for the human check");
-  assert.equal(t.posts.length, 1, "the order is stored quietly while the check runs");
-  assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server flags it unverified)");
-  assert.doesNotMatch(t.status(), /recorded|received|thank/i, "the customer is never shown that it is stored");
-  assert.equal(t.button.disabled, true, "the button shows it is working (no second tap needed)");
-  t.solve("tok-verified"); await sleep(250);
-  assert.equal(t.posts.length, 2, "the token send follows once the check is done");
-  assert.equal(t.posts[1].turnstileToken, "tok-verified", "...carrying the token");
-  assert.equal(t.posts[1].idempotencyKey, t.posts[0].idempotencyKey, "...for the SAME order (same key), so the server upgrades it, never duplicates it");
-  assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "and the customer proceeds to the thank-you page");
-  assert.equal(t.doc.querySelector("[name='customerName']").value, "", "the form is cleared only after the order is in");
-  t.window.close();
-}
-
-// 4b. the check does not finish: order stays stored, customer told to retry, details kept, every post shares one key
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900); // the (compressed) wait runs out with no token
-  assert.equal(t.posts.length, 1, "the order was stored quietly and nothing else was sent");
-  assert.equal(t.posts[0].turnstileToken, "");
-  assert.match(t.status(), /has not finished yet/i, "the customer is told, and what to do (honest: still trying, never a hard failure)");
-  assert.equal(t.button.disabled, false, "the button is live again");
-  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
-  const key1 = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(30);
-  t.solve("tok-second"); await sleep(250);
-  assert.ok(t.posts.every((x) => x.idempotencyKey === key1), "every send is under the key chosen at the first tap: a reload or repeat can never make a second order");
-  assert.equal(t.posts.at(-1).turnstileToken, "tok-second", "the retry ends with the verified send");
-  t.window.close();
-}
-
-// 4b2. the wait gave up, then the SAME widget delivers its token: the parked order completes by itself under the same key
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900);
-  assert.match(t.status(), /has not finished yet/i);
-  const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
-  assert.equal(t.window.__cfgs.length, 1, "the working solve was not torn down and rebuilt just because the wait ended");
-  t.solve("tok-late"); await sleep(300);
-  assert.equal(t.posts.length, 2, "the late token sends the parked order");
-  assert.equal(t.posts[1].turnstileToken, "tok-late");
-  assert.equal(t.posts[1].idempotencyKey, key, "...as the SAME order");
-  assert.ok(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, "and the customer proceeds to the thank-you page without tapping again");
-  t.window.close();
-}
-
-// 4b3. a late token must NOT send an order the customer has since edited
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.();
-  await sleep(900);
-  t.doc.querySelector("[name='customerName']").value = "Someone Else";
-  t.solve("tok-late"); await sleep(300);
-  assert.equal(t.posts.length, 1, "an edited form is left for the customer to resubmit");
-  t.window.close();
-}
-
-// 4b4. the message never says the check failed while a token is in the form
-{
-  const t = await withCheck();
-  fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(50);
-  t.solve("tok-now"); await sleep(250);
-  assert.doesNotMatch(t.status(), /not finished|failed/i);
-  t.window.close();
-}
-
-// 4c. a token that is already there: no waiting at all
-{
-  const t = await withCheck();
-  fill(t.doc);
-  await sleep(1500); // typing paused: the check starts quietly in the background, as on a real visit
-  t.window.__turnstileLoaded?.(); await sleep(1100); // not urgent: drawn after the usual gap
+  await sleep(1500); // typing paused
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "the widget was drawn once, after the script loaded");
   t.solve("tok-early"); await sleep(30);
   submit(t.doc); await sleep(150);
   assert.equal(t.posts.length, 1, "with a fresh token in hand the order goes straight out");
   assert.equal(t.posts[0].turnstileToken, "tok-early");
+  assert.ok(t.last()?.reference, "and the customer is on their way to the thank-you page");
   t.window.close();
 }
 
-// 4d. the site key itself is wrong (nobody can ever pass): taking no orders at all would be worse; the order goes through
-//     without a token and the server stores it flagged as unverified
+// 4b. NO token yet: Place order holds the customer for the check (here 300 ms stands in for the 10 s bound), says so, then sends the
+// order without one; no error, no retry button, and the customer proceeds to the thank-you page as soon as the server accepts it
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(100);
-  t.window.__turnstileLoaded?.(); await sleep(30);
-  t.window.__cfgs.at(-1)["error-callback"]("110200"); await sleep(250);
-  assert.ok(t.posts.length >= 1 && t.posts.every((x) => x.turnstileToken === ""), "a misconfigured check does not take down ordering");
-  assert.equal(new Set(t.posts.map((x) => x.idempotencyKey)).size, 1, "all under one key");
-  assert.ok(t.warnings.some((w) => /human check is not set up/.test(w)), "and the owner can see why in the console");
+  submit(t.doc); await sleep(5);
+  assert.equal(t.button.dataset.loading, "true", "the tap is acknowledged at once (loading state)");
+  assert.equal(t.status(), "Placing your order...", "the existing instant words stay; the waiting words only replace them if the token is not instant");
+  await sleep(60);
+  assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
+  assert.equal(t.status(), "Securing your details...");
+  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
+  assert.equal(t.button.disabled, false, "the human check never disables Place order: it stays live while the check is waited for");
+  assert.equal(t.button.dataset.loading, "true");
+  submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
+  await sleep(400);
+  assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
+  assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
+  assert.equal(t.posts[0].checkSignal, "none", "evidence: no challenge appeared and no token arrived");
+  assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
+  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
+  assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
   t.window.close();
 }
-console.log("PASS  record-quietly-then-verify: stored at once, upgraded with the token under one key, no duplicate on retry");
+
+// 4b2. a token that arrives while Place order is waiting goes out WITH the order, at once (no waiting out the rest)
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60); // the check is already running when the customer taps
+  submit(t.doc); await sleep(30);
+  assert.equal(t.posts.length, 0);
+  t.solve("tok-in-time"); await sleep(60);
+  assert.equal(t.posts.length, 1, "released by the token, not by the timeout");
+  assert.equal(t.posts[0].turnstileToken, "tok-in-time");
+  assert.equal(t.posts[0].checkSignal, "auto", "evidence: a token with no box shown");
+  t.window.close();
+}
+
+// 4b3. Cloudflare asks the customer to tick while the order waits: the box is scrolled into view, and the wait covers the tap
+{
+  const t = await withCheck();
+  let scrolled = 0;
+  t.doc.getElementById("cf-turnstile").scrollIntoView = (o) => { scrolled += 1; assert.deepEqual(o, { behavior: "smooth", block: "center" }); };
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  assert.equal(scrolled, 0, "while the customer is still on the form, the page is left where it is");
+  submit(t.doc); await sleep(20);
+  assert.equal(scrolled, 1, "Place order while the box is up brings it into view");
+  assert.match(t.status(), /^Please tick the box above within \d+s$/, "and the countdown starts at once");
+  t.solve("tok-ticked"); await sleep(60);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].turnstileToken, "tok-ticked");
+  assert.equal(t.posts[0].checkSignal, "clicked", "evidence: box shown, then a token");
+  t.window.close();
+}
+
+// 4b4. nothing started the check (no phone change): Place order starts it itself, and a token that comes in time is sent
+{
+  const t = await withCheck();
+  const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
+  set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
+  set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
+  assert.equal(t.window.__cfgs.length, 0);
+  submit(t.doc); await sleep(30);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "the check was started by Place order");
+  t.solve("tok-started-late"); await sleep(60);
+  assert.equal(t.posts[0].turnstileToken, "tok-started-late");
+  t.window.close();
+}
+
+// 4b5. the box appears while waiting: a fresh window with a light countdown; not completed -> the order goes out as "refused"
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(70);
+  assert.equal(t.status(), "Securing your details...");
+  t.window.__cfgs.at(-1)["before-interactive-callback"](); await sleep(20);
+  assert.match(t.status(), /^Please tick the box above within \d+s$/, "a light countdown, nothing else");
+  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "info");
+  assert.equal(t.posts.length, 0, "still waiting for the customer");
+  await sleep(450);
+  assert.equal(t.posts.length, 1, "countdown over: the order is submitted");
+  assert.equal(t.posts[0].turnstileToken, "");
+  assert.equal(t.posts[0].checkSignal, "refused", "evidence: challenge shown, not completed");
+  assert.ok(t.window.__removed >= 1, "out of time: the widget is removed before the order goes out");
+  assert.ok(t.last()?.reference, "straight to the thank-you page");
+  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false");
+  t.window.close();
+}
+
+// 4b6. a click that fails: no reload, no retry, "Stay calm, submitting your order...", straight to the order, recorded as failed_click
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  const drawn = t.window.__cfgs.length;
+  const host = t.doc.getElementById("cf-turnstile");
+  const frame = t.doc.createElement("iframe"); host.appendChild(frame);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  submit(t.doc); await sleep(20);
+  assert.match(t.status(), /^Please tick the box above/);
+  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true, attributes: true });
+  frame.focus(); t.window.dispatchEvent(new t.window.Event("blur")); await sleep(10); // the customer clicked inside Cloudflare's frame
+  t.window.__cfgs.at(-1)["error-callback"]("300030");
+  await sleep(40);
+  assert.ok(seen.some((m) => m.startsWith("Stay calm, submitting your order")), `messages: ${JSON.stringify(seen)}`);
+  await sleep(100);
+  assert.equal(t.posts.length, 1, "submitted at once, not after the countdown");
+  assert.equal(t.posts[0].checkSignal, "failed_click");
+  assert.equal(t.posts[0].turnstileToken, "");
+  assert.equal(t.window.__cfgs.length, drawn, "the widget was NOT drawn again (no reload)");
+  assert.ok(t.last()?.reference, "straight to the thank-you page");
+  t.window.close();
+}
+
+// 4b7. an error before the customer touched anything does not claim a click
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.window.__cfgs.at(-1)["before-interactive-callback"]();
+  t.window.__cfgs.at(-1)["error-callback"]("300030");
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.notEqual(t.posts[0].checkSignal, "failed_click");
+  assert.equal(t.posts[0].checkSignal, "error");
+  t.window.close();
+}
+
+// 4d. the form arrives already filled (a saved draft; the same for browser restore / autofill): no event, so the page looks
+// at the values and starts the check once
+{
+  const t = await boot({ mutate(w, d) {
+    d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY";
+    w.__cfgs = [];
+    w.turnstile = { execute() {}, render(_el, cfg) { w.__cfgs.push(cfg); return "w" + w.__cfgs.length; }, remove() {}, reset() {} };
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now(), customerName: "Chioma", phone: "08012345678", address: "12 Allen Avenue, Ikeja" }));
+  } });
+  await sleep(150);
+  assert.equal(typeof t.window.__turnstileLoaded, "function", "a restored draft with an address requested Cloudflare's script by itself");
+  t.window.__turnstileLoaded(); await sleep(60);
+  assert.equal(t.window.__cfgs.length, 1, "and the widget is drawn exactly once");
+  t.window.close();
+}
+{
+  const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; w.turnstile = { execute() {}, render() { return "w1"; }, remove() {}, reset() {} };
+    w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() })); } });
+  await sleep(150);
+  assert.equal(typeof t.window.__turnstileLoaded, "undefined", "nothing restored (an empty draft) starts nothing");
+  t.window.close();
+}
+
+// 4e. a token that was issued on its own goes straight to the order: no waiting words at any point
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.solve("tok-auto"); await sleep(30);
+  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true });
+  submit(t.doc); await sleep(700);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "auto");
+  assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), `no waiting message: ${JSON.stringify(seen)}`);
+  t.window.close();
+}
+
+// 4c. a token that arrives AFTER the order was accepted can never send anything
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  t.solve("tok-late"); await sleep(300);
+  assert.equal(t.posts.length, 1, "a late token does not send a second order, and does not replay the first");
+  submit(t.doc); await sleep(100);
+  assert.equal(t.posts.length, 1, "the page is leaving: another tap sends nothing");
+  t.window.close();
+}
+
+// 4d. the server rejects the order: no false thank-you, details kept, token spent so a fresh one is needed, same-key rules unchanged
+{
+  const t = await withCheck({ respond: () => ({ ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) }) });
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  t.solve("tok-a"); await sleep(30);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 1, "one request, no retry of a real rejection");
+  assert.equal(t.last(), null, "no thank-you for an order the server refused");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
+  assert.equal(t.doc.querySelector('input[name="turnstileToken"]').value, "", "the spent token is dropped");
+  assert.equal(t.button.disabled, false);
+  t.window.close();
+}
+
+// 4e. double submit (two taps / Enter twice) sends one order
+{
+  const t = await withCheck({ respond: async (n) => { await sleep(80); return { ok: true, status: 200, json: async () => OK }; } });
+  fill(t.doc);
+  submit(t.doc); submit(t.doc); submit(t.doc); await sleep(300);
+  assert.equal(t.posts.length, 1, "duplicate submissions are ignored while one is in flight");
+  t.window.close();
+}
+
+// 4f. the network drops: the SAME idempotency key (and the same payload) is retried, never a new key
+{
+  const t = await withCheck({ respond: (n) => (n <= 2 ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3);
+  assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1, "every network retry carried the same key");
+  assert.ok(t.last()?.reference);
+  t.window.close();
+}
+
+// 4g. a misconfigured site key (permanent) never blocks ordering and is not retried
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(1500);
+  t.window.__turnstileLoaded?.(); await sleep(60);
+  const before = t.window.__cfgs.length;
+  assert.equal(t.window.__cfgs.at(-1)["error-callback"]("110200"), true);
+  await sleep(100);
+  submit(t.doc); await sleep(150);
+  assert.equal(t.window.__cfgs.length, before, "a permanent error is never rebuilt or retried");
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].turnstileToken, "");
+  t.window.close();
+}
+console.log("PASS  checkout: one request, fresh token or none, accepted order proceeds at once, late token inert, rejection never thanks, same key on retries");
+
+/* ---------- 5. Refusals are final, transient failures are retried with the same key, messages tell the truth ---------- */
+const stat = (t) => t.doc.querySelector(".form-status");
+const refusal = (extra = {}) => ({ ok: false, status: 429, headers: { get: (k) => (k === "Retry-After" ? "300" : null) }, json: async () => ({ error: "ORDER_NOT_ACCEPTED", message: "We are not able to accept another order from you right now. Please try again in a few minutes.", retryAfterSeconds: 300, contactUrl: "https://wa.me/2348000000000", ...extra }) });
+
+// 5a. an intentional admission refusal: ONE request, the server's own words, the wait in plain language, a real https link, details kept
+{
+  const t = await boot({ respond: () => refusal() });
+  fill(t.doc);
+  submit(t.doc); await sleep(400);
+  assert.equal(t.posts.length, 1, "an intentional refusal is never retried");
+  const s = stat(t);
+  assert.match(s.textContent, /not able to accept another order/, "the server's own message");
+  assert.doesNotMatch(s.textContent, /ORDER_NOT_ACCEPTED/, "never the raw code");
+  assert.match(s.textContent, /wait about 5 minutes/, "the wait, in words");
+  assert.equal(s.dataset.tone, "warning");
+  assert.equal(s.getAttribute("aria-live"), "polite");
+  const a = s.querySelector("a");
+  assert.equal(a.href, "https://wa.me/2348000000000");
+  assert.equal(a.rel, "noopener noreferrer");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi", "details kept");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "false", "no automatic-retry banner for a refusal");
+  assert.equal(t.doc.querySelector(".submit-button").disabled, false);
+  t.window.close();
+}
+// 5b. a contact link that is not https (or HTML in the message) is never turned into markup
+{
+  const t = await boot({ respond: () => refusal({ contactUrl: "javascript:alert(1)", message: "<img src=x onerror=alert(1)> Sorry." }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(300);
+  const s = stat(t);
+  assert.equal(s.querySelector("a"), null, "no link for a non-https URL");
+  assert.equal(s.querySelector("img"), null, "the message is text, never HTML");
+  assert.match(s.textContent, /<img/);
+  t.window.close();
+}
+// 5c. a transient 429 (plain rate limit, short Retry-After) is retried with the same key; 503 likewise; both end in the retry banner
+{
+  const t = await boot({ respond: (n) => (n === 1 ? { ok: false, status: 429, headers: { get: () => "1" }, json: async () => ({ error: "Too many requests" }) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  const t0 = Date.now();
+  submit(t.doc); await sleep(2500);
+  assert.equal(t.posts.length, 2);
+  assert.ok(Date.now() - t0 >= 1000, "Retry-After was respected");
+  assert.equal(t.posts[0].idempotencyKey, t.posts[1].idempotencyKey, "same key");
+  t.window.close();
+}
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 503, json: async () => ({ error: "Service unavailable" }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3, "bounded: three tries");
+  assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1);
+  assert.equal(stat(t).textContent, "Our service is busy right now.", "says only what is known");
+  assert.equal(stat(t).dataset.tone, "warning");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "true");
+  assert.equal(t.doc.querySelector("[name='customerName']").value, "Chioma Adeyemi");
+  t.window.close();
+}
+// 5d. the network itself fails: bounded retries, honest message; a long Retry-After is not waited out
+{
+  const t = await boot({ respond: () => { throw new TypeError("Failed to fetch"); } });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3);
+  assert.equal(stat(t).textContent, "We could not reach the server.");
+  t.window.close();
+}
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 429, headers: { get: () => "120" }, json: async () => ({ error: "Slow down" }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(500);
+  assert.equal(t.posts.length, 1, "a 2-minute wait is not waited out automatically");
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "true");
+  t.window.close();
+}
+// 5e. a terminal validation rejection: one request, field error, plain message, no banner
+{
+  const t = await boot({ respond: () => ({ ok: false, status: 400, json: async () => ({ error: "Invalid request", fields: { phone: ["Enter a valid Nigerian phone number"] } }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(300);
+  assert.equal(t.posts.length, 1);
+  assert.equal(stat(t).dataset.tone, "error");
+  assert.equal(stat(t).getAttribute("aria-live"), "assertive");
+  assert.match(stat(t).textContent, /check the highlighted field/i);
+  assert.match(t.doc.querySelector('[data-field="phone"] .field-error').textContent, /valid Nigerian phone/);
+  assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "false");
+  t.window.close();
+}
+// 5f. the checkout's own messages: loading while in flight, success after a lost-response recovery
+{
+  const t = await boot({ respond: async () => { await sleep(150); return { ok: true, status: 200, json: async () => OK }; } });
+  fill(t.doc);
+  submit(t.doc); await sleep(40);
+  assert.equal(stat(t).dataset.tone, "loading");
+  assert.equal(stat(t).textContent, "Placing your order...");
+  t.window.close();
+}
+console.log("PASS  failures: refusal final + real link + no markup; 429/503/network retried with the same key, bounded, Retry-After respected; validation final");
+
+
+// 6. the order address: the page posts to <meta name="rt"> when the Worker wrote one, and to /create-order when it did not
+{
+  const plain = await boot();
+  fill(plain.doc); submit(plain.doc); await sleep(80);
+  assert.equal(plain.posts.length, 1);
+  assert.match(plain.window.__orderUrls[0], /\/create-order$/, "no meta: the default address");
+  plain.window.close();
+
+  const hidden = await boot({ mutate(w, d) { d.head.insertAdjacentHTML("afterbegin", '<meta name="rt" content="/rfdgttddj_fggfghhjh">'); } });
+  fill(hidden.doc); submit(hidden.doc); await sleep(80);
+  assert.equal(hidden.posts.length, 1);
+  assert.match(hidden.window.__orderUrls[0], /\/rfdgttddj_fggfghhjh$/, "meta present: the configured address");
+  assert.ok(!/create-order/.test(hidden.window.__orderUrls[0]), "the word create-order is not sent");
+  hidden.window.close();
+}
+console.log("PASS  order address: default /create-order without the meta; the configured address with it");
