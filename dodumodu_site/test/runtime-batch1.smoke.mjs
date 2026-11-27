@@ -55,7 +55,16 @@ async function boot({ mutate, respond } = {}) {
 }
 
 function fill(doc) {
-  const set = (n, v) => { const el = doc.querySelector(`[name='${n}']`); el.value = v; el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); };
+  const set = (n, v) => {
+    if (n === "paymentMethod") {
+      const radio = doc.querySelector(`input[name='paymentMethod'][value='${v}']`);
+      if (radio) radio.checked = true;
+      return;
+    }
+    const el = doc.querySelector(`[name='${n}']`);
+    el.value = v;
+    el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+  };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   // leaving the phone field (or an autofill) raises `change`: the one event that starts the human check
   doc.querySelector("[name='phone']").dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
