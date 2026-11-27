@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 
-export type PaymentProviderId = "paystack" | "opay" | "monnify" | "flutterwave";
+export type PaymentProviderId = string;
 export type PaymentProviderStatus = "success" | "failed" | "pending" | "unknown";
 
 export type InitializePaymentInput = {
