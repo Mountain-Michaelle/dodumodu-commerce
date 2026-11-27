@@ -131,6 +131,8 @@ export const orderService = {
       botCheck?: string | null;
       /** Evidence tags known at creation (e.g. check_auto). Stored with the order in the same insert. */
       riskFlags?: string[];
+      /** Public route may defer non-critical bookkeeping until after the order response. */
+      defer?: (work: () => Promise<void>) => void;
     } = {},
   ): Promise<{ order: OrderRow; checkoutUrl?: string }> {
     // Fast path for an obvious retry. This is an optimization, NOT the protection —
@@ -171,8 +173,12 @@ export const orderService = {
     // authority. A duplicate retry returns above this point on purpose — the
     // first successfully created order stands even if the rules have since
     // changed (§8.7: an order never gets re-judged after the fact).
-    if (input.paymentMethod === "cod") {
-      const rules = await paymentRulesRepo.get(db);
+    // COD rules and discount tiers are independent reads. Fetch them together without changing validation or pricing order.
+    const [rules, tiers] = await Promise.all([
+      input.paymentMethod === "cod" ? paymentRulesRepo.get(db) : null,
+      selection.lines ? [] : discountTiersRepo.findActive(db, product.id),
+    ]);
+    if (input.paymentMethod === "cod" && rules) {
       const decision = codPolicyService.decideCod(input.state, selection.units, rules);
       if (!decision.allowed) {
         console.log(JSON.stringify({
@@ -184,10 +190,6 @@ export const orderService = {
     }
 
     // NEVER read subtotal/discountPercent/discountAmount/amount from the request. Ever. §8.1.
-
-    // One tier lookup, for THIS product: its own tiers, or the global ones when it has none.
-    // A package carries its own discount, so only a product WITHOUT packages needs the tier table (one lookup, for that product).
-    const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
@@ -264,42 +266,45 @@ export const orderService = {
       throw err;
     }
 
-    // The order row already exists. A failed history write must not turn a placed order
-    // into a 500 (the customer would retry and be answered with the same order anyway,
-    // but would first be told it failed): log it for repair and carry on.
-    try {
-      await ordersRepo.writeStatusHistory(db, order.id, null, order.status, options.createdBy ? `admin:${options.createdBy}` : "system");
-    } catch (err) {
-      console.error(JSON.stringify({
-        event: "order_history_write_failed",
-        orderId: order.id,
-        detail: err instanceof Error ? err.message : String(err),
-      }));
-    }
-    if (env.ASSIGNMENT_MODE_ENABLED === "true") {
+    // These bookkeeping tasks cannot change the already-persisted order or its checkout URL.
+    // The public route can schedule them after the response; admin and script callers remain inline.
+    const bookkeeping = async (): Promise<void> => {
       try {
-        await assignmentRepo.autoAssignToPrimary(db, order.id);
+        await ordersRepo.writeStatusHistory(db, order.id, null, order.status, options.createdBy ? `admin:${options.createdBy}` : "system");
       } catch (err) {
         console.error(JSON.stringify({
-          event: "order_auto_assign_failed", orderId: order.id,
+          event: "order_history_write_failed",
+          orderId: order.id,
           detail: err instanceof Error ? err.message : String(err),
         }));
       }
-    }
-    try {
-      await notificationService.createForAdmins(db, {
-        type: "order_created",
-        title: "New order received",
-        body: `${order.reference} - ${order.quantity} item${order.quantity === 1 ? "" : "s"} (${order.status === "confirmed_cod" ? "Pay on delivery" : "Payment pending"})`,
-        href: `/orders/${order.id}`,
-        dedupeKey: `order-created:${order.id}`,
-      });
-    } catch (err) {
-      console.error(JSON.stringify({
-        event: "notification_create_failed", notificationType: "order_created",
-        orderId: order.id, error: err instanceof Error ? err.message : String(err),
-      }));
-    }
+      if (env.ASSIGNMENT_MODE_ENABLED === "true") {
+        try {
+          await assignmentRepo.autoAssignToPrimary(db, order.id);
+        } catch (err) {
+          console.error(JSON.stringify({
+            event: "order_auto_assign_failed", orderId: order.id,
+            detail: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      }
+      try {
+        await notificationService.createForAdmins(db, {
+          type: "order_created",
+          title: "New order received",
+          body: `${order.reference} - ${order.quantity} item${order.quantity === 1 ? "" : "s"} (${order.status === "confirmed_cod" ? "Pay on delivery" : "Payment pending"})`,
+          href: `/orders/${order.id}`,
+          dedupeKey: `order-created:${order.id}`,
+        });
+      } catch (err) {
+        console.error(JSON.stringify({
+          event: "notification_create_failed", notificationType: "order_created",
+          orderId: order.id, error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    };
+    if (options.defer && env.ASSIGNMENT_MODE_ENABLED !== "true") options.defer(bookkeeping);
+    else await bookkeeping();
     if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
       try {
         checkoutUrl = await paymentService.createCheckout(db, env, order);
