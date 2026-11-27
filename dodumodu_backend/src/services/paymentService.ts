@@ -310,7 +310,7 @@ export const paymentService = {
     return { selected: due.length, delivered, retried, deadLettered };
   },
 
-  /** Legacy reconciliation. Provider-independent attempt reconciliation is added separately. */
+  /** Reconcile stale payment attempts through their registered provider adapters. */
   async reconcilePending(db: Db, env: Env) {
     const stale = await ordersRepo.findStalePending(db, RECONCILE_STALE_MINUTES);
     const repaired: number[] = [];
@@ -328,27 +328,24 @@ export const paymentService = {
 
     for (const order of stale) {
       const attempt = attemptByOrder.get(order.id);
-      let leaseUntil: Date | null = null;
-      if (attempt) {
-        if (!["pending", "unknown", "initializing"].includes(attempt.status)) continue;
-        const now = new Date();
-        leaseUntil = new Date(now.getTime() + INITIALIZATION_LEASE_MS);
-        const [lease] = await db.update(paymentAttempts).set({
-          initializationLeaseUntil: leaseUntil,
-          updatedAt: now,
-        }).where(and(
-          eq(paymentAttempts.id, attempt.id),
-          inArray(paymentAttempts.status, ["pending", "unknown", "initializing"]),
-          or(isNull(paymentAttempts.initializationLeaseUntil), lt(paymentAttempts.initializationLeaseUntil, now)),
-        )).returning();
-        if (!lease) continue;
-      }
+      if (!attempt || !["pending", "unknown", "initializing"].includes(attempt.status)) continue;
 
-      if (!attempt) continue;
+      const now = new Date();
+      const leaseUntil = new Date(now.getTime() + INITIALIZATION_LEASE_MS);
+      const [lease] = await db.update(paymentAttempts).set({
+        initializationLeaseUntil: leaseUntil,
+        updatedAt: now,
+      }).where(and(
+        eq(paymentAttempts.id, attempt.id),
+        inArray(paymentAttempts.status, ["pending", "unknown", "initializing"]),
+        or(isNull(paymentAttempts.initializationLeaseUntil), lt(paymentAttempts.initializationLeaseUntil, now)),
+      )).returning();
+      if (!lease) continue;
+
       const providerId = attempt.provider;
-      const expectedReference = attempt?.reference ?? order.reference;
-      const expectedAmount = attempt?.amountKobo ?? order.amount;
-      const expectedCurrency = attempt?.currency ?? order.currency;
+      const expectedReference = attempt.reference;
+      const expectedAmount = attempt.amountKobo;
+      const expectedCurrency = attempt.currency;
       let verification: {
         status: "SUCCESS" | "FAILED";
         reference: string;
@@ -394,7 +391,7 @@ export const paymentService = {
       if (verification) {
         const target = verification.status === "SUCCESS" ? "paid" : "failed";
         const result = await ordersRepo.applyPaymentResult(db, {
-          attemptId: attempt?.id ?? null,
+          attemptId: attempt.id,
           orderId: order.id,
           provider: providerId,
           reference: verification.reference,
@@ -409,7 +406,7 @@ export const paymentService = {
         if (result.applied) repaired.push(order.id);
       }
 
-      if (attempt && leaseUntil) {
+      {
         await db.update(paymentAttempts).set({ initializationLeaseUntil: null })
           .where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.initializationLeaseUntil, leaseUntil)));
       }
