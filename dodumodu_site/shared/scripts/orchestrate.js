@@ -490,12 +490,12 @@ export function initProductPage({ slug, productId }) {
 
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
-  /** Pay Now goes to the trusted hosted checkout; unresolved attempts go to status. */
+  /** Pay Now goes to hosted checkout; unresolved attempts go to status. */
   function navigateAfterOrder(result) {
     const payNow = result.paymentMethod === "pay_now";
-    window.location.href = payNow && result.checkoutUrl && /^https:\/\/checkout\.paystack\.com\//.test(result.checkoutUrl)
-      ? result.checkoutUrl
-      : payNow && result.reference ? "/thank-you.html?reference=" + encodeURIComponent(result.reference) : "/thank-you.html";
+    const checkout = result.checkoutUrl;
+    window.location.href = payNow && checkout?.startsWith("https://checkout.paystack.com/")
+      ? checkout : payNow ? "/thank-you.html?reference=" + result.reference : "/thank-you.html";
   }
 
   /** The order is already recorded; never send it again during response handling. */
