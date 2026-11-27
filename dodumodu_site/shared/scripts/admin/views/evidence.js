@@ -31,18 +31,12 @@ const TONE = {
   activity: "badge-activity",
 };
 
-/**
- * The compact badges for a list row.
- *
- * Returns an empty fragment for an ordinary order, which is the point: a row with
- * nothing to say must look exactly like every other row, or the badges stop
- * meaning anything.
- */
 const CHECK_OUTCOMES = {
   check_failed_click: ["Failed click", "A person interacted with the check box and Cloudflare then reported a failure. The order was submitted anyway (no retry). Likely a real customer on a weak connection.", "failed"],
   check_refused: ["Challenge refused", "The check box was shown and the customer did not complete it within the 10 s countdown. The order was submitted without a token.", "refused"],
   check_stalled: ["Check stalled", "The customer interacted with the check box but no token arrived within the countdown.", "stalled"],
   check_none: ["Unverified: no challenge", "No challenge appeared and no token arrived within 10 s. The order stays unverified.", "none"],
+  check_slow: ["Check script slow", "Cloudflare's check script was still downloading when the 10 s wait ended (slow network). The order was sent without a token.", "stalled"],
   check_script: ["Check script blocked", "Cloudflare's check script could not be loaded on this device (blocked or offline).", "script"],
   check_error: ["Check error", "Cloudflare reported an error and the check could not complete.", "error"],
 };
@@ -63,6 +57,7 @@ export function checkOutcome(order) {
     if (flags.includes(key)) { const [text, title, tone] = CHECK_OUTCOMES[key]; return { text, title, tone }; }
   }
   if (flags.includes("check_auto") || flags.includes("check_clicked")) {
+    if (order.botCheck === "missing") return { text: "Claimed a token, none received", title: "The browser said it had a token but the order carried none. Treat the note as unreliable.", tone: "error" };
     return { text: flags.includes("check_auto") ? "Auto (unconfirmed)" : "Clicked (unconfirmed)", title: "The browser reported a token, but Cloudflare has not confirmed it (yet).", tone: "stalled" };
   }
   return null;
@@ -73,6 +68,13 @@ export function reasonChip(outcome) {
   return el("span", { class: `reason reason-${outcome.tone}`, text: outcome.text, title: outcome.title });
 }
 
+/**
+ * The compact badges for a list row.
+ *
+ * Returns an empty fragment for an ordinary order, which is the point: a row with
+ * nothing to say must look exactly like every other row, or the badges stop
+ * meaning anything.
+ */
 export function orderBadges(order) {
   const badges = [];
   if (order.spamFlagged) {

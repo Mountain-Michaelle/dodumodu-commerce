@@ -84,6 +84,8 @@ ok("a failed click says \"Failed click\"", /Failed click/.test(txt({ botCheck: "
 ok("no challenge within 10 s reads unverified", /Unverified: no challenge/.test(txt({ botCheck: "missing", riskFlags: ["check_none"] })));
 ok("script blocked / error / stalled each have their own label",
   /script blocked/i.test(txt({ botCheck: "missing", riskFlags: ["check_script"] })) && /Check error/.test(txt({ botCheck: "missing", riskFlags: ["check_error"] })) && /Check stalled/.test(txt({ botCheck: "missing", riskFlags: ["check_stalled"] })));
+ok("a slow script is its own reason, not \"no challenge\"", /script slow/i.test(txt({ botCheck: "missing", riskFlags: ["check_slow"] })));
+ok("a claimed token on an order that carried none is called out", /Claimed a token, none received/.test(txt({ botCheck: "missing", riskFlags: ["check_auto"] })));
 ok("an order with no check tag shows no outcome badge", !/Auto|click|refused|Check/i.test(txt({ botCheck: "off", riskFlags: [] })));
 
 /* ---- the detail panel ---- */

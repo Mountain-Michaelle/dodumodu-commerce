@@ -49,7 +49,7 @@ const place = async (extra: Record<string, unknown>, productId = checked, key = 
 };
 const checkFlags = (flags: string[] | undefined) => (flags ?? []).filter((f) => f.startsWith("check_"));
 
-for (const [signal, flag] of [["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"], ["failed_click", "check_failed_click"], ["none", "check_none"], ["script", "check_script"], ["error", "check_error"]] as const) {
+for (const [signal, flag] of [["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"], ["failed_click", "check_failed_click"], ["none", "check_none"], ["slow", "check_slow"], ["script", "check_script"], ["error", "check_error"]] as const) {
   test(`checkSignal "${signal}" is stored as ${flag}, with the order`, async () => {
     const { res, row } = await place({ checkSignal: signal });
     assert.equal(res.status, 200, await res.clone().text());

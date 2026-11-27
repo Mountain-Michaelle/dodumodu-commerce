@@ -107,7 +107,7 @@ const HELD_ORDER_ID_BASE = 1_000_000_000;
 // ("constructor", "__proto__") can never resolve to anything but a listed signal.
 const CHECK_SIGNAL_FLAGS = new Map([
   ["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"],
-  ["failed_click", "check_failed_click"], ["none", "check_none"], ["script", "check_script"], ["error", "check_error"],
+  ["failed_click", "check_failed_click"], ["none", "check_none"], ["slow", "check_slow"], ["script", "check_script"], ["error", "check_error"],
 ]);
 const UNVERIFIED_PER_IP_PER_HOUR = 8;
 
