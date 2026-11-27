@@ -74,7 +74,7 @@ npm test
 
 ## Layer rule (don't break this)
 
-`routes/` → `services/` → `data/` (repos) or `external/` (OPay, R2). Nothing
+`routes/` → `services/` → `data/` (repos) or `external/` (R2). Nothing
 skips a layer. `db.ts` (with `dbDrivers/`) is the only place a DB connection is
 made; provider calls belong in registered adapters under `payments/`; each `*Repo.ts` is the
 only file that touches its table(s).
