@@ -172,7 +172,10 @@ export const orders = pgTable("orders", {
   quantity: integer("quantity").notNull().default(1), // total units ordered
   unitPrice: integer("unit_price").notNull(), // kobo, price of ONE unit at order time (the average per unit when packages were chosen)
   subtotal: integer("subtotal").notNull(), // unitPrice * quantity, before discount
-  discountPercent: integer("discount_percent").notNull().default(0), // snapshot of the tier applied
+  discountPercent: integer("discount_percent").notNull().default(0), // snapshot of the tier applied, as the NEAREST whole percent (older readers)
+  // Migration 0040. The exact discount applied, in basis points (100 = 1%, so 27.5% is 2750). NULL on orders placed before
+  // it existed: those were whole percents, so read it as discount_percent x 100.
+  discountBps: integer("discount_bps"),
   discountAmount: integer("discount_amount").notNull().default(0), // kobo saved
   amount: integer("amount").notNull(), // kobo, subtotal - discountAmount. This is what gets charged.
   currency: text("currency").notNull().default("NGN"),

@@ -5,7 +5,7 @@ import { createDb } from "../db";
 import { orderGuard, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
 import { orderSchema } from "../validation/orderSchema";
-import { orderService, ProductNotFoundError, PackageNotFoundError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
+import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
 import { CodNotAvailableError } from "../services/codPolicyService";
@@ -129,7 +129,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     noteOrderOutcomeInBackground(c, "validation_failed");
     return c.json({
       orderId: HELD_ORDER_ID_BASE, reference: "", status: "confirmed_cod", flaggedLate: false, packageId: parsed.data.packageId ?? null, packageItems: null,
-      quantity: parsed.data.quantity, unitPrice: 0, subtotal: 0, discountPercent: 0, discountAmount: 0, amount: 0,
+      quantity: parsed.data.quantity, unitPrice: 0, subtotal: 0, discountPercent: 0, discountBps: 0, discountAmount: 0, amount: 0,
     });
   }
 
@@ -173,7 +173,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
           reference: hold.held.reference,
           status: "confirmed_cod",
           flaggedLate: view.flaggedLate, packageId: view.packageId, packageItems: view.packageItems, quantity: view.quantity, unitPrice: view.unitPrice,
-          subtotal: view.subtotal, discountPercent: view.discountPercent, discountAmount: view.discountAmount, amount: view.amount,
+          subtotal: view.subtotal, discountPercent: view.discountPercent, discountBps: view.discountBps, discountAmount: view.discountAmount, amount: view.amount,
           checkoutUrl: undefined,
         });
       }
@@ -233,6 +233,7 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
       unitPrice: order.unitPrice,
       subtotal: order.subtotal,
       discountPercent: order.discountPercent,
+      discountBps: order.discountBps ?? order.discountPercent * 100,
       discountAmount: order.discountAmount,
       amount: order.amount,
       checkoutUrl,
@@ -246,6 +247,8 @@ ordersRoute.post("/create-order", orderGuard, async (c) => {
     };
     if (err instanceof ProductNotFoundError) { failed("product_not_found"); return c.json({ error: "Product not found" }, 404); }
     if (err instanceof PackageNotFoundError) return c.json({ error: "Invalid package selected" }, 400);
+    // 409: nothing was written. The customer was shown a different total than the server computes now.
+    if (err instanceof PriceChangedError) return c.json({ error: err.message, code: "price_changed", amount: err.currentAmount }, 409);
     if (err instanceof InvalidQuantityError) {
       return c.json({ error: "Invalid request", fields: { quantity: [err.message] } }, 400);
     }

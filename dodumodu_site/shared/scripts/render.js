@@ -2,7 +2,7 @@
 // this file turns it into elements. pricing.js supplies the numbers; this
 // file only lays them out.
 import {
-  computePriceBreakdown, computePackageBreakdown, packageDiscount, formatNaira, getNextTierNudge, resolveDiscountTier,
+  computePriceBreakdown, computePackageBreakdown, packageTiers, resolvePackageBps, discountAmountFor, formatBps, formatNaira, getNextTierNudge, resolveDiscountTier,
 } from "./pricing.js";
 import { srcsetFor, imageUrl, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS, intrinsicWidthFor } from "./imageUrls.js";
 
@@ -191,11 +191,36 @@ export function renderDeliveryOptions(selectEl, options) {
 }
 
 // ---- Package list -----------------------------------------------------------
-// One radio per package: the dot, the name, and the price LAST. Nothing is chosen until the customer chooses, so
-// the form's own "Choose a package" check and its focus-the-first-problem behaviour apply unchanged. The input
-// is a real radio (keyboard, screen reader, form value); the dot beside it is what is drawn. Names are free text
-// from the admin, so they are escaped here and wrap in CSS instead of pushing the price off the card.
-export function renderPackageSelector(container, fieldEl, packages, fallbackPrice = 0) {
+// One radio per package: the dot, the name (with the discount it earns), and the price LAST. Nothing is chosen until the
+// customer chooses, so the form's own "Choose a package" check and its focus-the-first-problem behaviour apply
+// unchanged. The input is a real radio (keyboard, screen reader, form value); the dot beside it is what is drawn. Names
+// are free text from the admin, so they are escaped here and wrap in CSS instead of pushing the price off the card.
+//
+// Each card shows what ONE of that package costs at the quantity currently chosen: the original price crossed out beside
+// the discounted one, but ONLY when that package's tier for that quantity actually takes something off. syncPackagePrices
+// repaints every card from the one quantity, in place, so the cards can never disagree with the price card below.
+function packageOffer(pkg, count, fallbackPrice) {
+  const price = pkg.price ?? fallbackPrice;
+  const bps = resolvePackageBps(packageTiers(pkg), count);
+  const off = discountAmountFor(price, bps);
+  return { price, bps, now: price - off, discounted: bps > 0 && off > 0 };
+}
+
+export function syncPackagePrices(container, packages, count, fallbackPrice = 0) {
+  const cards = container ? container.querySelectorAll(".package-option") : [];
+  packages.forEach((pkg, i) => {
+    const card = cards[i];
+    if (!card) return;
+    const offer = packageOffer(pkg, count, fallbackPrice);
+    card.querySelector(".package-price").innerHTML = offer.discounted
+      ? `<s class="package-was">${formatNaira(offer.price)}</s><span class="package-now">${formatNaira(offer.now)}</span>`
+      : formatNaira(offer.price);
+    card.querySelector(".package-badge-slot").innerHTML = offer.discounted
+      ? `<span class="package-badge">${formatBps(offer.bps)}% off</span>` : "";
+  });
+}
+
+export function renderPackageSelector(container, fieldEl, packages, fallbackPrice = 0, count = 1) {
   if (!container || !fieldEl) return;
   fieldEl.classList.toggle("field--hidden", packages.length === 0);
   container.innerHTML = packages.map((pkg) => `
@@ -203,11 +228,12 @@ export function renderPackageSelector(container, fieldEl, packages, fallbackPric
       <input class="package-radio" type="radio" name="packageId" value="${escapeHtml(pkg.id)}">
       <span class="package-dot" aria-hidden="true"></span>
       <span class="package-text">
-        <span class="package-name">${escapeHtml(pkg.label)}</span>${packageDiscount(pkg) > 0 ? `
-        <span class="package-badge">${packageDiscount(pkg)}% off</span>` : ""}
+        <span class="package-name">${escapeHtml(pkg.label)}</span>
+        <span class="package-badge-slot"></span>
       </span>
-      <span class="package-price">${formatNaira(pkg.price ?? fallbackPrice)}</span>
+      <span class="package-price"></span>
     </label>`).join("");
+  syncPackagePrices(container, packages, count, fallbackPrice);
 }
 
 export function renderQuantityStepper(container, quantity, maxOrderQuantity, onChange) {
@@ -242,6 +268,9 @@ export function renderQuantityStepper(container, quantity, maxOrderQuantity, onC
 export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg = null) {
   if (!container) return null;
   const breakdown = pkg ? computePackageBreakdown(pkg, quantity) : computePriceBreakdown(unitPrice, quantity, tiers);
+  // A discount counts only if it takes at least one kobo off: no crossed-out price, row or badge for a discount of nothing.
+  const discounted = pkg ? breakdown.discountAmount > 0 : breakdown.discountPercent > 0;
+  const percentText = pkg ? formatBps(breakdown.discountBps) : String(breakdown.discountPercent);
   const units = quantity;
   const row = (label, value) => `<div class="price-breakdown-row"><span>${label}</span><span>${value}</span></div>`;
 
@@ -253,24 +282,28 @@ export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg 
     ]
     : [row("Unit price", formatNaira(breakdown.unitPrice)), row("Quantity", units), row("Subtotal", formatNaira(breakdown.subtotal))];
 
-  if (breakdown.discountPercent > 0) {
+  if (discounted) {
     rows.push(`
       <div class="price-breakdown-row price-breakdown-discount">
-        <span>Discount (${breakdown.discountPercent}%)</span>
+        <span>Discount (${percentText}%)</span>
         <span>&minus;${formatNaira(breakdown.discountAmount)}</span>
       </div>`);
   }
 
   if (pkg) rows.push(row("Unit price", `${formatNaira(pkg.price)} &times; ${quantity}`));
 
+  // A package's Total shows what it would have been beside what it is, whenever a discount applies at this quantity.
+  const totalText = pkg && discounted
+    ? `<span class="price-total"><s class="price-was">${formatNaira(breakdown.subtotal)}</s><span class="price-now">${formatNaira(breakdown.amount)}</span></span>`
+    : `<span>${formatNaira(breakdown.amount)}</span>`;
   rows.push(`
     <div class="price-breakdown-row" data-emphasis="true">
-      <span>Total</span><span>${formatNaira(breakdown.amount)}</span>
+      <span>Total</span>${totalText}
     </div>`);
 
   // Appears the moment a discount tier applies.
-  if (breakdown.discountPercent > 0) {
-    rows.push(`<span class="price-breakdown-badge">${breakdown.discountPercent}% off &middot; save ${formatNaira(breakdown.discountAmount)}</span>`);
+  if (discounted) {
+    rows.push(`<span class="price-breakdown-badge">${percentText}% off &middot; save ${formatNaira(breakdown.discountAmount)}</span>`);
   }
 
   // A package carries its own discount, so there is no quantity ladder to climb or to list.

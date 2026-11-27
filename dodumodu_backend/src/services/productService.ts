@@ -1,3 +1,4 @@
+import { MAX_PACKAGE_DISCOUNT_BPS, MAX_PACKAGE_TIERS, MAX_PACKAGE_TIER_QUANTITY, type PackageDiscountTier } from "./discountService";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { products as productsTable, categories as categoriesTable } from "../schema";
@@ -28,7 +29,7 @@ export type ProductInput = {
   price: number;
   // A package is a bundle: `quantity` units for ONE bundle `price` (kobo). Ordering a product that
   // has packages never uses `price` above; see normalizePackages.
-  packageOptions: { id: string; label: string; quantity: number; price: number; discountPercent: number }[];
+  packageOptions: { id: string; label: string; quantity: number; price: number; discountTiers?: { minQuantity: number; discountBps: number }[]; discountPercent?: number }[];
   categoryId: number | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -44,31 +45,32 @@ export type ProductInput = {
  * (ignoring case) carrying different numbers - because choosing silently between two prices is the
  * mistake this exists to prevent; that is refused and named.
  */
-export function normalizePackages(options: ProductInput["packageOptions"]): ProductInput["packageOptions"] {
-  const byId = new Map<string, ProductInput["packageOptions"][number]>();
-  const byName = new Map<string, ProductInput["packageOptions"][number]>();
-  const clean: ProductInput["packageOptions"] = [];
+export function normalizePackages(options: ProductInput["packageOptions"]): StoredPackage[] {
+  const byId = new Map<string, StoredPackage>();
+  const byName = new Map<string, StoredPackage>();
+  const clean: StoredPackage[] = [];
   for (const raw of options) {
-    const option = { id: raw.id.trim(), label: raw.label.trim().replace(/\s+/g, " "), quantity: raw.quantity, price: raw.price, discountPercent: raw.discountPercent ?? 0 };
-    if (!option.id || !option.label) {
+    const label = raw.label.trim().replace(/\s+/g, " ");
+    const quantity = raw.quantity;
+    const price = raw.price;
+    if (!raw.id.trim() || !label) {
       throw new ValidationError("Every package needs a name", { packageOptions: ["Give each package a name"] });
     }
-    if (!Number.isInteger(option.quantity) || option.quantity < 1) {
-      throw new ValidationError(`"${option.label}" needs a quantity of at least 1`, { packageOptions: ["Quantity must be a whole number, 1 or more"] });
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new ValidationError(`"${label}" needs a quantity of at least 1`, { packageOptions: ["Quantity must be a whole number, 1 or more"] });
     }
-    if (!Number.isInteger(option.price) || option.price <= 0) {
-      throw new ValidationError(`"${option.label}" needs a price greater than zero`, { packageOptions: ["Price must be a whole number of kobo"] });
+    if (!Number.isInteger(price) || price <= 0) {
+      throw new ValidationError(`"${label}" needs a price greater than zero`, { packageOptions: ["Price must be a whole number of kobo"] });
     }
-    if (!Number.isInteger(option.discountPercent) || option.discountPercent < 0 || option.discountPercent > 90) {
-      throw new ValidationError(`"${option.label}" needs a discount between 0% and 90%`, { packageOptions: ["Discount must be a whole percent from 0 to 90"] });
-    }
-    const same = (a: typeof option, b: typeof option) => a.quantity === b.quantity && a.price === b.price
-      && a.discountPercent === b.discountPercent && a.label.toLowerCase() === b.label.toLowerCase();
+    const option: StoredPackage = { id: raw.id.trim(), label, quantity, price, discountTiers: normalizeTiers(label, raw) };
+
+    const same = (a: StoredPackage, b: StoredPackage) => a.quantity === b.quantity && a.price === b.price
+      && JSON.stringify(a.discountTiers) === JSON.stringify(b.discountTiers) && a.label.toLowerCase() === b.label.toLowerCase();
     const known = byId.get(option.id) ?? byName.get(option.label.toLowerCase());
     if (known) {
       if (same(known, option)) continue;
       throw new ValidationError(`There is already a package called "${known.label}" with different details`, {
-        packageOptions: [`"${known.label}" appears twice with different quantity, price or discount`],
+        packageOptions: [`"${known.label}" appears twice with different quantity, price or discounts`],
       });
     }
     byId.set(option.id, option);
@@ -76,6 +78,35 @@ export function normalizePackages(options: ProductInput["packageOptions"]): Prod
     clean.push(option);
   }
   return clean;
+}
+
+export type StoredPackage = { id: string; label: string; quantity: number; price: number; discountTiers: PackageDiscountTier[] };
+
+/**
+ * One package's discount tiers, validated: whole quantities of 1..1000, whole basis points of 0..9000 (so at most two
+ * decimals of a percent), no quantity twice, at most 20 tiers. Stored sorted by quantity. A client from before tiers
+ * may send one whole `discountPercent`, which becomes a single quantity-1 tier. These tiers belong to THIS package only.
+ */
+function normalizeTiers(label: string, raw: ProductInput["packageOptions"][number]): PackageDiscountTier[] {
+  const fail = (message: string) => new ValidationError(`"${label}": ${message}`, { packageOptions: [`"${label}": ${message}`] });
+  let tiers = raw.discountTiers;
+  if (tiers === undefined || tiers === null) {
+    tiers = typeof raw.discountPercent === "number" && raw.discountPercent > 0 ? [{ minQuantity: 1, discountBps: Math.round(raw.discountPercent * 100) }] : [];
+  }
+  if (!Array.isArray(tiers)) throw fail("discount tiers must be a list");
+  if (tiers.length > MAX_PACKAGE_TIERS) throw fail(`at most ${MAX_PACKAGE_TIERS} discount tiers`);
+  const seen = new Set<number>();
+  for (const t of tiers) {
+    const q = (t as { minQuantity?: unknown })?.minQuantity;
+    const bps = (t as { discountBps?: unknown })?.discountBps;
+    if (typeof q !== "number" || !Number.isInteger(q)) throw fail("every discount needs a whole quantity");
+    if (q < 1 || q > MAX_PACKAGE_TIER_QUANTITY) throw fail(`quantity ${q} is outside 1 to ${MAX_PACKAGE_TIER_QUANTITY}`);
+    if (typeof bps !== "number" || !Number.isInteger(bps)) throw fail(`the discount for quantity ${q} must be a percentage with at most two decimals`);
+    if (bps < 0 || bps > MAX_PACKAGE_DISCOUNT_BPS) throw fail(`the discount for quantity ${q} must be between 0% and ${MAX_PACKAGE_DISCOUNT_BPS / 100}%`);
+    if (seen.has(q)) throw fail(`quantity ${q} appears twice`);
+    seen.add(q);
+  }
+  return [...tiers].map((t) => ({ minQuantity: t.minQuantity, discountBps: t.discountBps })).sort((x, y) => x.minQuantity - y.minQuantity);
 }
 
 export const productService = {

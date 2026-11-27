@@ -30,10 +30,10 @@ export class PaymentUnavailableError extends Error {}
  */
 export class PaymentMethodMismatchError extends Error {}
 
-type PackageOption = { id: string; label: string; quantity?: number; price?: number | null; discountPercent?: number };
+type PackageOption = { id: string; label: string; quantity?: number; price?: number | null; discountTiers?: unknown; discountPercent?: unknown };
 
 /** The chosen package as it is frozen on the order (orders.package_items holds it as a one-item list). */
-export type OrderLine = { id: string; label: string; quantity: number; price: number; discountPercent: number; count: number };
+export type OrderLine = { id: string; label: string; quantity: number; price: number; discountBps: number; count: number };
 
 type Selection = {
   /** null for a product without packages (priced as unit price x quantity). */
@@ -75,8 +75,9 @@ function resolveSelection(
   return {
     lines: [{
       id: option.id, label: option.label, quantity: bundle, price: option.price ?? product.price,
-      // The package's own discount. A package saved before discounts existed has none.
-      discountPercent: Number.isInteger(option.discountPercent) && (option.discountPercent as number) >= 0 && (option.discountPercent as number) <= 100 ? (option.discountPercent as number) : 0,
+      // THIS package's tier for THIS quantity (basis points), resolved once here and snapshotted on the order. A package
+      // with no tiers (or saved before they existed) has none.
+      discountBps: discountService.resolvePackageBps(discountService.packageTiers(option), count),
       count,
     }],
     units,
@@ -89,11 +90,24 @@ function resolveSelection(
 function priceSelection(product: { price: number }, selection: Selection, tiers: Parameters<typeof discountService.computePriceBreakdown>[2]) {
   if (selection.lines === null) {
     const { unitPrice, subtotal, discountPercent, discountAmount, amount } = discountService.computePriceBreakdown(product.price, selection.units, tiers);
-    return { unitPrice, subtotal, discountPercent, discountAmount, amount };
+    return { unitPrice, subtotal, discountPercent, discountBps: discountPercent * 100, discountAmount, amount };
   }
-  const { subtotal, discountPercent, discountAmount, amount } = discountService.computePackageBreakdown(selection.lines[0], selection.count);
-  // Kept so exports and older readers still have a per-item number (the average); the package in package_items is the record.
-  return { unitPrice: Math.round(subtotal / selection.units), subtotal, discountPercent, discountAmount, amount };
+  const line = selection.lines[0];
+  const subtotal = line.price * selection.count;
+  const discountAmount = discountService.discountAmountFor(subtotal, line.discountBps);
+  // discount_percent is a whole-number column read by older code, so it carries the NEAREST whole percent; the exact
+  // figure (27.5% = 2750) is discount_bps. unit_price is the per-item average before discount, as it always was.
+  return {
+    unitPrice: Math.round(subtotal / selection.units), subtotal, discountPercent: Math.round(line.discountBps / 100),
+    discountBps: line.discountBps, discountAmount, amount: subtotal - discountAmount,
+  };
+}
+
+/** Thrown when the total the customer was shown is not what the server computes now (see orderSchema.expectedAmount). */
+export class PriceChangedError extends Error {
+  constructor(public readonly currentAmount: number) {
+    super("The price changed while you were ordering. Please refresh the page to see the current price.");
+  }
 }
 
 export function generateReference(): string {
@@ -186,7 +200,15 @@ export const orderService = {
     // One tier lookup, for THIS product: its own tiers, or the global ones when it has none.
     // A package carries its own discount, so only a product WITHOUT packages needs the tier table (one lookup, for that product).
     const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
-    const { unitPrice, subtotal, discountPercent, discountAmount, amount } = priceSelection(product, selection, tiers);
+    const { unitPrice, subtotal, discountPercent, discountBps, discountAmount, amount } = priceSelection(product, selection, tiers);
+
+    // The page the customer is looking at was built from a snapshot of the product; the charge is computed from the
+    // live row. If an admin changed a package price or discount in between (or a republish has not landed yet), the two
+    // can differ. Refuse, and say so, rather than charge an amount the customer was never shown. Compared, never trusted.
+    if (input.expectedAmount !== undefined && input.expectedAmount !== amount) {
+      console.log(JSON.stringify({ event: "price_changed", productId: input.productId, shown: input.expectedAmount, current: amount }));
+      throw new PriceChangedError(amount);
+    }
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
@@ -251,6 +273,7 @@ export const orderService = {
         unitPrice,
         subtotal,
         discountPercent,
+        discountBps,
         discountAmount,
         amount,
         reference,
@@ -319,7 +342,7 @@ export const orderService = {
    */
   async previewOrder(db: Db, env: Env, input: OrderInput): Promise<{
     reference: string; flaggedLate: boolean; packageId: string | null; packageItems: OrderLine[] | null; quantity: number; unitPrice: number;
-    subtotal: number; discountPercent: number; discountAmount: number; amount: number;
+    subtotal: number; discountPercent: number; discountBps: number; discountAmount: number; amount: number;
   }> {
     const product = await productsRepo.findById(db, input.productId);
     if (!product || !product.active) throw new ProductNotFoundError(String(input.productId));

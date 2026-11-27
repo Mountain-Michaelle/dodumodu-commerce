@@ -358,29 +358,40 @@ for (const quantity of [1, 2, 3, 5, 20]) {
   }
 }
 
-// A package, bought N times: price x N less THE PACKAGE'S OWN discount, a Total that is the SUM for the whole quantity,
-// and no quantity ladder (the tiers do not apply to a package).
-const trio = { label: "Buy 2 get 1 free (3 bottles)", price: 3000000, discountPercent: 20 };
+// A package, bought N times: price x N less THE PACKAGE'S OWN tier for N, a Total that is the SUM for the whole quantity,
+// the original crossed out beside it only when a discount applies, and no shared quantity ladder.
+const trio = { label: "Buy 2 get 1 free (3 bottles)", price: 3000000, discountTiers: [
+  { minQuantity: 1, discountBps: 0 }, { minQuantity: 2, discountBps: 2000 }, { minQuantity: 3, discountBps: 2709 }] };
+const packageTotal = (html) => (html.match(/price-now">([^<]+)</) || html.match(/data-emphasis="true">\s*<span>Total<\/span><span>([^<]+)</) || [])[1];
 for (const count of [1, 2, 3, 5]) {
   const box = { innerHTML: "" };
   const expected = computePackageBreakdown(trio, count);
   renderPriceBreakdown(box, null, count, previewTiers, trio);
-  const sum = trio.price * count - Math.round((trio.price * count * 20) / 100);
+  const bps = count >= 3 ? 2709 : count >= 2 ? 2000 : 0;
+  const sub = trio.price * count;
+  const sum = sub - Number((BigInt(sub) * BigInt(bps) + 5000n) / 10000n);
   ok(`price card: ${count} x package total is the sum for the whole quantity`,
-    totalOf(box.innerHTML) === formatNaira(sum) && sum === expected.amount, totalOf(box.innerHTML));
+    packageTotal(box.innerHTML) === formatNaira(sum) && sum === expected.amount, packageTotal(box.innerHTML));
   ok(`price card: ${count} x package names itself, its quantity and its unit price calculation`,
     box.innerHTML.includes(trio.label) && box.innerHTML.includes(`${formatNaira(trio.price)} &times; ${count}`));
-  ok(`price card: ${count} x package lists the unit price below the discount and above the total`,
-    box.innerHTML.indexOf("Unit price") > box.innerHTML.indexOf("Discount (20%)")
-    && box.innerHTML.indexOf("Unit price") < box.innerHTML.indexOf(">Total<"));
-  ok(`price card: ${count} x package shows ITS discount whatever the quantity, and no quantity ladder`,
-    box.innerHTML.includes("20% off") && !box.innerHTML.includes("price-breakdown-tier") && !box.innerHTML.includes("tier-nudge"));
+  ok(`price card: ${count} x package crosses out the original only when its tier takes something off`,
+    box.innerHTML.includes('<s class="price-was">') === (bps > 0)
+    && (bps === 0 || box.innerHTML.includes(`<s class="price-was">${formatNaira(sub)}</s>`)));
+  ok(`price card: ${count} x package shows the exact percent, and no quantity ladder`,
+    (bps === 0 ? !box.innerHTML.includes("% off") : box.innerHTML.includes(`${bps / 100}% off`) && box.innerHTML.includes(`Discount (${bps / 100}%)`))
+    && !box.innerHTML.includes("price-breakdown-tier") && !box.innerHTML.includes("tier-nudge"));
+  if (bps > 0) ok(`price card: ${count} x package lists the unit price below the discount and above the total`,
+    box.innerHTML.indexOf("Unit price") > box.innerHTML.indexOf("Discount (") && box.innerHTML.indexOf("Unit price") < box.innerHTML.indexOf(">Total<"));
 }
 {
   const box = { innerHTML: "" };
-  renderPriceBreakdown(box, null, 2, previewTiers, { label: "Plain", price: 1000000, discountPercent: 0 });
-  ok("price card: a package with no discount shows no discount row and no badge",
-    !box.innerHTML.includes("Discount (") && !box.innerHTML.includes("price-breakdown-badge") && totalOf(box.innerHTML) === formatNaira(2000000));
+  renderPriceBreakdown(box, null, 2, previewTiers, { label: "Plain", price: 1000000, discountTiers: [] });
+  ok("price card: a package with no discount shows no discount row, badge or crossed-out price",
+    !box.innerHTML.includes("Discount (") && !box.innerHTML.includes("price-breakdown-badge") && !box.innerHTML.includes("<s ") && packageTotal(box.innerHTML) === formatNaira(2000000));
+  // a tier that rounds to nothing (1 kobo x 1%) is NOT a discount: nothing is crossed out
+  const tiny = { innerHTML: "" };
+  renderPriceBreakdown(tiny, null, 1, previewTiers, { label: "Tiny", price: 10, discountTiers: [{ minQuantity: 1, discountBps: 100 }] });
+  ok("price card: a discount that rounds to zero kobo is not shown or crossed out", !tiny.innerHTML.includes("<s ") && !tiny.innerHTML.includes("Discount ("));
 }
 
 ok("price card: survives a page with no card", renderPriceBreakdown(null, unitPriceKobo, 3, previewTiers) === null);

@@ -904,8 +904,8 @@ export function ordersView({ shell, identity }) {
               ["Quantity", String(order.quantity)],
               ["Unit price", formatNaira(order.unitPrice)],
             ]),
-          ["Discount", order.discountPercent > 0
-            ? `${order.discountPercent}% (−${formatNaira(order.discountAmount)})`
+          ["Discount", (order.discountBps ?? order.discountPercent * 100) > 0
+            ? `${(order.discountBps ?? order.discountPercent * 100) / 100}% (−${formatNaira(order.discountAmount)})`
             : "—"],
           ["Total paid", el("span", { class: "strong", text: formatNaira(order.amount) })],
           ["Payment method", order.paymentMethod === "cod" ? "Pay on delivery" : "Paid up front"],

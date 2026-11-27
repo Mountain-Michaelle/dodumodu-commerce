@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import type { OrderInput } from "../validation/orderSchema";
-import { orderService, ProductNotFoundError, InvalidQuantityError, PackageNotFoundError, PaymentUnavailableError, PaymentMethodMismatchError } from "./orderService";
+import { orderService, ProductNotFoundError, InvalidQuantityError, PackageNotFoundError, PriceChangedError, PaymentUnavailableError, PaymentMethodMismatchError } from "./orderService";
 import { CodNotAvailableError } from "./codPolicyService";
 import { ordersRepo } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
@@ -189,12 +189,14 @@ test("a same-method replay still returns the stored order and writes nothing", a
 });
 
 
-// ---- packages: each carries its own discount -----------------------------------------------------
+// ---- packages: each owns its quantity tiers (basis points) -----------------------------------------
 const PACKAGES = [
-  { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountPercent: 0 },
-  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountPercent: 10 },
-  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20 },
-  { id: "legacy", label: "Old style package", price: 1200000 }, // saved before bundles and discounts: no quantity, no discount
+  { id: "single", label: "1 bottle", quantity: 1, price: 1500000, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 3, discountBps: 1000 }] },
+  { id: "duo", label: "2 bottles", quantity: 2, price: 2700000, discountTiers: [{ minQuantity: 1, discountBps: 2750 }, { minQuantity: 2, discountBps: 3000 }, { minQuantity: 4, discountBps: 4000 }] },
+  { id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 2709 }] },
+  { id: "plain", label: "No discounts", quantity: 1, price: 1000000, discountTiers: [] },
+  { id: "old", label: "Saved with one whole percent", quantity: 1, price: 1200000, discountPercent: 20 }, // before tiers existed
+  { id: "ancient", label: "Saved before bundles and discounts", price: 1200000 },
 ];
 // Global tiers that would give EVERY quantity 50% off: a package must never see them.
 const GLOBAL_TIERS = [{ id: 1, minQuantity: 1, discountPercent: 50, label: null, active: true, productId: null }];
@@ -205,61 +207,75 @@ function withPackages() {
   discountTiersRepo.findActive = async () => { tierLookups += 1; return GLOBAL_TIERS as never; };
 }
 const last = () => inserted[inserted.length - 1] as Record<string, any>;
+const place = (packageId: string, quantity: number, over: Record<string, unknown> = {}) =>
+  orderService.createOrder(db, env, order({ packageId, quantity, paymentMethod: "pay_now", ...over } as never));
 
-test("packages: the order is package price x quantity, less THAT PACKAGE'S discount, and the total is the sum", async () => {
+test("packages: every quantity threshold of a package resolves to its own tier (highest not above the quantity)", async () => {
+  withPackages();
+  const bpsAt = async (id: string, qty: number) => { await place(id, qty); return last().discountBps; };
+  // duo: 1 -> 27.5%, 2-3 -> 30%, 4+ -> 40%
+  assert.deepEqual([await bpsAt("duo", 1), await bpsAt("duo", 2), await bpsAt("duo", 3), await bpsAt("duo", 4), await bpsAt("duo", 5), await bpsAt("duo", 10)],
+    [2750, 3000, 3000, 4000, 4000, 4000]);
+  // single: 1-2 -> 0%, 3+ -> 10%
+  assert.deepEqual([await bpsAt("single", 1), await bpsAt("single", 2), await bpsAt("single", 3), await bpsAt("single", 20)], [0, 0, 1000, 1000]);
+});
+
+test("packages: decimal percentages are priced and stored EXACTLY (27.09% of 30,000 x 2)", async () => {
+  withPackages();
+  await place("trio", 2);
+  const row = last();
+  assert.equal(row.subtotal, 6000000);
+  assert.equal(row.discountBps, 2709, "the exact figure is kept in basis points");
+  assert.equal(row.discountPercent, 27, "the whole-number column carries the nearest whole percent for older readers");
+  assert.equal(row.discountAmount, 1625400, "6,000,000 x 2709 / 10,000 = 1,625,400 kobo");
+  assert.equal(row.amount, 4374600, "the total for the whole quantity, after the discount");
+  assert.deepEqual(row.packageItems, [{ id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountBps: 2709, count: 2 }]);
+});
+
+test("packages: the order records the tier that applied, never what the client claims", async () => {
   withPackages();
   await orderService.createOrder(db, env, order({
-    packageId: "trio", quantity: 2, paymentMethod: "pay_now",
+    packageId: "duo", quantity: 2, paymentMethod: "pay_now",
     // @ts-expect-error money fields are not part of the schema; a hostile client may still send them
-    amount: 1, subtotal: 1, unitPrice: 1, discountPercent: 99,
+    amount: 1, subtotal: 1, unitPrice: 1, discountPercent: 99, discountBps: 9000,
   }));
-  const row = last();
-  assert.equal(row.subtotal, 6000000, "2 x 30,000");
-  assert.equal(row.discountPercent, 20, "the trio's own 20%, not what the client sent");
-  assert.equal(row.discountAmount, 1200000);
-  assert.equal(row.amount, 4800000, "the total for the whole quantity, after the discount");
-  assert.equal(row.quantity, 6, "items shipped: 3 per package x 2");
-  assert.equal(row.packageId, "trio");
-  assert.deepEqual(row.packageItems, [{ id: "trio", label: "Buy 2 get 1 free (3 bottles)", quantity: 3, price: 3000000, discountPercent: 20, count: 2 }]);
+  assert.equal(last().discountBps, 3000);
+  assert.equal(last().amount, 5400000 - 1620000);
 });
 
-test("packages: choosing another package changes the discount, separately", async () => {
+test("packages: switching packages at the same quantity changes the discount, and each package keeps its own", async () => {
   withPackages();
-  const percentFor = async (packageId: string) => {
-    await orderService.createOrder(db, env, order({ packageId, quantity: 1 }));
-    return last().discountPercent;
-  };
-  assert.deepEqual([await percentFor("single"), await percentFor("duo"), await percentFor("trio")], [0, 10, 20]);
-});
-
-test("packages: the discount is the package's at ANY quantity", async () => {
-  withPackages();
-  for (const quantity of [1, 2, 3, 4]) {
-    await orderService.createOrder(db, env, order({ packageId: "duo", quantity, paymentMethod: "pay_now" }));
-    assert.equal(last().discountPercent, 10, `quantity ${quantity}`);
-    assert.equal(last().subtotal, 2700000 * quantity);
+  const seen: Record<string, number[]> = {};
+  for (const id of ["single", "duo", "trio", "single", "duo"]) {
+    await place(id, 3);
+    (seen[id] ||= []).push(last().discountBps);
   }
+  assert.deepEqual(seen, { single: [1000, 1000], duo: [3000, 3000], trio: [2709] });
+});
+
+test("packages: no discount list, or no tier at the quantity, means no discount", async () => {
+  withPackages();
+  await place("plain", 5); assert.equal(last().discountBps, 0); assert.equal(last().amount, 5000000);
+  await place("single", 2); assert.equal(last().discountBps, 0, "single starts discounting at 3");
+});
+
+test("packages: a package saved with one whole percent still discounts, as a quantity-1 tier", async () => {
+  withPackages();
+  await place("old", 1); assert.equal(last().discountBps, 2000); assert.equal(last().amount, 960000);
+  await place("old", 4); assert.equal(last().discountBps, 2000, "the same percent at any quantity, as it always was");
+  await place("ancient", 2); assert.equal(last().discountBps, 0); assert.equal(last().quantity, 2);
 });
 
 test("packages: global tiers are never consulted for a package (no tier lookup at all)", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "single", quantity: 1 }));
+  await place("plain", 1);
   assert.equal(tierLookups, 0, "the package is priced from the product row alone");
-  assert.equal(last().discountPercent, 0, "not the global 50%");
-  assert.equal(last().amount, 1500000);
-});
-
-test("packages: a package saved before discounts existed has none", async () => {
-  withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "legacy", quantity: 2 }));
-  assert.equal(last().discountPercent, 0);
-  assert.equal(last().quantity, 2);
-  assert.equal(last().amount, 2400000);
+  assert.equal(last().discountBps, 0, "not the global 50%");
 });
 
 test("packages: a bundle's size counts in the order's total ITEMS, not in its discount", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 2, paymentMethod: "pay_now" }));
+  await place("trio", 2);
   assert.equal(last().quantity, 6, "6 bottles ship");
   assert.equal(last().unitPrice, 1000000, "average per bottle BEFORE discount (as unit_price always is): 60,000 / 6");
 });
@@ -275,15 +291,17 @@ test("packages: an unknown package, or none at all, is refused and writes nothin
 test("packages: the quantity must be a whole number from 1, and total ITEMS may not pass the ceiling", async () => {
   withPackages();
   for (const quantity of [0, -2, 1.5, 21]) {
-    await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "single", quantity })), (e: unknown) => e instanceof InvalidQuantityError, String(quantity));
+    await assert.rejects(() => place("single", quantity), (e: unknown) => e instanceof InvalidQuantityError, String(quantity));
   }
-  await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "trio", quantity: 7, paymentMethod: "pay_now" })), (e: unknown) => e instanceof InvalidQuantityError); // 21 bottles
+  await assert.rejects(() => place("trio", 7), (e: unknown) => e instanceof InvalidQuantityError); // 21 bottles
   assert.equal(inserted.length, 0);
 });
 
-test("packages: exactly the ceiling of items is allowed", async () => {
+test("packages: exactly the ceiling of items is allowed, and the top tier applies there", async () => {
   withPackages();
-  await orderService.createOrder(db, env, order({ packageId: "trio", quantity: 6, paymentMethod: "pay_now" })); // 18 items
+  await place("single", 20); // 20 items
+  assert.equal(last().quantity, 20); assert.equal(last().discountBps, 1000);
+  await place("trio", 6); // 18 items
   assert.equal(last().quantity, 18);
 });
 
@@ -298,6 +316,39 @@ test("packages: the pay-on-delivery ceiling counts ITEMS, so 2 trios (6 bottles)
   assert.equal(last().quantity, 3);
 });
 
+test("price guard: the total the customer was shown must equal the server's, or the order is refused untouched", async () => {
+  withPackages();
+  await place("duo", 2, { expectedAmount: 3780000 });
+  assert.equal(last().amount, 3780000, "5,400,000 less 30% = 3,780,000: matches, so the order is placed");
+  inserted = [];
+  for (const shown of [3780001, 3779999, 0, 5400000]) {
+    await assert.rejects(() => place("duo", 2, { expectedAmount: shown }), (e: unknown) => e instanceof PriceChangedError && e.currentAmount === 3780000, String(shown));
+  }
+  assert.equal(inserted.length, 0, "nothing written");
+  await place("duo", 2); // a client that does not send it (older page) is priced normally
+  assert.equal(last().amount, 3780000);
+});
+
+test("price guard: a mismatch is refused BEFORE any payment checkout is created", async () => {
+  withPackages();
+  let checkouts = 0;
+  const original = paymentService.createCheckout;
+  paymentService.createCheckout = async () => { checkouts += 1; return "https://pay.example/x"; };
+  try {
+    await assert.rejects(() => place("duo", 1, { expectedAmount: 1 }), PriceChangedError);
+    assert.equal(checkouts, 0, "no checkout session for an order that was refused");
+    await place("duo", 1, { expectedAmount: 1957500 });
+    assert.equal(checkouts, 1);
+  } finally { paymentService.createCheckout = original; }
+});
+
+test("price guard: also protects a product without packages", async () => {
+  stubRepos();
+  await assert.rejects(() => orderService.createOrder(db, env, order({ quantity: 2, expectedAmount: 1 })), PriceChangedError);
+  await orderService.createOrder(db, env, order({ quantity: 2, expectedAmount: 2700000 }));
+  assert.equal(last().amount, 2700000);
+});
+
 test("packages: a product WITHOUT packages cannot be ordered by package id, and still prices unit x quantity with its tiers", async () => {
   stubRepos();
   await assert.rejects(() => orderService.createOrder(db, env, order({ packageId: "x", quantity: 1 })), (e: unknown) => e instanceof PackageNotFoundError);
@@ -305,6 +356,7 @@ test("packages: a product WITHOUT packages cannot be ordered by package id, and 
   assert.equal(last().packageItems, null);
   assert.equal(last().unitPrice, 1500000);
   assert.equal(last().amount, 3000000 - 300000);
+  assert.equal(last().discountBps, 1000, "the whole-percent tier, in basis points");
 });
 
 test("tiers per product: a product's own tiers replace the global set, and fall back to it when it has none", () => {
@@ -340,7 +392,7 @@ test("previewOrder (held orders) prices a package order exactly like createOrder
   const view = await orderService.previewOrder(db, env, input);
   await orderService.createOrder(db, env, input);
   const row = last();
-  for (const k of ["quantity", "subtotal", "discountPercent", "discountAmount", "amount", "unitPrice", "packageId"]) {
+  for (const k of ["quantity", "subtotal", "discountPercent", "discountBps", "discountAmount", "amount", "unitPrice", "packageId"]) {
     assert.deepEqual((view as Record<string, unknown>)[k], row[k], k);
   }
   assert.deepEqual(view.packageItems, row.packageItems);

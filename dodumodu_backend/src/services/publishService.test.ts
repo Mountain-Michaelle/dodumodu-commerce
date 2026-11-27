@@ -201,6 +201,27 @@ test("every publish writes a complete snapshot, so the build never reads a draft
   });
 });
 
+test("a published snapshot carries every package's discount tiers untouched (the storefront prices from this)", async () => {
+  const tiers = [{ minQuantity: 1, discountBps: 2750 }, { minQuantity: 3, discountBps: 2709 }, { minQuantity: 5, discountBps: 2580 }];
+  const packages = [
+    { id: "a", label: "A", quantity: 1, price: 1500000, discountTiers: tiers },
+    { id: "b", label: "B", quantity: 3, price: 3000000, discountTiers: [{ minQuantity: 2, discountBps: 1000 }] },
+    { id: "c", label: "C", quantity: 1, price: 500000, discountTiers: [] },
+  ];
+  const original = PRODUCT.packageOptions;
+  (PRODUCT as { packageOptions: unknown }).packageOptions = packages;
+  try {
+    await withHarness(ok, async (ctx) => {
+      await publishService.publish(db, env("tok"), "glow-serum", "owner@test");
+      const product = (ctx.rows[0].payload as { product: { packageOptions: typeof packages } }).product;
+      assert.deepEqual(product.packageOptions, packages, "tiers, order and isolation survive the snapshot exactly");
+      assert.deepEqual(product.packageOptions[1].discountTiers, [{ minQuantity: 2, discountBps: 1000 }], "package B kept ITS tiers, not A's");
+    });
+  } finally {
+    (PRODUCT as { packageOptions: unknown }).packageOptions = original;
+  }
+});
+
 test("a retry is a NEW build against the SAME publish and creates no second snapshot", async () => {
   await withHarness(ok, async (ctx) => {
     const published = await publishService.publish(db, env(""), "glow-serum", "owner@test");

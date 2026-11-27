@@ -10,51 +10,83 @@ import {
 } from "../ui.js";
 import { mountDeploymentStatus, mountStatusUnavailable } from "../deployStatus.js";
 import { tierEditor } from "./settings.js";
+import { packageTiers, formatBps, discountAmountFor } from "../../pricing.js";
 
 // Packages.
 //
-// A package is a bundle: a name, how many items are in it, ONE price for the whole bundle and ITS OWN discount. The
-// discount belongs to the package, so choosing another package on the storefront changes it; there is no shared table
-// behind it. Once a product has any package, the single price above is not used: the form shows it read-only as the
-// cheapest package, which is also what the server saves, so the two can never disagree. Adding the same package twice
-// is harmless (the server collapses an identical repeat); the same name with different numbers is refused and named.
+// A package is a bundle: a name, how many items are in it, ONE price for the whole bundle and ITS OWN quantity discounts.
+// Those discounts are a list of tiers ("from N of this package, so much off") that belongs to the package alone, so choosing
+// another package on the storefront switches to that package's tiers; nothing is shared. Every package starts with a
+// quantity-1 tier (0% means no discount at one) and more tiers are added with the plus under them: 1, 2, 3, 4 ... each its
+// own percentage. Once a product has any package, the single price above is not used: the form shows it read-only as the
+// cheapest package, which is also what the server saves. Adding the same package twice is harmless (the server collapses an
+// identical repeat); the same name with different numbers is refused and named.
 //
-// The price is typed in NAIRA (₦15,000), not kobo: typing 1500000 for ₦15,000 is the kind of slip that costs money.
-// It is converted once, when read. Each card shows what the customer will pay per package, live, so a wrong number
-// is visible before it is saved.
+// The price is typed in NAIRA (₦15,000), not kobo, and a percentage with up to two decimals (27.5, 27.09, 25.80). Neither is
+// ever held as a float: naira become kobo by exact decimal parsing and a percentage becomes whole BASIS POINTS (100 = 1%),
+// exactly as the server stores it. Each tier shows what the customer pays for one package at that quantity, live, using the
+// same arithmetic as the storefront, so a wrong number is visible before it is saved.
 const PLUS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const CLOSE_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-const DISCOUNT_PRESETS = [0, 5, 10, 15, 20, 25];
 const newPackageId = () => `pk-${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, "").slice(0, 10)}`;
 const nairaText = (kobo) => (kobo % 100 === 0 ? String(kobo / 100) : (kobo / 100).toFixed(2));
 
+// "27.5" -> 2750, "27.09" -> 2709, "25.80" -> 2580, by reading the digits, never by multiplying a float. null when it is
+// blank, has more than two decimals, is not a plain number, or exceeds 90.00%.
+export function percentToBps(text) {
+  const m = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(String(text).trim());
+  if (!m) return null;
+  const bps = Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
+  return bps <= 9000 ? bps : null;
+}
+const bpsToText = (bps) => formatBps(bps);
+
+// A small, reusable icon button: the plus under a list, aligned to the right of its container.
+function plusIconButton({ label, onclick }) {
+  return el("div", { class: "plus-foot" },
+    el("button", { class: "icon-plus", type: "button", "aria-label": label, title: label, onclick }, el("span", { html: PLUS_SVG })));
+}
+
 function packageEditor(product, form, onCount) {
   // Packages saved before bundles and discounts existed have no quantity (a bundle of one), may have no price of their
-  // own (they cost the product price) and have no discount: show those numbers so saving never leaves a blank.
-  const rows = (product.packageOptions || []).map((p) => ({
-    id: p.id, label: p.label, quantity: String(p.quantity ?? 1),
-    price: nairaText(p.price ?? product.price ?? 0), discount: String(p.discountPercent ?? 0),
-  }));
+  // own (they cost the product price) and have no tiers; one saved with a single whole percent reads as one quantity-1 tier.
+  // Every package is shown with a quantity-1 tier (0% when it had none), which prices exactly as before.
+  const rows = (product.packageOptions || []).map((p) => {
+    const tiers = packageTiers(p).map((t) => ({ minQuantity: String(t.minQuantity), percent: bpsToText(t.discountBps) }));
+    if (!tiers.some((t) => t.minQuantity === "1")) tiers.unshift({ minQuantity: "1", percent: "0" });
+    return { id: p.id, label: p.label, quantity: String(p.quantity ?? 1), price: nairaText(p.price ?? product.price ?? 0), tiers };
+  });
   const list = el("div", { class: "package-editor-list" });
   const addButton = el("button", { class: "package-add", type: "button", "aria-label": "Add a package" },
     el("span", { html: PLUS_SVG }), el("span", { text: "Add package" }));
 
   const koboOf = (r) => {
     const n = Number(r.price);
-    return Number.isFinite(n) && n > 0 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? Math.round(n * 100) : null;
+    return Number.isFinite(n) && n > 0 && /^\d+(\.\d{1,2})?$/.test(String(r.price).trim()) ? Math.round(n * 100) : null;
   };
-  const percentOf = (r) => {
-    const n = Number(r.discount);
-    return r.discount !== "" && Number.isInteger(n) && n >= 0 && n <= 90 ? n : null;
+  // The first thing wrong inside one package's own tiers: { index, field, message } or null. Duplicates are judged within
+  // THIS package only.
+  const tierProblem = (r) => {
+    const seen = new Set();
+    for (const [i, t] of r.tiers.entries()) {
+      if (!/^\d+$/.test(String(t.minQuantity).trim())) return { index: i, field: "qty", message: "Whole number, 1 or more" };
+      const q = Number(t.minQuantity);
+      if (q < 1 || q > 1000) return { index: i, field: "qty", message: "Between 1 and 1000" };
+      if (seen.has(q)) return { index: i, field: "qty", message: `Quantity ${q} is already used in this package` };
+      seen.add(q);
+      if (String(t.percent).trim() === "") return { index: i, field: "pct", message: "Enter a discount (0 for none)" };
+      if (percentToBps(t.percent) === null) return { index: i, field: "pct", message: "0 to 90, at most two decimals" };
+    }
+    return null;
   };
-  // The first thing wrong with a row, as { field, message }, or null.
+  // The first thing wrong with a row, as { field, message, index? }, or null.
   const problem = (r) => {
     if (!String(r.label).trim()) return { field: "label", message: "Give the package a name" };
     const q = Number(r.quantity);
     if (!Number.isInteger(q) || q < 1 || q > 1000) return { field: "quantity", message: "Whole number, 1 or more" };
     if (koboOf(r) === null) return { field: "price", message: "A price above ₦0 (kobo allowed, e.g. 15000.50)" };
-    if (percentOf(r) === null) return { field: "discount", message: "Whole percent, 0 to 90" };
-    return null;
+    const t = tierProblem(r);
+    return t ? { field: `tier-${t.field}`, message: t.message, index: t.index } : null;
   };
 
   // The single price follows the cheapest package while any exist, and is editable again when none do.
@@ -73,74 +105,109 @@ function packageEditor(product, form, onCount) {
     if (!rows.length) {
       list.append(el("div", { class: "package-empty" },
         el("p", { class: "package-empty-title", text: "No packages yet" }),
-        el("p", { class: "form-note", text: "Customers order this product at the single price above. Add a package to sell bundles, each with its own price and discount." })));
+        el("p", { class: "form-note", text: "Customers order this product at the single price above. Add a package to sell bundles, each with its own price and quantity discounts." })));
     }
     rows.forEach((row, index) => {
-      const preview = el("p", { class: "package-preview", "aria-live": "polite" });
-      const errors = {};
-      const show = () => {
-        const kobo = koboOf(row); const pct = percentOf(row);
-        if (kobo !== null && pct !== null) {
-          const saved = Math.round((kobo * pct) / 100);
-          preview.textContent = pct > 0
-            ? `Customer pays ${formatNaira(kobo - saved)} per package (saves ${formatNaira(saved)})`
-            : `Customer pays ${formatNaira(kobo)} per package`;
-          preview.dataset.state = "ok";
-        } else {
-          preview.textContent = "Fill in the price and discount to see what the customer pays";
-          preview.dataset.state = "idle";
-        }
-      };
+      const errorsAt = {}; // "label" | "quantity" | "price" -> span
+      const touch = (key) => { (row.touched ||= {})[key] = true; };
       const mark = () => {
         const p = problem(row);
-        for (const f of ["label", "quantity", "price", "discount"]) {
+        for (const f of ["label", "quantity", "price"]) {
           const bad = p && p.field === f && row.touched?.[f];
-          errors[f].textContent = bad ? p.message : "";
-          errors[f].parentNode.dataset.invalid = bad ? "true" : "false";
+          errorsAt[f].textContent = bad ? p.message : "";
+          errorsAt[f].parentNode.dataset.invalid = bad ? "true" : "false";
         }
+        refreshTiers();
       };
       const field = (key, label, attrs, extra) => {
         const err = el("span", { class: "package-field-error", role: "alert" });
-        errors[key] = err;
+        errorsAt[key] = err;
         const input = el("input", {
           ...attrs, value: row[key], "aria-label": `${label} for package ${index + 1}`,
-          oninput: (e) => { row[key] = e.target.value; (row.touched ||= {})[key] = true; show(); mark(); syncPrice(); if (key === "discount") highlightPreset(); },
-          onblur: () => { (row.touched ||= {})[key] = true; mark(); },
+          oninput: (e) => { row[key] = e.target.value; touch(key); mark(); syncPrice(); },
+          onblur: () => { touch(key); mark(); },
         });
         const wrap = el("label", { class: `package-field package-field-${key}` }, el("span", { class: "package-field-label", text: label }),
-          extra ? el("span", { class: "package-input" }, extra.before ? el("span", { class: "package-affix", text: extra.before }) : null, input, extra.after ? el("span", { class: "package-affix", text: extra.after }) : null) : input,
-          err);
-        return { wrap, input };
+          extra ? el("span", { class: "package-input" }, extra.before ? el("span", { class: "package-affix", text: extra.before }) : null, input) : input, err);
+        return wrap;
       };
 
-      const name = field("label", "Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" });
-      const qty = field("quantity", "Items in package", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" });
-      const price = field("price", "Price", { type: "number", min: 0, step: "any", inputmode: "decimal", placeholder: "15000" }, { before: "₦" });
-      const disc = field("discount", "Discount", { type: "number", min: 0, max: 90, step: 1, inputmode: "numeric" }, { after: "%" });
-
-      const presets = el("div", { class: "package-presets", role: "group", "aria-label": `Discount presets for package ${index + 1}` },
-        DISCOUNT_PRESETS.map((n) => el("button", {
-          class: "package-preset", type: "button", "data-value": String(n), text: n === 0 ? "None" : `${n}%`,
-          onclick: () => { row.discount = String(n); disc.input.value = String(n); (row.touched ||= {}).discount = true; highlightPreset(); show(); mark(); syncPrice(); },
-        })));
-      function highlightPreset() {
-        for (const b of presets.querySelectorAll(".package-preset")) b.dataset.active = String(b.dataset.value === String(row.discount).trim() ? "true" : "false");
+      // ---- this package's own discount tiers
+      const tierList = el("div", { class: "package-tiers-list" });
+      function refreshTiers() {
+        const kobo = koboOf(row);
+        const p = problem(row);
+        for (const [i, t] of row.tiers.entries()) {
+          const rowEl = tierList.children[i + 1]; // child 0 is the header
+          if (!rowEl) continue;
+          const bps = percentToBps(t.percent);
+          const bad = p && p.index === i ? p : null;
+          rowEl.querySelector(".tier-qty-error").textContent = bad && bad.field === "tier-qty" && t.touched ? bad.message : "";
+          rowEl.querySelector(".tier-pct-error").textContent = bad && bad.field === "tier-pct" && t.touched ? bad.message : "";
+          rowEl.dataset.invalid = bad && t.touched ? "true" : "false";
+          const pays = rowEl.querySelector(".tier-pays");
+          if (kobo !== null && bps !== null) {
+            const off = discountAmountFor(kobo, bps);
+            pays.textContent = bps > 0 ? `${formatNaira(kobo - off)} each` : `${formatNaira(kobo)} each`;
+            pays.dataset.state = bps > 0 ? "ok" : "idle";
+          } else { pays.textContent = "—"; pays.dataset.state = "idle"; }
+        }
       }
+      function renderTiers() {
+        clear(tierList);
+        tierList.append(el("div", { class: "package-tier-head", "aria-hidden": "true" },
+          el("span", { text: "From quantity" }), el("span", { text: "Discount" }), el("span", { text: "Customer pays" }), el("span")));
+        row.tiers.forEach((t, ti) => {
+          const first = ti === 0; // the quantity-1 tier: always present, always 1
+          const qtyErr = el("span", { class: "package-field-error tier-qty-error", role: "alert" });
+          const pctErr = el("span", { class: "package-field-error tier-pct-error", role: "alert" });
+          const qty = el("input", { type: "text", inputmode: "numeric", value: t.minQuantity, readOnly: first, "aria-label": `Quantity for tier ${ti + 1} of package ${index + 1}`,
+            oninput: (e) => { t.minQuantity = e.target.value; t.touched = true; refreshTiers(); },
+            onblur: () => { t.touched = true; refreshTiers(); } });
+          const pct = el("input", { type: "text", inputmode: "decimal", value: t.percent, placeholder: "e.g. 27.5", "aria-label": `Discount percent for tier ${ti + 1} of package ${index + 1}`,
+            oninput: (e) => { t.percent = e.target.value; t.touched = true; refreshTiers(); },
+            onblur: () => { t.touched = true; refreshTiers(); } });
+          const remove = first
+            ? el("span", { class: "tier-remove-spacer" })
+            : el("button", { class: "icon-button", type: "button", "aria-label": `Remove tier ${ti + 1} of package ${index + 1}`,
+              onclick: () => { row.tiers.splice(ti, 1); renderTiers(); refreshTiers(); } }, el("span", { html: CLOSE_SVG }));
+          tierList.append(el("div", { class: "package-tier-row", "data-first": String(first) },
+            el("label", { class: "tier-cell tier-qty" }, qty, qtyErr),
+            el("label", { class: "tier-cell tier-pct" }, el("span", { class: "package-input" }, pct, el("span", { class: "package-affix", text: "%" })), pctErr),
+            el("span", { class: "tier-pays", "aria-live": "polite" }),
+            remove));
+        });
+      }
+      const addTier = plusIconButton({
+        label: `Add a quantity discount to package ${index + 1}`,
+        onclick: () => {
+          const next = Math.min(1000, Math.max(0, ...row.tiers.map((t) => Number(t.minQuantity)).filter(Number.isFinite)) + 1);
+          row.tiers.push({ minQuantity: String(next), percent: "" });
+          renderTiers(); refreshTiers();
+          tierList.querySelector(".package-tier-row:last-child .tier-pct input")?.focus();
+        },
+      });
 
       const remove = el("button", { class: "icon-button", type: "button", "aria-label": `Remove ${row.label || `package ${index + 1}`}`,
         onclick: () => { rows.splice(index, 1); renderRows(); syncPrice(); } }, el("span", { html: CLOSE_SVG }));
 
-      show(); highlightPreset();
-      list.append(el("section", { class: "package-card", "data-package-id": row.id, "aria-label": `Package ${index + 1}` },
-        el("header", { class: "package-card-head" },
-          el("span", { class: "package-card-title", text: `Package ${index + 1}` }), remove),
-        el("div", { class: "package-card-grid" }, name.wrap, qty.wrap, price.wrap, disc.wrap),
-        presets, preview));
+      renderTiers();
+      const card = el("section", { class: "package-card", "data-package-id": row.id, "aria-label": `Package ${index + 1}` },
+        el("header", { class: "package-card-head" }, el("span", { class: "package-card-title", text: `Package ${index + 1}` }), remove),
+        el("div", { class: "package-card-grid" },
+          field("label", "Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" }),
+          field("quantity", "Items in package", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" }),
+          field("price", "Price", { type: "number", min: 0, step: "any", inputmode: "decimal", placeholder: "15000" }, { before: "₦" })),
+        el("div", { class: "package-tiers" },
+          el("h4", { class: "package-tiers-title", text: "Quantity discounts" }),
+          tierList, addTier));
+      list.append(card);
+      refreshTiers();
     });
   }
 
   addButton.addEventListener("click", () => {
-    rows.push({ id: newPackageId(), label: "", quantity: "1", price: "", discount: "0" });
+    rows.push({ id: newPackageId(), label: "", quantity: "1", price: "", tiers: [{ minQuantity: "1", percent: "0" }] });
     renderRows();
     syncPrice();
     list.querySelector(".package-card:last-child input")?.focus();
@@ -149,13 +216,13 @@ function packageEditor(product, form, onCount) {
   renderRows();
   const node = el("div", { class: "form-section package-editor" },
     el("h3", { class: "detail-heading", text: "Packages" }),
-    el("p", { class: "form-note", text: "Each package is a bundle with its own price and its own discount, for example “3 bottles” for ₦30,000 at 20% off. Once you add one, the single price above is no longer used." }),
+    el("p", { class: "form-note", text: "Each package is a bundle with its own price and its own quantity discounts, for example “3 bottles” for ₦30,000 with 20% off from 2. Once you add one, the single price above is no longer used." }),
     list, addButton);
 
   return {
     node,
     syncPrice,
-    // What gets saved, or the first problem found (so the admin is told before the server has to say it). The card and
+    // What gets saved, or the first problem found (so the admin is told before the server has to say it). The package and
     // field at fault are marked and focused.
     read() {
       for (const [i, r] of rows.entries()) {
@@ -163,15 +230,24 @@ function packageEditor(product, form, onCount) {
         if (p) {
           const label = String(r.label).trim();
           (r.touched ||= {})[p.field] = true;
+          for (const t of r.tiers) t.touched = true;
           renderRows();
           const card = list.children[i];
-          card?.querySelector(`.package-field-${p.field} input`)?.focus();
-          card?.querySelector(`.package-field-${p.field} .package-field-error`) && (card.querySelector(`.package-field-${p.field} .package-field-error`).textContent = p.message);
-          if (card) card.querySelector(`.package-field-${p.field}`).dataset.invalid = "true";
+          if (p.field.startsWith("tier-")) {
+            const rowEl = card?.querySelectorAll(".package-tier-row")[p.index];
+            rowEl?.querySelector(p.field === "tier-qty" ? ".tier-qty input" : ".tier-pct input")?.focus();
+          } else {
+            card?.querySelector(`.package-field-${p.field} input`)?.focus();
+            const err = card?.querySelector(`.package-field-${p.field} .package-field-error`);
+            if (err) { err.textContent = p.message; err.parentNode.dataset.invalid = "true"; }
+          }
           return { error: `${label ? `“${label}”` : `Package ${i + 1}`}: ${p.message}.` };
         }
       }
-      return { packages: rows.map((r) => ({ id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: koboOf(r), discountPercent: percentOf(r) })) };
+      return { packages: rows.map((r) => ({
+        id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: koboOf(r),
+        discountTiers: r.tiers.map((t) => ({ minQuantity: Number(t.minQuantity), discountBps: percentToBps(t.percent) })).sort((x, y) => x.minQuantity - y.minQuantity),
+      })) };
     },
   };
 }
@@ -363,7 +439,7 @@ export function productsView({ shell, identity, onNavigate }) {
           ["Category", category ? category.name : el("span", { class: "muted", text: "Uncategorised" })],
           ["Price", formatNaira(product.price)],
           ["Packages", (product.packageOptions || []).length
-            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}${p.discountPercent > 0 ? ` — ${p.discountPercent}% off` : ""}` })))
+            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}${packageTiers(p).filter((t) => t.discountBps > 0).map((t) => ` — ${t.minQuantity}+: ${formatBps(t.discountBps)}% off`).join("")}` })))
             : el("span", { class: "muted", text: "None" })],
           ["Description", product.description],
           ["Orders", String(orderCount)],
