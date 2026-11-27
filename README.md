@@ -141,9 +141,8 @@ DATABASE_URL=postgresql://other-host/db npm run db:migrate
 | `DATABASE_URL` | `wrangler secret put` (Neon) |
 | `ENVIRONMENT` | `wrangler.toml` `[vars]` |
 | `ALLOWED_ORIGINS` | `wrangler.toml` `[vars]` — comma-separated CORS allowlist |
-| `OPAY_BASE_URL` | `wrangler.toml` `[vars]` (sandbox or production host) |
 | `RATE_LIMIT_*`, `MAX_ORDER_QUANTITY`, `R2_BUCKET_NAME` | `wrangler.toml` `[vars]` |
-| `OPAY_*`, `TURNSTILE_SECRET_KEY`, `RECONCILE_CRON_SECRET` | `wrangler secret put` |
+| `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`, `RECONCILE_CRON_SECRET` | `wrangler secret put` |
 
 No secret is ever compiled into the site: the two values injected into the HTML
 (`API_BASE`, `IMAGE_DELIVERY_BASE`) are public by definition.
@@ -163,10 +162,8 @@ wrangler kv namespace create RATE_LIMIT_KV      # paste the id into wrangler.tom
 
 ```bash
 wrangler secret put DATABASE_URL          # Neon connection string (pooled)
-wrangler secret put OPAY_PUBLIC_KEY
-wrangler secret put OPAY_SECRET_KEY
-wrangler secret put OPAY_MERCHANT_ID
-wrangler secret put OPAY_WEBHOOK_SECRET
+wrangler secret put PAYSTACK_SECRET_KEY
+wrangler secret put PAYSTACK_WEBHOOK_SECRET
 wrangler secret put TURNSTILE_SECRET_KEY
 wrangler secret put RECONCILE_CRON_SECRET
 ```
@@ -177,7 +174,6 @@ In `wrangler.toml` `[vars]`, set for production:
 
 ```toml
 ENVIRONMENT = "production"
-OPAY_BASE_URL = "https://api.opaycheckout.com"
 ALLOWED_ORIGINS = "https://yourdomain.com,https://yourproject.pages.dev"
 ```
 
@@ -219,7 +215,6 @@ captures the previous Lagos month once and never overwrites an existing snapshot
 - **Turnstile**: create a widget for your domain(s) in the dashboard; put the
   site key in Pages and the secret key in the Worker.
 - **OPay**: point the merchant's webhook at `https://<your-worker>/opay-webhook`
-  and use the live keys plus the production `OPAY_BASE_URL`.
 - **Access**: put Cloudflare Access in front of `/admin/*` — every admin route
   checks the identity header Access supplies, and refuses without it.
 
