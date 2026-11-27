@@ -7,7 +7,7 @@ This is an implementation handoff for programmer verification and code correctio
 ## Implemented in this pass
 
 - Customer email is validated for `pay_now`, persisted on the order and included in the customer’s own order-creation response so the thank-you page can securely request a retry. COD remains email-optional.
-- New online checkout defaults to Paystack. New OPay initialization is disabled; historical OPay webhook and status verification remain.
+- New online checkout defaults to Paystack. The payment core is provider-neutral; Paystack is the currently registered adapter.
 - Order persistence precedes provider initialization. A payment attempt is inserted first with provider, unique reference, idempotency key, amount and currency snapshots.
 - A single active attempt per order is enforced by the database partial unique index. Sequential retry attempts are created only after a prior attempt is terminally failed/cancelled, with a fresh cryptographic reference and idempotency key. An order-locked reservation function serializes retries against late payment results, and a DB trigger makes provider/reference/amount/currency snapshots immutable.
 - Ambiguous provider initialization outcomes are verified against the same reference. They are not blindly re-initialized, avoiding accidental duplicate sessions/charges.
@@ -45,7 +45,7 @@ Set server-side Worker vars/secrets only:
 - `PAYSTACK_CALLBACK_URL` — API `/paystack/callback`
 - `RECONCILE_CRON_SECRET` — strong random secret
 
-Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger invokes `/process-payment-jobs` internally every five minutes. Each bounded run processes up to 20 OPay inbox rows, 20 rows per enabled registered provider, 25 stale orders and 20 outbox rows.
+Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger invokes `/process-payment-jobs` internally every five minutes. Each bounded run processes 20 rows per enabled registered provider, 25 stale orders and 20 outbox rows.
 
 Do not use live credentials or real customer charges for testing.
 
@@ -69,14 +69,13 @@ Still required:
 - Apply migrations 0040–0043 to a disposable PostgreSQL database and verify schema parity.
 - Run `src/payments/paymentResult.db.spec.ts`, which covers concurrent confirmation, late/duplicate success, sequential retries, active-attempt uniqueness, retry-versus-late-success serialization, immutable snapshots and stale failure events.
 - Add further failure-injection coverage for database outages and inbox/outbox lease expiry.
-- Verify OPay legacy webhook/status behavior against existing outstanding transaction fixtures.
 - Test Paystack refund/dispute events and operator workflow with realistic signed fixtures.
 - Complete a Paystack sandbox checkout, callback, webhook and reconciliation cycle.
 - Confirm the actual deployed callback URL, webhook URL, CORS/origin configuration, Cron Trigger and secrets.
 
 ## Known architectural boundary
 
-Paystack is the only new-checkout adapter currently installed. OPay remains a legacy verification path, not a newly supported checkout adapter. Monnify and Flutterwave are represented in the provider ID type but do not have adapters yet; registry resolution intentionally rejects them. Do not claim that adding those providers is configuration-only until their adapters and contract tests exist.
+Paystack is the only new-checkout adapter currently installed. Provider-specific behavior remains isolated inside registered adapters. Additional gateways must implement the shared provider contract and pass adapter, webhook, reconciliation and integration tests before being enabled.
 
 ## Verification status
 

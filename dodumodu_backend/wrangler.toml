@@ -60,7 +60,9 @@ IMAGE_DELIVERY_BASE = "https://media.example.com"
 RATE_LIMIT_ORDER_PER_PHONE_PER_HOUR = "5"
 MAX_ORDER_QUANTITY = "20"
 ALLOWED_ORIGINS = "https://your-worker.workers.dev,https://your-custom-domain.com"
-OPAY_BASE_URL = "https://sandboxapi.opaycheckout.com"
+PAYMENT_DEFAULT_PROVIDER = "paystack"
+PAYMENT_ENABLED_PROVIDERS = "paystack"
+PAYSTACK_EXPECTED_DOMAIN = "live"
 
 # OPTIONAL - hide the order endpoint. One opaque segment of 8-80 characters (A-Z a-z 0-9 _ - ~). Comma-separated: the first is the
 # address pages are given; the rest are still accepted so pages cached before a change keep working ("create-order" may be listed
@@ -72,7 +74,7 @@ OPAY_BASE_URL = "https://sandboxapi.opaycheckout.com"
 # =============================================================================
 # SECRETS - NEVER put a value for these in this file (not even a placeholder).
 # Set each one with:  wrangler secret put <NAME>
-#   OPAY_PUBLIC_KEY, OPAY_SECRET_KEY, OPAY_MERCHANT_ID, OPAY_WEBHOOK_SECRET
+#   PAYSTACK_SECRET_KEY, PAYSTACK_WEBHOOK_SECRET
 #   RECONCILE_CRON_SECRET, DEPLOY_TRIGGER_SECRET, GITHUB_DEPLOY_TOKEN
 #   TURNSTILE_SECRET_KEY, RESEND_API_KEY, DATABASE_URL, ANALYTICS_IP_HMAC_SECRET
 # A [vars] entry would be readable in the dashboard and would overwrite the real secret on every deploy.

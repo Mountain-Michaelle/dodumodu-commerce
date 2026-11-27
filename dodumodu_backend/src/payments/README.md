@@ -1,6 +1,6 @@
 # Payment provider architecture
 
-This folder defines the provider boundary and the currently implemented Paystack adapter.
+This folder defines the provider-neutral contract, registry and currently installed Paystack adapter.
 
 - `types.ts` defines normalized initialization, verification and webhook contracts.
 - `paystack.ts` implements transaction initialization, server-side verification, timestamped signing-secret webhook verification and event normalization.
@@ -9,7 +9,7 @@ This folder defines the provider boundary and the currently implemented Paystack
 ## Current implementation
 
 - Paystack is the default provider for new online checkout attempts.
-- New OPay checkout initialization is disabled. Historical OPay webhook and status-verification paths remain for outstanding transactions.
+- Paystack is the only adapter currently installed; additional gateways must be registered and tested before enablement.
 - Payment attempts pin the provider, unique reference, idempotency key, amount and currency.
 - One active attempt per order is enforced by the partial unique index; sequential retry attempts are allowed after a terminal failure.
 - Orders and payment attempts are persisted before provider initialization. Ambiguous initialization results are verified against the same reference and are not blindly re-initialized.
@@ -42,8 +42,8 @@ Test the migration chain against a non-production database before production. Th
 
 Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger runs the bounded job every five minutes; the protected endpoint remains available for controlled manual invocation.
 
-Never put Paystack secrets in `wrangler.toml`, the storefront, or committed environment files. Use sandbox credentials for integration tests. Live enablement requires the merchant account to meet Paystack's eligibility and verification requirements.
+Never put provider secrets in `wrangler.toml`, the storefront, or committed environment files. Use sandbox credentials for integration tests. Live enablement requires the merchant account to meet Paystack's eligibility and verification requirements.
 
 ## Not yet accepted as production-ready
 
-The implementation still requires a successful full CI run, migration and database-test verification on disposable PostgreSQL, Worker dry-run, and a Paystack sandbox end-to-end transaction. Monnify and Flutterwave adapters are not implemented; the registry deliberately rejects them until real adapters are added and tested.
+The implementation still requires a successful full CI run, migration and database-test verification on disposable PostgreSQL, Worker dry-run, and a Paystack sandbox end-to-end transaction. Additional gateways must implement initialization, verification, signature validation and event normalization, with contract tests, before they can be enabled.
