@@ -116,7 +116,7 @@ ok("the shipped admin bundle contains no innerHTML with a template literal",
 const adminHtml = readFileSync(join(distDir, "admin/index.html"), "utf8");
 const adminCss = readFileSync(join(distDir, readdirSync(distDir).find((f) => /^admin\..*\.min\.css$/.test(f))), "utf8");
 for (const [label, haystack] of [["admin HTML", adminHtml], ["admin bundle", source], ["admin CSS", adminCss]]) {
-  for (const secret of ["DATABASE_URL", "OPAY_SECRET_KEY", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "RECONCILE_CRON_SECRET", "OPAY_PRIVATE"]) {
+  for (const secret of ["DATABASE_URL", "PAYSTACK_SECRET_KEY", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "RECONCILE_CRON_SECRET", "PAYSTACK_WEBHOOK_SECRET"]) {
     ok(`${label} does not contain ${secret}`, !haystack.includes(secret));
   }
 }
