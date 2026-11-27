@@ -52,11 +52,11 @@ const BUDGETS = {
   // 12.0 (was 11.7): the check's evidence record (checkSignal: auto / clicked / refused / stalled / failed_click / none / script / error),
   // the second 10 s window with its one-second countdown when Cloudflare shows its box, and failed-click detection with no retry
   // (~0.3 KB gzipped after trimming; the on-page #tsdebug print was kept). This is 0.1 KB ABOVE main's 11.9: a deliberate, reviewed bump.
-  js: 12.0 * 1024,     // the whole customer bundle (main allows 11.9)
+  js: 12.2 * 1024,     // 12.1 KB after combining main Turnstile lifecycle and Paystack handoff; retain a small 0.1 KB buffer
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
-  criticalPath: 27.3 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 27.5 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -242,7 +242,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
 // Paystack checkout handoff: Pay Now redirects directly to the validated hosted URL and unresolved orders reach backend status polling.
-const EXPECTED_CUSTOMER = { js: "site.d54a24fd.min.js", css: "site.b581e59a.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.6151cbc1.min.js", css: "site.b581e59a.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
