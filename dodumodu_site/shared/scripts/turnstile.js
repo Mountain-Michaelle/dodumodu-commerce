@@ -1,18 +1,16 @@
 // The bot check (Cloudflare Turnstile): optional evidence for the server, never a gate for the customer.
 //
-// THE ORDER NEVER WAITS FOR THIS MODULE. Place order sends the order at once, with a fresh token if one is already in the
-// form and without one otherwise (the server stores a tokenless order as "missing", internally). Nothing here blocks, delays or
-// repeats a submission, and a token that arrives after the order was sent is simply never used (see orchestrate.js).
+// THE ORDER IS NEVER REFUSED BECAUSE OF THIS MODULE. Place order sends the order with a fresh token if one is already in the form, and
+// otherwise waits a bounded time for one (see PLACE ORDER MAY WAIT) and then sends it without (the server stores a tokenless order as
+// "missing", internally). Nothing here repeats a submission, and a token that arrives after the order was sent is never used.
 //
 // LIFECYCLE (one cycle per order that needs a token):
 //  1. NOTHING on page load, reload, scroll, or the form coming into view: no request, no timer, no observer.
-//  2. The customer entering a PHONE NUMBER (a `change` on the phone field with at least 8 digits) loads Cloudflare's api.js, once, as
-//     an async script with `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern). `change`
-//     fires when the customer leaves the field AND when the browser autofills it, which a plain blur or focus would miss. Focus,
-//     typing in any other field and every other change load nothing. Phone is the earliest field that means "this is an order":
-//     name comes first but costs nothing to type, and the address, state and date still take the customer a good while. If no
-//     trigger ever fired (a very short form, an unusual autofill), Place order starts it. turnstile.ready() is NOT used: it is
-//     not for async-loaded scripts and may never call back.
+//  2. The FIRST selection in the form (focus or change on any field) loads Cloudflare's api.js, once, as an async script with
+//     `render=explicit&onload=__turnstileLoaded` (Cloudflare's documented explicit-loading pattern). A form that ARRIVES filled (saved
+//     draft, browser restore, autofill) fires no event, so syncTurnstile() looks at the values once and starts it the same way. Typing
+//     alone loads nothing. If no trigger ever fired, Place order starts it. turnstile.ready() is NOT used: it is not for async-loaded
+//     scripts and may never call back.
 //  3. When the script has loaded, the widget is RENDERED (execution:"execute": the frame loads, the challenge does not run)
 //     at the first pause in typing, scheduled with requestIdleCallback (500 ms timeout; a plain 500 ms timer where it does not
 //     exist) so the keyboard and typing never wait on it. The challenge is EXECUTED when the whole form is valid, again only at a pause in typing.
@@ -26,7 +24,10 @@
 //
 // PLACE ORDER MAY WAIT, A LITTLE. With no fresh token, the order form calls waitForToken(10000): a token that arrives in that time is
 // sent with the order, otherwise the order goes without one (never an error, never a retry button). A customer who already holds a
-// fresh token is never made to wait and never sees a challenge: the widget is not drawn while a fresh token exists.
+// fresh token is never made to wait and never sees a challenge: the widget is not drawn while a fresh token exists. If Cloudflare shows
+// its box, a second 10 s window starts with a countdown. When the time is up the widget and its timers are removed (abandonCheck) before
+// the order goes out. checkSignal() records what really happened (auto / clicked / refused / stalled / failed_click / none / script /
+// error) for the order's evidence; a failed click is never reloaded or retried.
 //
 // ONE SCHEDULER. `kick()`/`pump()` is the only place that decides when to render or execute. At most one timer exists, it exists
 // only while the customer is mid-keystroke, and nothing polls. Without a complete form the execute step is parked with no timer.
@@ -35,7 +36,7 @@
 // does the retrying of transient failures; this module never resets or rebuilds a challenge that is progressing or that the
 // customer is being asked to complete. A slow challenge is never touched: the trace timestamps (execute with no token) show a stall, nothing is reset. Retries are bounded
 // (MAX_AUTO_ERRORS per cycle, MAX_DRAWS widgets per visit, MAX_SCRIPT_TRIES script requests per visit) so a bad network
-// cannot keep a weak phone solving forever. Customers are told nothing about any of this: the order does not depend on it.
+// cannot keep a weak phone solving forever. The order does not depend on any of this succeeding.
 // When Cloudflare needs a tap, its own box is shown normally (appearance:"interaction-only" only hides a check that needs none).
 //
 // No site key means the check is not configured for this build: nothing is requested and every helper is a no-op.
@@ -83,7 +84,9 @@ let armed = false;
 let isReady = null; // () => true once every required field of the form is valid
 let draws = 0;
 let errors = 0; // errors in this cycle
-let gaveUp = null; // null | "config" | "clock" (permanent for this visit) | "exhausted" (a new cycle may start at the next interaction)
+// null | "config" | "clock" (permanent for this visit) | "failed_click" | "abandoned" (until the next reset) | "exhausted" (a new cycle may start at the next interaction)
+let gaveUp = null;
+const stopped = () => ["config", "clock", "failed_click", "abandoned"].includes(gaveUp); // never started again until a reset
 let started = true; // the current widget's challenge is running (false only for a staged widget waiting to execute)
 let interactive = false; // Cloudflare is showing its box and waiting for the customer: nothing here touches it
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
@@ -170,7 +173,7 @@ function pump() {
   if (disposed || !turnstileConfigured() || scriptState !== "ready" || !window.turnstile) return;
   if (typingNow()) return void kick(Math.max(50, QUIET_MS - (Date.now() - lastActivity)));
   if (widgetId === null) {
-    if (tokenIsFresh() || gaveUp === "config" || gaveUp === "clock" || gaveUp === "failed_click" || draws >= MAX_DRAWS) return;
+    if (tokenIsFresh() || stopped() || draws >= MAX_DRAWS) return;
     // Drawing the frame is the heavy step on a weak phone: wait for an idle moment (a customer who pressed Place order is not made to).
     if (!renderDue && waiters.size === 0) return void scheduleRender();
     renderDue = false;
@@ -205,7 +208,18 @@ function scrollToBox() { try { hostEl().scrollIntoView({ behavior: "smooth", blo
 
 /** Whether a token can still arrive: a site key exists, the page is not leaving, and the check has not given up for good. */
 export function canAwaitToken() {
-  return turnstileConfigured() && !disposed && gaveUp !== "config" && gaveUp !== "clock" && gaveUp !== "failed_click" && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+  return turnstileConfigured() && !disposed && !stopped() && !(scriptState === "failed" && !scriptRetryTimer && scriptTries >= MAX_SCRIPT_TRIES);
+}
+
+/**
+ * The wait is over and the order is about to be sent without a token: take the widget, its timers and its listeners away so
+ * nothing from the check can compete with the request or the page change. The signal is read BEFORE calling this; a later
+ * reset (a rejected order) lets the next interaction start a fresh check.
+ */
+export function abandonCheck() {
+  if (freshToken()) return;
+  stopAll("abandon");
+  gaveUp = "abandoned";
 }
 
 /**
@@ -215,6 +229,7 @@ export function canAwaitToken() {
  *  refused    the box was shown and the customer did not touch it before the countdown ended
  *  stalled    the box was shown, the customer interacted, but no token arrived in time
  *  failed_click  the customer interacted with the box and Cloudflare then reported a failure (no reload, no retry)
+ *  slow       the script was still downloading when the wait ended
  *  none       no box and no token within the wait
  *  script     Cloudflare's script could not be loaded
  *  error      Cloudflare reported an error (or gave up) and nothing else explains it
@@ -225,13 +240,13 @@ export function checkSignal() {
   if (gaveUp === "failed_click") return "failed_click";
   if (freshToken()) return boxSeen ? "clicked" : "auto";
   if (boxSeen) return clicked ? "stalled" : sawError ? "error" : "refused";
-  return scriptState === "failed" ? "script" : sawError || gaveUp ? "error" : "none";
+  return scriptState === "failed" ? "script" : sawError || gaveUp ? "error" : scriptState === "loading" ? "slow" : "none";
 }
 
 /**
  * Resolves with a fresh token as soon as there is one, or "" after timeoutMs (default 10 s) or as soon as it is certain none will
- * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (autofill, a form
- * with no phone entry). If Cloudflare asks the customer to tick its box (before or while this waits), the wait is restarted ONCE
+ * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (a form that was
+ * filled without any event). If Cloudflare asks the customer to tick its box (before or while this waits), the wait is restarted ONCE
  * with a fresh boxMs (default 10 s) window, the box is scrolled into view and opts.onCountdown(secondsLeft) is called now and then
  * once a second (the only interval, and only during that window). Total bound: timeoutMs + boxMs.
  */
@@ -441,8 +456,17 @@ function arm() {
 }
 
 /**
- * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: a `change` on the phone field
- * holding at least 8 digits. No observers, no scroll or pointer listener, no timer, no request until then.
+ * A form that arrives already filled (saved draft, browser restore, autofill) fires no event at all, so look at the values
+ * instead: the same single start as a first selection, and a no-op when it already started or nothing is filled in.
+ */
+export function syncTurnstile(formEl) {
+  const f = formEl && formEl.elements;
+  if (f && ["customerName", "phone", "address"].some((n) => f[n] && String(f[n].value || "").trim()) && turnstileConfigured()) arm();
+}
+
+/**
+ * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: the first selection in the
+ * form (focusing or changing any field), or the form arriving already filled in (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
  */
 export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
@@ -453,9 +477,9 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
-    if (e && e.type === "change" && t && t.name === "phone" && String(t.value || "").replace(/\D/g, "").length >= 8) {
-      trace("phone-entered");
-      arm();
+    if ((e.type === "focusin" || e.type === "change") && t && t.matches && t.matches("input,textarea,select")) {
+      trace("first-selection");
+      arm(); // the FIRST selection in the form starts the script request; arm() is a no-op from then on
     }
     if (scriptState === "ready") kick(); // a parked step looks again: the form may now be complete, or a new order needs a token
   };
