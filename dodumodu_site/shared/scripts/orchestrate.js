@@ -490,22 +490,16 @@ export function initProductPage({ slug, productId }) {
 
   const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
 
-  /** Send Pay Now to hosted checkout; otherwise show the order/payment status page. */
-  function navigateAfterOrder(result, payload) {
-    const payNow = (result.paymentMethod || payload?.paymentMethod) === "pay_now";
-    let destination = "/thank-you.html";
-    if (payNow && result.reference) destination += "?reference=" + encodeURIComponent(result.reference);
-    if (payNow && result.checkoutUrl) {
-      try {
-        const checkout = new URL(result.checkoutUrl);
-        if (checkout.protocol === "https:" && checkout.hostname === "checkout.paystack.com") destination = result.checkoutUrl;
-      } catch { /* an invalid provider URL must never become an open redirect */ }
-    }
-    window.location.href = destination;
+  /** Pay Now goes to the trusted hosted checkout; unresolved attempts go to status. */
+  function navigateAfterOrder(result) {
+    const payNow = result.paymentMethod === "pay_now";
+    window.location.href = payNow && result.checkoutUrl && /^https:\/\/checkout\.paystack\.com\//.test(result.checkoutUrl)
+      ? result.checkoutUrl
+      : payNow && result.reference ? "/thank-you.html?reference=" + encodeURIComponent(result.reference) : "/thank-you.html";
   }
 
   /** The order is already recorded; never send it again during response handling. */
-  function finishOrder(result, payload) {
+  function finishOrder(result) {
     leaving = true;
     clearIdempotencyKey();
     clearTimeout(draftTimer);
@@ -513,7 +507,7 @@ export function initProductPage({ slug, productId }) {
     restForm();
     try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* callback reference remains sufficient */ }
     disposeTurnstile();
-    navigateAfterOrder(result, payload);
+    navigateAfterOrder(result);
   }
 
   async function submitWithRetry(payload, idempotencyKey, ui) {
@@ -575,7 +569,7 @@ export function initProductPage({ slug, productId }) {
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
       try {
-        finishOrder(result, payload);
+        finishOrder(result);
       } catch (err) {
         report("response", err, true);
         leaving = true;
