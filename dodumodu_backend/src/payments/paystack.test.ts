@@ -234,3 +234,16 @@ test("treats provider HTTP errors as errors and never leaks response content", a
     globalThis.fetch = originalFetch;
   }
 });
+
+test("verify: HTTP 404 is the definite answer 'no such transaction' (not_found), other errors stay generic and retry-classified", async () => {
+  const originalFetch = globalThis.fetch;
+  const provider = createPaystackProvider(env);
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ status: false, message: "Transaction reference not found" }), { status: 404 });
+    await assert.rejects(() => provider.verify("ddmd-never-created-1"), (e: { code?: string; retryable?: boolean }) => e.code === "not_found" && e.retryable === false);
+    globalThis.fetch = async () => new Response("{}", { status: 503 });
+    await assert.rejects(() => provider.verify("ddmd-never-created-1"), (e: { code?: string; retryable?: boolean }) => e.code !== "not_found" && e.retryable === true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
