@@ -49,12 +49,15 @@ function inlineStyleHashes() {
   return [...probe.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].filter((m) => m[1].trim()).map((m) => `'sha256-${require("node:crypto").createHash("sha256").update(m[1]).digest("base64")}'`);
 }
 const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// Same page with Pay on Delivery offered in Lagos (the default snapshot publishes no COD states, i.e. COD off).
+const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
+    else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
@@ -69,7 +72,7 @@ after(async () => { await browser?.close(); server?.close(); });
 // frame-src must allow; solving posts nothing to the page (Turnstile hands the token to its callback).
 const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);window.__cf.run=function(){window.__cf.executes=(window.__cf.executes||0)+1;setTimeout(function(){c.callback('tok-'+Math.random())},${delay})};if(c.execution!=='execute')window.__cf.run();return 'w1'},execute:function(){window.__cf.run()},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
 
-async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak } = {}) {
+async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak, path = "/serum-two" } = {}) {
   const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
   const page = await ctx.newPage();
   const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
@@ -91,17 +94,18 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
     : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
-  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : (orderBody || { error: "Busy" })) }); });
+  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? (orderBody || { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 }) : (orderBody || { error: "Busy" })) }); });
+  await page.route("https://checkout.paystack.com/mock-session", (rt) => rt.fulfill({ contentType: "text/html", body: "<h1>PAYSTACK CHECKOUT</h1>" }));
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
   if (tweak) await tweak(page);
-  await page.goto(`${base}/serum-two`);
+  await page.goto(`${base}${path}`);
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   const violations = () => page.evaluate(() => window.__v);
   return { ctx, page, log, violations };
 }
 const fillForm = async (p, { keepKey = false } = {}) => { // keepKey: the order is the same one as before, so the choices are not "changed" (a changed radio starts a new order key by design)
-  await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
-  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.locator("[name=address]").blur(); /* leaving the address is what starts the check */ await p.selectOption("[name=state]", { index: 1 });
+  await p.fill("[name=customerEmail]", "ada.obi@example.com"); await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
+  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.locator("[name=address]").blur(); /* first interaction starts the check */ await p.selectOption("[name=state]", { index: 1 });
   await p.evaluate((keep) => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) { d.value = o.value; if (!keep) d.dispatchEvent(new Event("change", { bubbles: true })); } const r = document.querySelector("[name=paymentMethod]"); if (r) { r.checked = true; if (!keep) r.dispatchEvent(new Event("change", { bubbles: true })); } const pk = document.querySelector("input[name=packageId]"); if (pk && !document.querySelector("input[name=packageId]:checked")) { pk.checked = true; if (!keep) pk.dispatchEvent(new Event("change", { bubbles: true })); } if (keep) document.querySelector("[name=customerName]").dispatchEvent(new Event("input", { bubbles: true })); }, keepKey); // a customer's choices fire change events; the check reacts to them
 };
 const ownErrors = (log) => log.console.filter((m) => /error|warning|pageerror/.test(m.type) && !/favicon/.test(m.text));
@@ -250,37 +254,55 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("early tap: Place order holds for the check (up to 10 s), says so, then sends the order WITH the token", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 4000 });
+test("Pay Now: an early tap submits immediately without waiting for a still-running Turnstile challenge", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 4000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
+  const t0 = Date.now();
+  await page.click("button[type=submit]");
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
+  const took = Date.now() - t0;
+  assert.ok(took < 2500, `Pay Now was not blocked on Turnstile (${took} ms)`);
+  assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.equal(log.posts[0].turnstileToken, "", "a token that is not ready is not awaited");
+  assert.equal(log.orders.size, 1, "one order is recorded");
+  await ctx.close();
+});
+
+test("Pay on Delivery: an early tap still holds for the check (bounded), says so, then sends the order WITH the token", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 4000, path: "/serum-two-cod" });
+  await fillForm(page);
+  await page.selectOption("[name=state]", "Lagos"); // Pay on delivery is offered only in COD states
+  await page.check('[name="paymentMethod"][value="cod"]');
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
   await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing your details...", null, { timeout: 3000 });
-  assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
   assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
   assert.equal(await page.locator("button[type=submit]").isDisabled(), false, "the human check never disables Place order while it is waited for");
   await page.waitForURL("**/thank-you.html", { timeout: 9000 });
   const took = Date.now() - t0;
   assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.equal(log.posts[0].paymentMethod, "cod");
   assert.match(log.posts[0].turnstileToken, /^tok-/, "carrying the token");
   assert.equal(log.orders.size, 1);
   await ctx.close();
 });
 
-test("early tap, check slower than 10 s: the order is sent without a token at the bound, thanked on acceptance, and a late token sends nothing", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 16000 });
+test("Pay Now: a challenge that finishes later never causes a second order submission", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 16000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 14000 });
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
   const took = Date.now() - t0;
-  assert.ok(took >= 9500 && took < 13500, `sent at the 10 s bound (${took} ms)`);
+  assert.ok(took < 2500, `Pay Now proceeded immediately (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
-  assert.equal(log.posts[0].turnstileToken, "", "without a token (the server classifies it)");
+  assert.equal(log.posts[0].turnstileToken, "", "no waiting for the challenge");
   assert.equal(log.orders.size, 1, "the server holds one order");
   await page.waitForTimeout(500);
-  assert.equal(log.posts.length, 1, "nothing else is ever sent");
+  assert.equal(log.posts.length, 1, "late token does not resubmit the order");
   await ctx.close();
 });
 

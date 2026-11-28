@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { orderGuard, type OrderGuardVars, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
-import { orderSchema } from "../validation/orderSchema";
+import { orderCreateSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
@@ -135,7 +135,7 @@ async function orderAddressGate(c: Context<{ Bindings: Env; Variables: OrderGuar
 
 const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars }>) => {
   const body = c.get("parsedBody");
-  const parsed = orderSchema.safeParse(body);
+  const parsed = orderCreateSchema.safeParse(body);
   if (!parsed.success) {
     // A malformed body is an INPUT QUALITY problem, not proof of abuse. It is
     // recorded so the shadow report can show how much traffic fails to parse, and
@@ -213,6 +213,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
         return c.json({
           orderId: HELD_ORDER_ID_BASE + hold.held.id,
           reference: hold.held.reference,
+          paymentMethod: parsed.data.paymentMethod,
           status: "confirmed_cod",
           flaggedLate: view.flaggedLate, packageId: view.packageId, packageItems: view.packageItems, quantity: view.quantity, unitPrice: view.unitPrice,
           subtotal: view.subtotal, discountPercent: view.discountPercent, discountBps: view.discountBps, discountAmount: view.discountAmount, amount: view.amount,
@@ -237,6 +238,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     const { order, checkoutUrl } = await orderService.createOrder(db, c.env, parsed.data, {
       // The row the guard already found, so a replay does not repeat the lookup.
       prefetched: c.get("prefetchedOrder") ?? null,
+      // The guard already found no order under this key; createOrder does not ask again (the unique constraint still decides a race).
+      idempotencyKeyUnused: c.get("idempotencyKeyUnused") === true,
       // The product record read a moment ago FOR THIS REQUEST (never one cached from another order): it is not read twice.
       product: product ?? undefined,
       // The same header the abuse layer keyed on, so the two cannot disagree about
@@ -270,6 +273,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     return c.json({
       orderId: order.id,
       reference: order.reference,
+      customerEmail: order.customerEmail,
+      paymentMethod: order.paymentMethod,
       status: order.status,
       flaggedLate: order.flaggedLate,
       packageId: order.packageId,
@@ -310,8 +315,33 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       }, 400);
     }
     if (err instanceof PaymentUnavailableError) {
-      // Pay Now can't proceed (OPay not configured, or provider down).
-      // Return 400 so the client shows a real message instead of a 500.
+      // Payment initialization can fail AFTER orderService has committed the order.
+      // Recover that row by idempotency key and return it as an accepted order so the
+      // browser keeps the same reference and the thank-you page can show pending/failed
+      // status from the backend, with the existing-order retry path when eligible.
+      const saved = await ordersRepo.findByIdempotencyKey(db, parsed.data.idempotencyKey).catch(() => null);
+      if (saved && saved.paymentMethod === "pay_now") {
+        created = true;
+        noteOrderOutcomeInBackground(c, "created", { status: saved.status, id: saved.id });
+        return c.json({
+          orderId: saved.id,
+          reference: saved.reference,
+          customerEmail: saved.customerEmail,
+          paymentMethod: saved.paymentMethod,
+          status: saved.status,
+          flaggedLate: saved.flaggedLate,
+          packageId: saved.packageId,
+          packageItems: saved.packageItems ?? null,
+          quantity: saved.quantity,
+          unitPrice: saved.unitPrice,
+          subtotal: saved.subtotal,
+          discountPercent: saved.discountPercent,
+          discountAmount: saved.discountAmount,
+          amount: saved.amount,
+          checkoutUrl: null,
+          paymentInitializationPending: true,
+        });
+      }
       failed("payment_unavailable");
       return c.json({ error: err.message }, 400);
     }

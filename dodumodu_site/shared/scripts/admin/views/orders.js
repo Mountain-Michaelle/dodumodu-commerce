@@ -1,4 +1,4 @@
-import { el, mount, formatNaira, formatDateTime, toWireTimestamp, humanStatus } from "../dom.js";
+import { el, mount, formatNaira, formatDateTime, toWireTimestamp, humanStatus, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import { downloadXlsx } from "../xlsx.js";
 import {
@@ -20,12 +20,12 @@ function orderItemCell(row) {
   const items = packageItemsOf(row);
   if (!items) {
     return el("div", { class: "stack" },
-      el("span", { text: row.productName || "—" }),
+      clipped(row.productName || "—"),
       el("span", { class: "muted", text: `×${row.quantity}` }));
   }
   return el("div", { class: "stack order-items" },
-    el("span", { text: row.productName || "—" }),
-    ...items.slice(0, 2).map((line) => el("span", { class: "muted order-item-line", text: `${line.label}${lineCount(line)}` })),
+    clipped(row.productName || "—"),
+    ...items.slice(0, 2).map((line) => clipped(`${line.label}${lineCount(line)}`, { class: "muted order-item-line" })),
     items.length > 2 ? el("span", { class: "muted", text: `+${items.length - 2} more` }) : null,
     el("span", { class: "muted", text: `${row.quantity} item${row.quantity === 1 ? "" : "s"} in total` }));
 }
@@ -47,10 +47,6 @@ const DELIVERY_SHORT = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "D
 
 // Long addresses dominate a row, so the list shows 30 chars + "…"; the modal
 // shows the full text. Title carries the full address for hover/copy.
-function shortAddress(address) {
-  const text = String(address ?? "");
-  return text.length > 30 ? `${text.slice(0, 30)}…` : text;
-}
 
 // Orders: the lightweight CRM.
 //
@@ -131,7 +127,7 @@ const ICON_COPY = [
 
 export function ordersView({ shell, identity }) {
   const state = {
-    page: 1, pageSize: 50, q: "", status: "", action: "", paymentMethod: "", from: "", to: "",
+    page: 1, pageSize: 50, q: "", status: "", action: "", paymentMethod: "", paymentState: "", from: "", to: "",
     // Assignment Mode (fulfilment routing). assignmentMode is the client toggle;
     // assignedTo filters to one staff member; deleted surfaces soft-deleted
     // orders (hidden from the normal list by the server).
@@ -180,6 +176,7 @@ export function ordersView({ shell, identity }) {
       // filter ride along; all are absent when off, which means "no filter".
       const data = await ui.load((signal) => api.get(`/orders${qs({
         q: state.q, status: state.status, availableAction: state.availableAction, paymentMethod: state.paymentMethod,
+        ...(state.paymentState ? { paymentState: state.paymentState } : {}),
         from: state.from, to: state.to, page: state.page, pageSize: state.pageSize,
         ...(state.assignmentMode && !state.assignedTo ? { unassigned: "true" } : {}),
         ...(state.assignedTo ? { assignedTo: state.assignedTo } : {}),
@@ -537,11 +534,12 @@ export function ordersView({ shell, identity }) {
           { label: "Reference", className: "col-ref", render: ({ row }) => el("code", { class: "reference", text: row.reference }) },
           { label: "Placed", className: "col-when", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.createdAt) }) },
           { label: "Customer", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { class: "strong", text: row.customerName }),
-            el("span", { class: "muted mono", text: row.phone })) },
+            clipped(row.customerName, { class: "strong" }),
+            el("span", { class: "muted mono", text: row.phone }),
+            row.createdFromIp ? clipped(row.createdFromIp, { class: "muted mono", title: "Search this address to see every order from it" }) : null) },
           { label: "Delivery", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { text: shortAddress(row.address), title: row.address }),
-            el("span", { class: "muted", text: row.state }),
+            clipped(row.address),
+            clipped(row.state, { class: "muted" }),
             el("span", { class: "tag tag-delivery", text: DELIVERY_SHORT[row.deliveryDate] || row.deliveryDate, title: DELIVERY_LABELS[row.deliveryDate] || row.deliveryDate })) },
           { label: "Item", render: ({ row }) => orderItemCell(row) },
           { label: "Evidence", className: "col-evidence", render: ({ row }) => orderBadges(row) },
@@ -915,6 +913,37 @@ export function ordersView({ shell, identity }) {
             : el("span", { class: "muted", text: "Not delivered" })],
         ]),
 
+        el("h3", { class: "detail-heading", text: "Payment attempts" }),
+        (Array.isArray(data.paymentAttempts) ? data.paymentAttempts : []).length === 0
+          ? el("p", { class: "muted", text: "No recorded payment attempts. Historical OPay payments may predate the attempt ledger." })
+          : (data.paymentAttempts || []).map((attempt) => el("div", { class: "detail-block" },
+            definitionList([
+              ["Provider", attempt.provider],
+              ["Attempt status", attempt.status],
+              ["Payment reference", el("code", { class: "reference", text: attempt.reference })],
+              ["Amount", `${attempt.amountKobo} ${attempt.currency} minor units`],
+              ["Provider transaction", attempt.providerTransactionId ? el("code", { class: "reference", text: attempt.providerTransactionId }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Provider reference", attempt.providerReference ? el("code", { class: "reference", text: attempt.providerReference }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Access code", attempt.accessCode ? el("code", { class: "reference", text: attempt.accessCode }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Idempotency key", el("code", { class: "reference", text: attempt.idempotencyKey || "—" })],
+              ["Created", attempt.createdAt ? formatDateTime(attempt.createdAt) : "—"],
+              ["Provider environment", attempt.providerDomain || el("span", { class: "muted", text: "Not available" })],
+              ["Last verified", attempt.lastVerifiedAt ? formatDateTime(attempt.lastVerifiedAt) : el("span", { class: "muted", text: "Not verified" })],
+              ["Failure code", attempt.failureCode || el("span", { class: "muted", text: "None" })],
+            ]))),
+
+        el("h3", { class: "detail-heading", text: "Payment timeline (newest first)" }),
+        (Array.isArray(data.paymentAudit) ? data.paymentAudit : []).length === 0
+          ? el("p", { class: "muted", text: "No payment events recorded." })
+          : (data.paymentAudit || []).map((event) => el("div", { class: "detail-block" },
+            definitionList([
+              ["Event", event.eventType],
+              ["Provider", event.provider],
+              ["Outcome", event.outcome],
+              ["Attempt", event.paymentAttemptId ? `#${event.paymentAttemptId}` : el("span", { class: "muted", text: "Order-level" })],
+              ["Recorded", event.createdAt ? formatDateTime(event.createdAt) : "—"],
+              ["Details", JSON.stringify(event.detail || {})],
+            ]))),
         // The spam panel sits ABOVE the history, and only when a flag is active: an
         // unflagged order shows no section at all rather than an empty one.
         // Evidence first: whether this is a returning customer or a possible duplicate
@@ -1035,11 +1064,11 @@ export function ordersView({ shell, identity }) {
       mount(ui.controls,
         adminSearch({
           value: state.q,
-          placeholder: "Search reference, name, phone or status",
+          placeholder: "Search reference, name, phone, IP, status or payment ID",
           onSearch: (value) => { state.q = value; state.page = 1; load(); },
         }),
         adminFilters({
-          value: { status: state.status, paymentMethod: state.paymentMethod },
+          value: { status: state.status, paymentMethod: state.paymentMethod, paymentState: state.paymentState },
           filters: [
             { key: "status", label: "Status", options: STATUSES },
             { key: "availableAction", label: "Quick Date", options: [
@@ -1054,11 +1083,19 @@ export function ordersView({ shell, identity }) {
               { value: "pay_now", label: "Paid up front" },
               { value: "cod", label: "Pay on delivery" },
             ] },
+            { key: "paymentState", label: "Pay Now state", options: [
+              { value: "awaiting", label: "Awaiting payment" },
+              { value: "paid", label: "Paid" },
+              { value: "failed", label: "Failed" },
+              { value: "cancelled", label: "Cancelled by customer" },
+              { value: "needs_review", label: "Needs review" },
+            ] },
           ],
           onChange: (next) => {
             state.status = next.status || "";
             state.availableAction = next.availableAction || "";
             state.paymentMethod = next.paymentMethod || "";
+            state.paymentState = next.paymentState || "";
             state.page = 1;
             load();
           },

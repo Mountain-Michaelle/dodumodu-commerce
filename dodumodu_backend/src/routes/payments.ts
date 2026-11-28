@@ -1,90 +1,460 @@
 import { Hono } from "hono";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { paymentService } from "../services/paymentService";
 import { secretMatches } from "../shared/secureEqual";
+import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox, orders } from "../schema";
+import { ordersRepo } from "../data/ordersRepo";
+import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
+import { recordPaymentEvent } from "../services/paymentAudit";
+import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 
-/** §5.11 — alert when something needs operator attention.
- *
- * Sends a notification through every configured channel:
- *   - Slack webhook (REFERRED_SLACK_WEBHOOK_URL): the real push alert.
- *   - WhatsApp contact (SUPPORT_WHATSAPP_URL): logged with the payload so the
- *     operator thread has the context; WhatsApp has no server-send API here.
- *
- * Both channels are optional and independent: a channel that is not configured
- * is skipped silently, so a deployment that wires only one of them still works.
- */
-async function sendSection511Alert(env: Env, event: string, detail: Record<string, unknown>) {
-  const payload = {
-    event,
-    ...detail,
-    issuedAt: new Date().toISOString(),
-  };
+async function retryInboxRow(
+  db: ReturnType<typeof createDb>,
+  rowId: number,
+  attemptCount: number,
+  code: string,
+  increment: (kind: "retried" | "deadLettered") => void,
+) {
+  const terminal = attemptCount >= 8;
+  await db.update(paymentWebhookEvents).set({
+    processingStatus: terminal ? "dead_letter" : "retry",
+    leaseUntil: null,
+    lastErrorCode: code,
+    nextAttemptAt: new Date(Date.now() + Math.min(3_600_000, 30_000 * (2 ** Math.min(attemptCount, 7)))),
+    processedAt: terminal ? new Date() : null,
+  }).where(eq(paymentWebhookEvents.id, rowId));
+  increment(terminal ? "deadLettered" : "retried");
+}
 
-  // Slack webhook
-  const slackUrl = env.REFERRED_SLACK_WEBHOOK_URL;
-  if (slackUrl) {
+/** Common durable inbox processor for every registered provider adapter. */
+async function processRegisteredProviderInboxBatch(
+  db: ReturnType<typeof createDb>, env: Env, providerId: PaymentProviderId, limit = 20,
+) {
+  const provider = createPaymentProviderRegistry(env).get(providerId);
+  if (!provider) return { selected: 0, processed: 0, retried: 0, deadLettered: 0 };
+  const now = new Date();
+  const due = await db.select().from(paymentWebhookEvents).where(and(
+    eq(paymentWebhookEvents.provider, providerId),
+    inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+    lte(paymentWebhookEvents.nextAttemptAt, now),
+    or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, now)),
+  )).orderBy(asc(paymentWebhookEvents.id)).limit(limit);
+  let processed = 0;
+  let retried = 0;
+  let deadLettered = 0;
+  const countResult = (kind: "retried" | "deadLettered") => { if (kind === "retried") retried += 1; else deadLettered += 1; };
+  const references = [...new Set(due.map((item) => item.paymentReference).filter((value): value is string => Boolean(value)))];
+  const attemptRows = references.length
+    ? await db.select().from(paymentAttempts).where(inArray(paymentAttempts.reference, references))
+    : [];
+  const attemptByReference = new Map(attemptRows.map((attempt) => [attempt.reference, attempt]));
+  const orderIds = [...new Set(attemptRows.map((attempt) => attempt.orderId))];
+  const orderRows = orderIds.length
+    ? await db.select().from(orders).where(inArray(orders.id, orderIds))
+    : [];
+  const orderById = new Map(orderRows.map((order) => [order.id, order]));
+
+  for (const item of due) {
+    const leaseUntil = new Date(Date.now() + 30_000);
+    const [claimed] = await db.update(paymentWebhookEvents).set({
+      processingStatus: "processing", attemptCount: item.attemptCount + 1, leaseUntil,
+    }).where(and(
+      eq(paymentWebhookEvents.id, item.id),
+      inArray(paymentWebhookEvents.processingStatus, ["pending", "retry", "processing"]),
+      or(isNull(paymentWebhookEvents.leaseUntil), lt(paymentWebhookEvents.leaseUntil, new Date())),
+    )).returning();
+    if (!claimed) continue;
+
+    const retry = (code: string) => retryInboxRow(db, item.id, claimed.attemptCount, code, countResult);
     try {
-      const res = await fetch(slackUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: `§5.11 alert: ${event}`, details: payload }),
-      });
-      if (!res.ok) {
-        console.error(`[§5.11] Slack webhook failed: ${res.statusText}`);
+      const event = provider.parseWebhook(JSON.stringify(item.payload));
+      if (!event || event.provider !== providerId || event.eventId !== item.eventId
+        || event.reference !== item.paymentReference) {
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_event_payload", processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
       }
-    } catch (error) {
-      console.error(`[§5.11] Slack webhook error:`, error);
+      const attempt = attemptByReference.get(event.reference);
+      if (!attempt) {
+        await retry("payment_attempt_not_found");
+        continue;
+      }
+      const order = orderById.get(attempt.orderId);
+      if (!order) {
+        await retry("order_not_found");
+        continue;
+      }
+      if (attempt.provider !== providerId) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
+          eventType: "attempt_provider_mismatch", outcome: "manual_review",
+          detail: { reference: event.reference, attemptProvider: attempt.provider },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:" + providerId + ":" + item.id, eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "attempt_provider_mismatch" },
+        }).onConflictDoNothing();
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "attempt_provider_mismatch", processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      if (claimed.attemptCount === 1) {
+        await recordPaymentEvent(db, {
+          orderId: order.id, attemptId: attempt.id, provider: providerId, eventType: "webhook_received", outcome: "info",
+          detail: { providerEventId: event.eventId, webhookEventType: event.eventType, reference: event.reference, transactionId: event.transactionId, inboxId: item.id },
+        });
+      }
+      const reviewEvent = event.eventType.startsWith("refund.") || event.eventType.startsWith("charge.dispute.");
+      if (reviewEvent) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
+          eventType: event.eventType, outcome: "manual_review",
+          detail: { reference: event.reference, transactionId: event.transactionId, amountKobo: event.amountKobo, currency: event.currency },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:" + providerId + ":" + item.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: event.eventType },
+        }).onConflictDoNothing();
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: "operator_review_required",
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        processed += 1;
+        continue;
+      }
+      if (event.status === "unknown") {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
+          eventType: "unsupported_webhook_event", outcome: "ignored",
+          detail: { originalEventType: event.eventType, reference: event.reference },
+        });
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        processed += 1;
+        continue;
+      }
+      const verified = await provider.verify(event.reference);
+      const matches = verified.provider === providerId
+        && verified.reference === attempt.reference
+        && verified.amountKobo === attempt.amountKobo
+        && verified.currency === attempt.currency
+        && attempt.amountKobo === order.amount
+        && attempt.currency === order.currency;
+      if (!matches) {
+        await db.insert(paymentAuditEvents).values({
+          orderId: order.id, paymentAttemptId: attempt.id, provider: providerId,
+          eventType: "payment_verification_mismatch", outcome: "manual_review",
+          detail: { referenceMatches: verified.reference === attempt.reference,
+            amountMatches: verified.amountKobo === attempt.amountKobo, currencyMatches: verified.currency === attempt.currency },
+        });
+        await db.insert(paymentOutbox).values({
+          eventKey: "payment-review:" + providerId + ":" + item.id,
+          eventType: "payment_review_required",
+          payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "provider_verification_mismatch" },
+        }).onConflictDoNothing();
+        await db.update(paymentWebhookEvents).set({
+          processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "verification_mismatch", processedAt: new Date(),
+        }).where(eq(paymentWebhookEvents.id, item.id));
+        deadLettered += 1;
+        continue;
+      }
+      if (verified.status !== "success" && verified.status !== "failed") {
+        await retry("provider_status_not_terminal");
+        continue;
+      }
+      await ordersRepo.applyPaymentResult(db, {
+        attemptId: attempt.id, orderId: order.id, provider: providerId,
+        reference: verified.reference, amountKobo: verified.amountKobo, currency: verified.currency,
+        target: verified.status === "success" ? "paid" : "failed",
+        transactionId: verified.transactionId, providerDomain: verified.providerDomain,
+        source: providerId + "_webhook_retry", currentOrderStatus: order.status, providerStatus: verified.rawStatus,
+      });
+      await db.update(paymentWebhookEvents).set({
+        processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
+      }).where(eq(paymentWebhookEvents.id, item.id));
+      processed += 1;
+    } catch {
+      await retry("inbox_processing_error");
     }
   }
-
-  // WhatsApp support link (informational)
-  if (env.SUPPORT_WHATSAPP_URL) {
-    console.log(
-      JSON.stringify({
-        event: "section511_whatsapp_contact",
-        whatsappUrl: env.SUPPORT_WHATSAPP_URL,
-        details: payload,
-      }),
-    );
-  }
+  return { selected: due.length, processed, retried, deadLettered };
 }
 
 export const paymentsRoute = new Hono<{ Bindings: Env }>();
 
-// §5.8 — always return 200 to OPay even on a bad signature/mismatch, so it
-// doesn't retry-storm us. The *order* only changes on a clean, verified match.
-paymentsRoute.post("/opay-callback", async (c) => {
+/**
+ * Paystack webhook ingress. The raw request body is signature-checked before parsing,
+ * then durably inserted before any acknowledgement. Provider verification is performed
+ * server-to-server; webhook fields and browser redirects are never payment authority.
+ */
+paymentsRoute.post("/paystack-webhook", async (c) => {
   const rawBody = await c.req.text();
-  const signature = c.req.header("x-opay-signature");
-  const db = createDb(c.env.DATABASE_URL);
+  if (rawBody.length > 256 * 1024) return c.json({ error: "Payload too large" }, 413);
 
-  const outcome = await paymentService.handleWebhook(db, c.env, rawBody, signature ?? null);
+  const provider = resolvePaymentProvider({
+    ...c.env,
+    PAYMENT_DEFAULT_PROVIDER: "paystack",
+    PAYMENT_ENABLED_PROVIDERS: "paystack",
+  });
+  const signature = await provider.verifyWebhook(rawBody, c.req.raw.headers, c.env);
+  if (!signature.valid) return c.json({ error: "Invalid webhook signature" }, 401);
 
-  switch (outcome.kind) {
-    case "ignored_bad_signature":
-      console.log(JSON.stringify({ event: "payment_webhook_bad_signature" }));
-      return c.json({ received: true });
-    case "order_not_found":
-      console.log(JSON.stringify({ event: "payment_webhook_order_not_found" }));
-      return c.json({ received: true });
-    case "mismatch_flagged":
-      console.log(JSON.stringify({
-        event: "payment_amount_mismatch_flagged", reference: outcome.order.reference,
-      }));
-      await sendSection511Alert(c.env, "payment_amount_mismatch_flagged", {
-        reference: outcome.order.reference,
-        orderId: outcome.order.id,
-      });
-      return c.json({ received: true });
-    case "applied":
-      console.log(JSON.stringify({
-        event: "payment_webhook_verified", reference: outcome.order.reference, status: outcome.order.status,
-      }));
-      return c.json({ received: true });
-    case "no_op":
-      return c.json({ received: true });
+  // Paystack's signed ping is a health check, not a payment event. Acknowledge
+  // it without creating a synthetic payment-inbox row.
+  let rawEvent: unknown;
+  try {
+    rawEvent = JSON.parse(rawBody);
+  } catch {
+    return c.json({ error: "Invalid webhook payload" }, 400);
   }
+  if (typeof rawEvent === "object" && rawEvent !== null && !Array.isArray(rawEvent)
+    && (rawEvent as Record<string, unknown>).event === "ping") {
+    return c.json({ received: true }, 200);
+  }
+
+  const event = provider.parseWebhook(rawBody);
+  if (!event) return c.json({ error: "Invalid webhook payload" }, 400);
+
+  const db = createDb(c.env.DATABASE_URL);
+  // Persist before acknowledging. UNIQUE(provider,event_id) makes provider
+  // retries safe; all provider API calls, order lookups and state transitions
+  // are deferred to the bounded cron processor.
+  const [accepted] = await db.insert(paymentWebhookEvents).values({
+    provider: "paystack",
+    eventId: event.eventId,
+    eventType: event.eventType,
+    paymentReference: event.reference,
+    payload: rawEvent as Record<string, unknown>,
+    signatureVersion: signature.signatureVersion ?? "unknown",
+    processingStatus: "pending",
+    nextAttemptAt: new Date(),
+  }).onConflictDoNothing().returning();
+
+  if (accepted) {
+    // Kick the bounded processor off immediately without making Paystack wait
+    // for provider verification. The five-minute scheduled trigger remains the
+    // recovery path if this isolate is terminated or the background run fails.
+    const processing = processRegisteredProviderInboxBatch(db, c.env, "paystack", 20)
+      .catch((error: unknown) => {
+        console.error(JSON.stringify({
+          event: "payment_webhook_background_processing_failed",
+          error: error instanceof Error ? error.name : "unknown",
+        }));
+      });
+    try {
+      c.executionCtx.waitUntil(processing);
+    } catch {
+      // Non-Workers test/runtime fallback: complete processing before returning.
+      await processing;
+    }
+  }
+
+  return c.json({ received: true, queued: Boolean(accepted), duplicate: !accepted }, 200);
+});
+
+/** A retry is allowed only after the previous attempt is terminally failed/cancelled. */
+paymentsRoute.post("/paystack/retry", async (c) => {
+  const contentLength = Number(c.req.header("content-length") ?? "0");
+  if (contentLength > 4096) return c.json({ error: "Request too large" }, 413);
+  let body: unknown;
+  try {
+    const raw = await c.req.text();
+    if (raw.length > 4096) return c.json({ error: "Request too large" }, 413);
+    body = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid request" }, 400);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return c.json({ error: "Invalid request" }, 400);
+  }
+  const input = body as Record<string, unknown>;
+  const reference = typeof input.reference === "string" ? input.reference.trim() : "";
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: "Invalid order details" }, 400);
+  }
+  if ((c.env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase() !== "paystack") {
+    return c.json({ error: "Paystack retries are not enabled" }, 409);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  const order = await ordersRepo.findByReference(db, reference);
+  // The reference and email must both match. Do not disclose whether either one was correct.
+  if (!order || !order.customerEmail || order.customerEmail.trim().toLowerCase() !== email) {
+    return c.json({ error: "Order not found" }, 404);
+  }
+  if (order.paymentMethod !== "pay_now" || (order.status !== "failed" && order.status !== "awaiting_payment")) {
+    return c.json({ error: "This order cannot be retried" }, 409);
+  }
+  const [latest] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+  // The checkout was never issued (Paystack errored or the answer was lost while the order was placed). That is not a failed
+  // payment, so no new reference is made: the SAME attempt is resumed, which first asks Paystack whether it ever created the
+  // session and only then initializes it. A session that exists but cannot be shown stays "still being verified".
+  if (latest && !latest.checkoutUrl && (latest.status === "unknown" || latest.status === "initializing")) {
+    try {
+      const resumedUrl = await paymentService.createCheckout(db, c.env, order);
+      if (!resumedUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
+      await recordPaymentEvent(db, {
+        orderId: order.id, attemptId: latest.id, provider: "paystack", eventType: "checkout_resumed", outcome: "ok",
+        detail: { reference: latest.reference, previousStatus: latest.status },
+      });
+      return c.json({ checkoutUrl: resumedUrl, paymentReference: latest.reference, orderReference: order.reference });
+    } catch (error) {
+      if (error instanceof PaymentProviderError) return c.json({ error: "Payment could not be started right now. Please retry shortly." }, 503);
+      throw error;
+    }
+  }
+  if (!latest || (latest.status !== "failed" && latest.status !== "cancelled")) {
+    return c.json({ error: "The previous payment is not confirmed as failed yet" }, 409);
+  }
+  const checkoutUrl = await paymentService.createRetryCheckout(db, c.env, order);
+  if (!checkoutUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
+  const [newAttempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+  if (!newAttempt) {
+    return c.json({ error: "Payment initialization is still being confirmed" }, 409);
+  }
+  await recordPaymentEvent(db, {
+    orderId: order.id, attemptId: newAttempt.id, provider: "paystack", eventType: "retry_checkout_created", outcome: "ok",
+    detail: { newReference: newAttempt.reference, previousReference: latest.reference, previousStatus: latest.status },
+  });
+  return c.json({ checkoutUrl, paymentReference: newAttempt.reference, orderReference: order.reference });
+});
+
+// The browser callback is only a prompt to verify. No query-string status is trusted.
+paymentsRoute.get("/paystack/callback", async (c) => {
+  const reference = c.req.query("reference") ?? "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference)) return c.json({ error: "Invalid reference" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const [attempt] = await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.reference, reference)).limit(1);
+  if (!attempt || attempt.provider !== "paystack") {
+    return c.json({ error: "Payment attempt not found" }, 404);
+  }
+  const order = await ordersRepo.findById(db, attempt.orderId);
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
+    return c.json({ error: "No Paystack payment is associated with this order" }, 409);
+  }
+  const provider = resolvePaymentProvider({
+    ...c.env,
+    PAYMENT_DEFAULT_PROVIDER: "paystack",
+    PAYMENT_ENABLED_PROVIDERS: "paystack",
+  });
+  const verified = await provider.verify(reference);
+  // The browser's own query-string status is only recorded as a claim, never used: the verified status is what counts.
+  await recordPaymentEvent(db, {
+    orderId: order.id, attemptId: attempt.id, provider: "paystack", eventType: "callback_returned", outcome: "info",
+    detail: { reference, queryStatusClaimed: c.req.query("status") ?? null, verifiedProviderStatus: verified.rawStatus, transactionId: verified.transactionId },
+  });
+  if (verified.provider !== "paystack" || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+    || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
+    || attempt.currency !== order.currency) {
+    await db.insert(paymentAuditEvents).values({
+      orderId: order.id, paymentAttemptId: attempt.id, provider: "paystack",
+      eventType: "callback_verification_mismatch", outcome: "manual_review",
+      detail: { referenceMatches: verified.reference === attempt.reference,
+        amountMatches: verified.amountKobo === attempt.amountKobo,
+        currencyMatches: verified.currency === attempt.currency },
+    });
+    await db.insert(paymentOutbox).values({
+      eventKey: "payment-review:callback:" + attempt.id,
+      eventType: "payment_review_required",
+      payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "callback_verification_mismatch" },
+    }).onConflictDoNothing();
+    const destination = new URL("/thank-you.html", c.env.SITE_URL);
+    destination.searchParams.set("reference", order.reference);
+    return c.redirect(destination.toString(), 303);
+  }
+  if (verified.status === "success" || verified.status === "failed") {
+    const target = verified.status === "success" ? "paid" : "failed";
+    await ordersRepo.applyPaymentResult(db, {
+      attemptId: attempt.id,
+      orderId: order.id,
+      provider: "paystack",
+      reference: verified.reference,
+      amountKobo: verified.amountKobo,
+      currency: verified.currency,
+      target,
+      transactionId: verified.transactionId,
+      providerDomain: verified.providerDomain,
+      source: "paystack_callback_verify",
+      currentOrderStatus: order.status,
+      providerStatus: verified.rawStatus,
+    });
+  }
+  const destination = new URL("/thank-you.html", c.env.SITE_URL);
+  destination.searchParams.set("reference", order.reference);
+  return c.redirect(destination.toString(), 303);
+});
+
+/** Public, read-only status projection. A reference can reveal only its own payment state,
+ * never customer details. It does not accept a client-supplied status or mutate payment state. */
+paymentsRoute.get("/payment-status/:reference", async (c) => {
+  const reference = c.req.param("reference") ?? "";
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference)) return c.json({ error: "Invalid reference" }, 400);
+  const db = createDb(c.env.DATABASE_URL);
+  const order = await ordersRepo.findByReference(db, reference);
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  const attempts = await db.select({ status: paymentAttempts.status }).from(paymentAttempts)
+    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(10);
+  const latestAttempt = attempts[0];
+  const paymentStatus = attempts.some((attempt) => attempt.status === "succeeded")
+    || order.status === "paid" || order.status === "delivered"
+    ? "success"
+    : latestAttempt && ["pending", "unknown", "initializing", "created"].includes(latestAttempt.status)
+      ? "pending"
+      : latestAttempt?.status === "failed" || latestAttempt?.status === "cancelled" || order.status === "failed"
+        ? "failed" : "pending";
+  return c.json({ reference: order.reference, paymentStatus, orderStatus: order.status, updatedAt: order.updatedAt.toISOString() }, 200, { "Cache-Control": "no-store" });
+});
+/** One cron entry point for all bounded payment recovery queues. */
+paymentsRoute.post("/process-payment-jobs", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  const registry = createPaymentProviderRegistry(c.env);
+  const enabledProviders = (c.env.PAYMENT_ENABLED_PROVIDERS ?? "").split(",").map((value) => value.trim().toLowerCase());
+  const providerInboxes: Array<{ provider: string; result: { selected: number; processed: number; retried: number; deadLettered: number } }> = [];
+  for (const providerId of enabledProviders) {
+    if (registry.has(providerId as PaymentProviderId)) {
+      providerInboxes.push({
+        provider: providerId,
+        result: await processRegisteredProviderInboxBatch(db, c.env, providerId as PaymentProviderId, 20),
+      });
+    }
+  }
+  const reconciliation = await paymentService.reconcilePending(db, c.env);
+  const outbox = await paymentService.processOutbox(db, 20);
+  return c.json({ providerInboxes, reconciliation, outbox });
+});
+
+paymentsRoute.post("/process-payment-outbox", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json(await paymentService.processOutbox(db, 20));
+});
+
+paymentsRoute.post("/process-webhook-inbox", async (c) => {
+  const secret = c.req.header("x-cron-secret");
+  if (!secretMatches(secret, c.env.RECONCILE_CRON_SECRET)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const db = createDb(c.env.DATABASE_URL);
+  return c.json(await processRegisteredProviderInboxBatch(db, c.env, "paystack", 20));
 });
 
 // cron-job.org hits this every 5 minutes with a shared secret header — not a
@@ -102,12 +472,7 @@ paymentsRoute.post("/reconcile-pending", async (c) => {
     console.log(JSON.stringify({ event: "reconcile_repaired", orderIds: result.repaired }));
   }
   for (const alert of result.alerts) {
-    console.log(JSON.stringify({ event: "reconcile_alert_threshold", ...alert }));
-    await sendSection511Alert(c.env, "reconcile_alert_threshold", {
-      orderId: alert.orderId,
-      reference: alert.reference,
-      reason: alert.reason,
-    });
+    console.log(JSON.stringify({ event: "reconcile_alert_queued", ...alert }));
   }
 
   return c.json(result);

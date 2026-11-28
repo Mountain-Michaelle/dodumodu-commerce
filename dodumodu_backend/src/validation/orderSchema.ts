@@ -52,6 +52,8 @@ export const orderSchema = z.object({
   packageId: z.string().min(1).optional(),
   quantity: z.number().int(), // Upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
   customerName: printable(120).pipe(z.string().trim().min(2)),
+  // Required only for online checkout. COD orders and existing admin-created orders remain compatible.
+  customerEmail: z.string().trim().email().max(254).optional(),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number"),
   whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number"),
   address: printable(500).pipe(z.string().trim().min(5)),
@@ -59,6 +61,12 @@ export const orderSchema = z.object({
   deliveryDate: z.enum(["today", "tomorrow", "next_tomorrow"]),
   paymentMethod: z.enum(["pay_now", "cod"]),
   questionNotes: printable(500).optional(),
+});
+
+export const orderCreateSchema = orderSchema.superRefine((value, context) => {
+  if (value.paymentMethod === "pay_now" && !value.customerEmail) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["customerEmail"], message: "Enter a valid email address for online payment." });
+  }
 });
 
 export type OrderInput = z.infer<typeof orderSchema>;

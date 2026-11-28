@@ -1,6 +1,7 @@
+import { recordPaymentEvent } from "../services/paymentAudit";
 import { eq, and, asc, sql, like, lt, lte, gte, ne, inArray, or, desc, count, type SQL } from "drizzle-orm";
 import type { Db } from "../db";
-import { categories, orders, orderStatusHistory, products, spamFlags } from "../schema";
+import { categories, orders, orderStatusHistory, products, spamFlags, paymentAttempts, paymentAuditEvents, paymentWebhookEvents } from "../schema";
 import { updatedAtBucketCondition } from "../shared/versionGuard";
 import { likePattern } from "../shared/listQuery";
 import { lagosDayStart } from "../abuse/orderEvidence";
@@ -12,7 +13,7 @@ const LEGAL_TRANSITIONS: Record<string, string[]> = {
   awaiting_payment: ["paid", "failed", "cancelled"],
   paid: ["delivered", "cancelled"],
   confirmed_cod: ["delivered", "cancelled"],
-  failed: ["cancelled"],
+  failed: ["awaiting_payment", "paid", "cancelled"],
   delivered: [],
   cancelled: [],
   not_picking: [],
@@ -205,6 +206,77 @@ export const ordersRepo = {
     return { applied: true, order: updated[0] };
   },
 
+  async applyPaymentResult(
+    db: Db,
+    input: {
+      attemptId: number | null;
+      orderId: number;
+      provider: string;
+      reference: string;
+      amountKobo: number;
+      currency: string;
+      target: "paid" | "failed";
+      transactionId: string | null;
+      providerDomain: "test" | "live" | null;
+      source: string;
+      currentOrderStatus: string;
+      failureCode?: string | null;
+      /** The provider's own word for the outcome ("success", "failed", "abandoned"...), kept in the trail. */
+      providerStatus?: string | null;
+    },
+  ): Promise<{ applied: boolean; order: OrderRow | null }> {
+    // One PostgreSQL function call atomically updates the attempt, legacy order
+    // status projection, history and durable notification outbox. This works
+    // with Neon HTTP, where an interactive transaction is not available.
+    await db.execute(sql`SELECT apply_payment_result(
+      ${input.attemptId}, ${input.orderId}, ${input.provider}, ${input.reference},
+      ${input.amountKobo}, ${input.currency}, ${input.target}, ${input.transactionId},
+      ${input.providerDomain}, ${input.source}, ${input.failureCode ?? null}
+    )`);
+    const order = await this.findById(db, input.orderId);
+    const applied = Boolean(order && order.status !== input.currentOrderStatus);
+    // The trail: every confirmation is recorded with where it came from, so a webhook, the browser callback and the reconciler that
+    // all report the same payment show up as separate lines (only the first one changes the order: applied = true).
+    const abandoned = input.target === "failed" && input.providerStatus === "abandoned";
+    await recordPaymentEvent(db, {
+      orderId: input.orderId, attemptId: input.attemptId, provider: input.provider,
+      eventType: input.target === "paid" ? "payment_succeeded" : abandoned ? "payment_abandoned_by_customer" : "payment_failed",
+      outcome: input.target === "paid" ? "paid" : abandoned ? "cancelled" : "failed",
+      detail: {
+        source: input.source, reference: input.reference, transactionId: input.transactionId, providerDomain: input.providerDomain,
+        amountKobo: input.amountKobo, currency: input.currency, providerStatus: input.providerStatus ?? null, failureCode: input.failureCode ?? null,
+        applied, orderStatusBefore: input.currentOrderStatus, orderStatusAfter: order?.status ?? null,
+      },
+    });
+    return { applied, order };
+  },
+
+  async reservePaymentAttempt(
+    db: Db,
+    input: {
+      orderId: number;
+      provider: string;
+      reference: string;
+      idempotencyKey: string;
+      amountKobo: number;
+      currency: string;
+      retry: boolean;
+    },
+  ) {
+    // The function locks the order row and serializes attempt creation against
+    // a late webhook/callback success. The partial unique index remains a
+    // second line of defence for one active attempt per order.
+    await db.execute(sql`SELECT reserve_payment_attempt(
+      ${input.orderId}, ${input.provider}, ${input.reference}, ${input.idempotencyKey},
+      ${input.amountKobo}, ${input.currency}, ${input.retry}
+    )`);
+    const [attempt] = await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.orderId, input.orderId))
+      .orderBy(desc(paymentAttempts.id)).limit(1);
+    if (!attempt) throw new Error("Payment attempt reservation did not produce a row.");
+    return attempt;
+  },
+
   async incrementRetryCount(db: Db, orderId: number) {
     const [row] = await db.update(orders)
       .set({ retryCount: sql`${orders.retryCount} + 1`, lastCheckedAt: new Date() })
@@ -216,7 +288,9 @@ export const ordersRepo = {
   async findStalePending(db: Db, olderThanMinutes: number): Promise<OrderRow[]> {
     const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
     return db.select().from(orders)
-      .where(and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, cutoff)));
+      .where(and(eq(orders.status, "awaiting_payment"), lt(orders.createdAt, cutoff)))
+      .orderBy(asc(orders.createdAt), asc(orders.id))
+      .limit(25);
   },
 
   /**
@@ -652,7 +726,11 @@ export type OrderListFilters = {
   deleted: boolean;
   /** "rpf_suspect" shows only orders tagged by a rotating-phone-flood alert. Absent/null = no filter. */
   abuseTag?: "rpf_suspect" | null;
+  /** Pay Now only: where the money side of the order stands. Absent/null = no filter. */
+  paymentState?: PaymentStateFilter | null;
 };
+
+export type PaymentStateFilter = "awaiting" | "paid" | "failed" | "cancelled" | "needs_review";
 
 /**
  * Turns validated query-string filters into the shape the repository wants.
@@ -677,6 +755,7 @@ export function filtersFromQuery(input: {
   unassigned?: "true" | "false";
   deleted?: "true" | "false";
   abuseTag?: "rpf_suspect";
+  paymentState?: PaymentStateFilter;
 }): OrderListFilters {
   return {
     status: input.status ?? null,
@@ -691,6 +770,7 @@ export function filtersFromQuery(input: {
     unassigned: input.unassigned === "true",
     deleted: input.deleted === "true",
     abuseTag: input.abuseTag ?? null,
+    paymentState: input.paymentState ?? null,
   };
 }
 
@@ -784,6 +864,59 @@ function statusesMatching(term: string): OrderRow["status"][] {
   return orders.status.enumValues.filter((status) => status.replace(/_/g, " ").includes(label));
 }
 
+/**
+ * Orders placed from one IP address (spam observation). A complete IPv4 address is an equality match; a partial one ("102.89.",
+ * "102.89.12", an IPv6 prefix) is a prefix match, so a whole range can be pulled up. A complete address uses
+ * idx_orders_ip_created; a prefix search may scan under a non-C collation (not measured at scale). Anything that does not look like an address (no dot or colon, other characters) is
+ * left to the ordinary reference/phone/name search.
+ */
+const IP_TERM = /^[0-9a-f:.]{3,45}$/;
+function ipMatch(search: string): SQL | undefined {
+  const term = search.trim().toLowerCase();
+  if (!IP_TERM.test(term) || !/[.:]/.test(term)) return undefined;
+  const fullV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(term);
+  return fullV4 ? sql`${orders.createdFromIp} = ${term}` : sql`${orders.createdFromIp} like ${term.replace(/[\\%_]/g, "\\$&") + "%"}`;
+}
+
+/**
+ * Finds an order by any id its payments carry: our payment reference (every retry has its own), Paystack's reference, Paystack's
+ * transaction id, the checkout access code, the idempotency key, or the webhook event id. These are exact matches (Paystack ids are
+ * pasted whole from a dashboard or a support email), so they stay exact (no wildcard scan of text). Under 6
+ * characters is not an id, and is left to the reference/phone/name search.
+ */
+function paymentIdMatch(search: string): SQL | undefined {
+  // The list search arrives already lower-cased (normalizeSearch), so the ids are compared case-insensitively.
+  const term = search.trim().toLowerCase();
+  if (term.length < 6) return undefined;
+  return sql`(
+    exists (select 1 from ${paymentAttempts} pa where pa.order_id = ${orders.id} and (
+      lower(pa.reference) = ${term} or lower(pa.provider_reference) = ${term} or lower(pa.provider_transaction_id) = ${term}
+      or lower(pa.access_code) = ${term} or lower(pa.idempotency_key) = ${term}))
+    or exists (select 1 from ${paymentWebhookEvents} we join ${paymentAttempts} pa2 on pa2.reference = we.payment_reference
+      where pa2.order_id = ${orders.id} and lower(we.event_id) = ${term})
+  )`;
+}
+
+/**
+ * The Pay Now state filter. It is always Pay Now only (COD has no payment attempts). "paid" and "failed" read the attempts, not the
+ * order status, because a paid order moves on to delivered and must still count as paid.
+ */
+function paymentStateCondition(state: PaymentStateFilter): SQL {
+  const attempt = (statuses: string[]) => sql`exists (select 1 from ${paymentAttempts} pa where pa.order_id = ${orders.id}
+    and pa.status in (${sql.join(statuses.map((x) => sql`${x}`), sql`, `)}))`;
+  const noSuccess = sql`not ${attempt(["succeeded", "overpaid"])}`;
+  const payNow = sql`${orders.paymentMethod} = 'pay_now'`;
+  switch (state) {
+    case "awaiting": return sql`(${payNow} and ${orders.status} = 'awaiting_payment')`;
+    case "paid": return sql`(${payNow} and ${attempt(["succeeded", "overpaid"])})`;
+    case "failed": return sql`(${payNow} and ${noSuccess} and ${attempt(["failed"])})`;
+    case "cancelled": return sql`(${payNow} and ${noSuccess} and (${attempt(["cancelled"])}
+      or exists (select 1 from ${paymentAuditEvents} pae where pae.order_id = ${orders.id} and pae.event_type = 'payment_abandoned_by_customer')))`;
+    case "needs_review": return sql`(${payNow} and (${attempt(["unknown", "overpaid"])}
+      or exists (select 1 from ${paymentAuditEvents} pae where pae.order_id = ${orders.id} and pae.outcome in ('manual_review', 'rejected'))))`;
+  }
+}
+
 function buildOrderWhere(search: string | null, filters: OrderListFilters, scope?: SQL) {
   const conditions = [];
 
@@ -801,6 +934,8 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
       sql`${orders.phone} like ${pattern}`,
       sql`lower(${orders.customerName}) like ${pattern}`,
       statusesMatching(search).length ? inArray(orders.status, statusesMatching(search)) : undefined,
+      paymentIdMatch(search),
+      ipMatch(search),
     ));
   }
   if (filters.status) conditions.push(eq(orders.status, filters.status as OrderRow["status"]));
@@ -814,6 +949,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
   }
   if (filters.paymentMethod) conditions.push(eq(orders.paymentMethod, filters.paymentMethod));
   if (filters.abuseTag) conditions.push(eq(orders.abuseTag, filters.abuseTag));
+  if (filters.paymentState) conditions.push(paymentStateCondition(filters.paymentState));
   if (filters.phone) conditions.push(like(orders.phone, filters.phone + "%"));
   if (filters.from) conditions.push(gte(orders.createdAt, filters.from));
   if (filters.to) conditions.push(lte(orders.createdAt, filters.to));

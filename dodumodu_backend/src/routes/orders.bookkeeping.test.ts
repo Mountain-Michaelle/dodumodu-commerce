@@ -49,6 +49,20 @@ const counts = async (key: string) => {
   return { id: o.id, history: first(h), notifications: first(nt) };
 };
 
+// One notification row per recipient (the primary admin, else every active admin/staff). The shared test database holds a different
+// number of admins depending on which suites ran before and on a freshly migrated one holds none, so the expectation is the live
+// recipient count (the same rule as notificationService.createForAdmins), never a hard-coded 1.
+const recipients = async () => {
+  const r = await db.execute(sql`
+    WITH p AS (SELECT id FROM aa_users WHERE is_primary AND is_active AND role = 'admin')
+    SELECT count(*)::int AS n FROM (
+      SELECT id FROM p
+      UNION ALL
+      SELECT id FROM aa_users WHERE is_active AND role IN ('admin', 'staff') AND NOT EXISTS (SELECT 1 FROM p)
+    ) r`);
+  return (((r as unknown as { rows?: Array<{ n: number }> }).rows ?? (r as unknown as Array<{ n: number }>)))[0].n;
+};
+
 test("the answer is the stored order, and after the background work settles the history row and the notification exist once each", async () => {
   const { res, key } = await place();
   assert.equal(res.status, 200, await res.clone().text());
@@ -59,7 +73,7 @@ test("the answer is the stored order, and after the background work settles the 
   assert.ok(c);
   assert.equal(c!.id, body.orderId);
   assert.equal(c!.history, 1);
-  assert.equal(c!.notifications, 1);
+  assert.equal(c!.notifications, await recipients(), "one notification per recipient, each exactly once");
 });
 
 test("a replay of the same order adds no second history row or notification", async () => {
@@ -70,5 +84,5 @@ test("a replay of the same order adds no second history row or notification", as
   await flushBackground();
   const c = await counts(first.key);
   assert.equal(c!.history, 1);
-  assert.equal(c!.notifications, 1);
+  assert.equal(c!.notifications, await recipients(), "the replay added no second notification");
 });

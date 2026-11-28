@@ -23,8 +23,12 @@ async function boot({ mutate, respond } = {}) {
   const js = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.js/)[0], DIST), "utf8");
   html = html.replace(/<script data-role="preview">[\s\S]*?<\/script>/g, ""); // a published page does not carry them
   const warnings = [];
+  const navigations = [];
   const vc = new VirtualConsole();
-  vc.on("jsdomError", (e) => { if (!/Not implemented: navigation/.test(e.message)) warnings.push(`jsdomError ${e.message}`); });
+  vc.on("jsdomError", (e) => {
+    if (/Not implemented: navigation/.test(e.message)) navigations.push(e.message);
+    else warnings.push(`jsdomError ${e.message}`);
+  });
   vc.on("warn", (m) => warnings.push(m));
   vc.on("error", (m) => warnings.push(m));
   const dom = new JSDOM(html, { url: "https://shop.example/products/glow-serum/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc });
@@ -47,11 +51,20 @@ async function boot({ mutate, respond } = {}) {
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
-  return { window, doc: window.document, posts, warnings };
+  return { window, doc: window.document, posts, warnings, navigations };
 }
 
 function fill(doc) {
-  const set = (n, v) => { const el = doc.querySelector(`[name='${n}']`); el.value = v; el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); };
+  const set = (n, v) => {
+    if (n === "paymentMethod") {
+      const radio = doc.querySelector(`input[name='paymentMethod'][value='${v}']`);
+      if (radio) radio.checked = true;
+      return;
+    }
+    const el = doc.querySelector(`[name='${n}']`);
+    el.value = v;
+    el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+  };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja");
   // leaving the address field (or an autofill) raises `change`: the one event that starts the human check
@@ -209,7 +222,7 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
   assert.equal(key, t.posts[0].idempotencyKey, "the same key is kept, so a second tap can only ever be the SAME order");
   assert.equal(JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")).reference, OK.reference, "thank-you still gets the server's answer");
-  assert.match(t.doc.querySelector(".form-status").textContent, /received your order|have your order/i);
+  assert.match(t.doc.querySelector(".form-status").textContent, /order saved/i);
   assert.ok(t.warnings.some((w) => /critical response: reset boom/.test(w)));
   t.window.close();
 }
@@ -262,8 +275,36 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4b. NO token yet: Place order holds the customer for the check (here 300 ms stands in for the 10 s bound), says so, then sends the
-// order without one; no error, no retry button, and the customer proceeds to the thank-you page as soon as the server accepts it
+
+// 4a2. Pay Now never waits for a Turnstile token: submit immediately and hand off to hosted Paystack checkout.
+{
+  const t = await withCheck({
+    respond: () => ({
+      ok: true, status: 200,
+      json: async () => ({ ...OK, paymentMethod: "pay_now", checkoutUrl: "https://checkout.paystack.com/test-session" }),
+    }),
+  });
+  fill(t.doc);
+  const email = t.doc.querySelector('[name="customerEmail"]');
+  email.value = "chioma@example.com";
+  email.dispatchEvent(new t.window.Event("input", { bubbles: true }));
+  t.doc.getElementById("order-form").elements["paymentMethod"].value = "pay_now";
+  assert.equal(t.doc.getElementById("order-form").elements["paymentMethod"].value, "pay_now");
+  submit(t.doc);
+  await sleep(80);
+  assert.equal(t.posts.length, 1, "Pay Now posts immediately without waiting for the challenge");
+  assert.equal(t.posts[0].paymentMethod, "pay_now");
+  assert.equal(t.posts[0].turnstileToken, "", "no fresh token means no wait and no token");
+  assert.equal(t.posts[0].checkSignal, "slow", "script still loading at tap time: main's evidence taxonomy");
+  const order = t.last();
+  assert.ok(order?.reference, "the saved order remains available for the callback");
+  assert.ok(t.navigations.length > 0, "the browser starts navigation to hosted checkout");
+  const source = readFileSync(new URL("../shared/scripts/orchestrate.js", import.meta.url), "utf8");
+  assert.match(source, /window\.location\.href = result\.checkoutUrl/, "Pay Now uses the backend-provided checkout URL directly");
+  t.window.close();
+}
+
+// 4b. NO token yet on Pay on Delivery: retain the existing bounded challenge window, then submit without a token.
 {
   const t = await withCheck();
   fill(t.doc);
