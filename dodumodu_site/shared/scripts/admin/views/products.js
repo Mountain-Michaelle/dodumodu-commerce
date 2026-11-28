@@ -1,4 +1,4 @@
-import { el, mount, clear, formatNaira, formatDateTime, toWireTimestamp } from "../dom.js";
+import { el, mount, clear, formatNaira, formatDateTime, toWireTimestamp, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
 import {
@@ -370,10 +370,10 @@ export function productsView({ shell, identity, onNavigate }) {
           : undefined,
         columns: [
           { label: "Name", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { class: "strong", text: row.name }),
-            el("code", { class: "reference", text: row.slug })) },
+            clipped(row.name, { class: "strong" }),
+            clipped(row.slug, { class: "reference" }, 30, "code")) },
           { label: "Category", render: ({ row }) => (row.categoryName
-            ? el("span", { text: row.categoryName })
+            ? clipped(row.categoryName)
             : el("span", { class: "muted", text: "Uncategorised" })) },
           { label: "Price", className: "col-num", render: ({ row }) => formatNaira(row.price) },
           { label: "State", render: ({ row }) => statusBadge(row.active ? "active" : "inactive", row.active ? "Active" : "Archived") },

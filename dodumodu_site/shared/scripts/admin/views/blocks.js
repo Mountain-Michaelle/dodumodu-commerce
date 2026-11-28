@@ -1,4 +1,4 @@
-import { el, mount, formatDateTime } from "../dom.js";
+import { el, mount, formatDateTime, clipped } from "../dom.js";
 import { api } from "../api.js";
 import { toast, toastError, errorState, adminTable } from "../ui.js";
 
@@ -109,7 +109,7 @@ function blockTable(blocks, onRelease) {
     columns: [
       { label: "Subject", render: ({ row }) => el("span", { class: "mono", text: row.value }) },
       { label: "Kind", render: ({ row }) => el("span", { class: "muted", text: row.automatic ? "device / address" : row.source }) },
-      { label: "Reason", render: ({ row }) => el("span", { class: "muted", text: row.reason }) },
+      { label: "Reason", render: ({ row }) => clipped(row.reason, { class: "muted" }) },
       {
         label: "How long",
         render: ({ row }) => (row.remainingSeconds === null

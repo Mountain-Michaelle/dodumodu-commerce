@@ -865,6 +865,20 @@ function statusesMatching(term: string): OrderRow["status"][] {
 }
 
 /**
+ * Orders placed from one IP address (spam observation). A complete IPv4 address is an equality match; a partial one ("102.89.",
+ * "102.89.12", an IPv6 prefix) is a prefix match, so a whole range can be pulled up. A complete address uses
+ * idx_orders_ip_created; a prefix search may scan under a non-C collation (not measured at scale). Anything that does not look like an address (no dot or colon, other characters) is
+ * left to the ordinary reference/phone/name search.
+ */
+const IP_TERM = /^[0-9a-f:.]{3,45}$/;
+function ipMatch(search: string): SQL | undefined {
+  const term = search.trim().toLowerCase();
+  if (!IP_TERM.test(term) || !/[.:]/.test(term)) return undefined;
+  const fullV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(term);
+  return fullV4 ? sql`${orders.createdFromIp} = ${term}` : sql`${orders.createdFromIp} like ${term.replace(/[\\%_]/g, "\\$&") + "%"}`;
+}
+
+/**
  * Finds an order by any id its payments carry: our payment reference (every retry has its own), Paystack's reference, Paystack's
  * transaction id, the checkout access code, the idempotency key, or the webhook event id. These are exact matches (Paystack ids are
  * pasted whole from a dashboard or a support email), so they stay exact (no wildcard scan of text). Under 6
@@ -921,6 +935,7 @@ function buildOrderWhere(search: string | null, filters: OrderListFilters, scope
       sql`lower(${orders.customerName}) like ${pattern}`,
       statusesMatching(search).length ? inArray(orders.status, statusesMatching(search)) : undefined,
       paymentIdMatch(search),
+      ipMatch(search),
     ));
   }
   if (filters.status) conditions.push(eq(orders.status, filters.status as OrderRow["status"]));

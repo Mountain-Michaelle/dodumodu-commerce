@@ -1,4 +1,4 @@
-import { el, mount, formatDateTime } from "../dom.js";
+import { el, mount, formatDateTime, clipped } from "../dom.js";
 import { v2api } from "../api.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount,
@@ -53,9 +53,9 @@ export function authlogView({ shell }) {
           { label: "When", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.at) }) },
           { label: "Event", render: ({ row }) => el("span", { class: "mono", text: row.event }) },
           { label: "Outcome", render: ({ row }) => statusBadge(STATUS_BADGE[row.status] || "inactive", row.status) },
-          { label: "User", render: ({ row }) => el("span", { text: row.usernameAttempted || "—" }) },
-          { label: "Device", render: ({ row }) => el("span", { class: "muted", text: row.deviceLabel || "—" }) },
-          { label: "Detail", render: ({ row }) => el("span", { class: "muted", text: row.reason || row.stage || "—" }) },
+          { label: "User", render: ({ row }) => clipped(row.usernameAttempted || "—") },
+          { label: "Device", render: ({ row }) => clipped(row.deviceLabel || "—", { class: "muted" }) },
+          { label: "Detail", render: ({ row }) => clipped(row.reason || row.stage || "—", { class: "muted" }) },
         ],
       }));
   }

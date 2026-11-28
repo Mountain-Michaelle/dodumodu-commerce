@@ -40,6 +40,20 @@ export function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Long text in a list cell is cut at 30 characters (a surrogate pair counts as one) with an ellipsis, and the
+// full text stays reachable as the hover title. One helper for every listing, so the limit lives in one place.
+export const CLIP_AT = 30;
+export function clip(value, max = CLIP_AT) {
+  const chars = Array.from(String(value ?? ""));
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : chars.join("");
+}
+// An element holding clip(value); `title` carries the whole text only when something was cut.
+export function clipped(value, attrs = {}, max = CLIP_AT, tag = "span") {
+  const full = String(value ?? "");
+  const text = clip(full, max);
+  return el(tag, { ...attrs, text, title: text === full ? attrs.title : full });
+}
+
 export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
   return node;

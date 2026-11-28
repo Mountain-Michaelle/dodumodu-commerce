@@ -1,4 +1,4 @@
-import { el, mount, formatNaira, formatDateTime, toWireTimestamp, humanStatus } from "../dom.js";
+import { el, mount, formatNaira, formatDateTime, toWireTimestamp, humanStatus, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import { downloadXlsx } from "../xlsx.js";
 import {
@@ -20,12 +20,12 @@ function orderItemCell(row) {
   const items = packageItemsOf(row);
   if (!items) {
     return el("div", { class: "stack" },
-      el("span", { text: row.productName || "—" }),
+      clipped(row.productName || "—"),
       el("span", { class: "muted", text: `×${row.quantity}` }));
   }
   return el("div", { class: "stack order-items" },
-    el("span", { text: row.productName || "—" }),
-    ...items.slice(0, 2).map((line) => el("span", { class: "muted order-item-line", text: `${line.label}${lineCount(line)}` })),
+    clipped(row.productName || "—"),
+    ...items.slice(0, 2).map((line) => clipped(`${line.label}${lineCount(line)}`, { class: "muted order-item-line" })),
     items.length > 2 ? el("span", { class: "muted", text: `+${items.length - 2} more` }) : null,
     el("span", { class: "muted", text: `${row.quantity} item${row.quantity === 1 ? "" : "s"} in total` }));
 }
@@ -47,10 +47,6 @@ const DELIVERY_SHORT = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "D
 
 // Long addresses dominate a row, so the list shows 30 chars + "…"; the modal
 // shows the full text. Title carries the full address for hover/copy.
-function shortAddress(address) {
-  const text = String(address ?? "");
-  return text.length > 30 ? `${text.slice(0, 30)}…` : text;
-}
 
 // Orders: the lightweight CRM.
 //
@@ -538,11 +534,12 @@ export function ordersView({ shell, identity }) {
           { label: "Reference", className: "col-ref", render: ({ row }) => el("code", { class: "reference", text: row.reference }) },
           { label: "Placed", className: "col-when", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.createdAt) }) },
           { label: "Customer", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { class: "strong", text: row.customerName }),
-            el("span", { class: "muted mono", text: row.phone })) },
+            clipped(row.customerName, { class: "strong" }),
+            el("span", { class: "muted mono", text: row.phone }),
+            row.createdFromIp ? clipped(row.createdFromIp, { class: "muted mono", title: "Search this address to see every order from it" }) : null) },
           { label: "Delivery", render: ({ row }) => el("div", { class: "stack" },
-            el("span", { text: shortAddress(row.address), title: row.address }),
-            el("span", { class: "muted", text: row.state }),
+            clipped(row.address),
+            clipped(row.state, { class: "muted" }),
             el("span", { class: "tag tag-delivery", text: DELIVERY_SHORT[row.deliveryDate] || row.deliveryDate, title: DELIVERY_LABELS[row.deliveryDate] || row.deliveryDate })) },
           { label: "Item", render: ({ row }) => orderItemCell(row) },
           { label: "Evidence", className: "col-evidence", render: ({ row }) => orderBadges(row) },
@@ -1067,7 +1064,7 @@ export function ordersView({ shell, identity }) {
       mount(ui.controls,
         adminSearch({
           value: state.q,
-          placeholder: "Search reference, name, phone, status or payment ID",
+          placeholder: "Search reference, name, phone, IP, status or payment ID",
           onSearch: (value) => { state.q = value; state.page = 1; load(); },
         }),
         adminFilters({
