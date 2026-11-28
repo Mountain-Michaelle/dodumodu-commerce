@@ -468,6 +468,9 @@ export function initProductPage({ slug, productId }) {
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
       submitButton.disabled = true; // the order is on its way
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
+      // Sent without a token and the order did not go through: the check was taken away (abandonCheck), so the next tap starts a fresh one
+      // instead of finding it dead and recording a false "error". (A held token is left alone: it may still be valid for the next try.)
+      if (!payload.turnstileToken && !leaving) resetTurnstile();
     });
   });
 

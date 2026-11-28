@@ -84,8 +84,9 @@ let armed = false;
 let isReady = null; // () => true once every required field of the form is valid
 let draws = 0;
 let errors = 0; // errors in this cycle
+// null | "config" | "clock" (permanent for this visit) | "failed_click" | "abandoned" (until the next reset) | "exhausted" (a new cycle may start at the next interaction)
 let gaveUp = null;
-const stopped = () => ["config", "clock", "failed_click", "abandoned"].includes(gaveUp); // never started again for this order // null | "config" | "clock" (permanent for this visit) | "exhausted" (a new cycle may start at the next interaction)
+const stopped = () => ["config", "clock", "failed_click", "abandoned"].includes(gaveUp); // never started again until a reset
 let started = true; // the current widget's challenge is running (false only for a staged widget waiting to execute)
 let interactive = false; // Cloudflare is showing its box and waiting for the customer: nothing here touches it
 let lastActivity = 0; // last keystroke/field change, so heavy work waits for a pause in typing
@@ -211,18 +212,6 @@ export function canAwaitToken() {
 }
 
 /**
- * What really happened with the check, for the order's evidence (never shown to the customer, never trusted by the server as proof):
- *  auto       a token was issued and no box was ever shown
- *  clicked    the box was shown and the customer completed it
- *  refused    the box was shown and the customer did not touch it before the countdown ended
- *  stalled    the box was shown, the customer interacted, but no token arrived in time
- *  failed_click  the customer interacted with the box and Cloudflare then reported a failure (no reload, no retry)
- *  none       no box and no token within the wait
- *  script     Cloudflare's script could not be loaded
- *  error      Cloudflare reported an error (or gave up) and nothing else explains it
- * "" when this build has no bot check. Call it after waitForToken() settles.
- */
-/**
  * The wait is over and the order is about to be sent without a token: take the widget, its timers and its listeners away so
  * nothing from the check can compete with the request or the page change. The signal is read BEFORE calling this; a later
  * reset (a rejected order) lets the next interaction start a fresh check.
@@ -233,18 +222,31 @@ export function abandonCheck() {
   gaveUp = "abandoned";
 }
 
+/**
+ * What really happened with the check, for the order's evidence (never shown to the customer, never trusted by the server as proof):
+ *  auto       a token was issued and no box was ever shown
+ *  clicked    the box was shown and the customer completed it
+ *  refused    the box was shown and the customer did not touch it before the countdown ended
+ *  stalled    the box was shown, the customer interacted, but no token arrived in time
+ *  failed_click  the customer interacted with the box and Cloudflare then reported a failure (no reload, no retry)
+ *  slow       the script was still downloading when the wait ended
+ *  none       no box and no token within the wait
+ *  script     Cloudflare's script could not be loaded
+ *  error      Cloudflare reported an error (or gave up) and nothing else explains it
+ * "" when this build has no bot check. Call it after waitForToken() settles.
+ */
 export function checkSignal() {
   if (!turnstileConfigured()) return "";
   if (gaveUp === "failed_click") return "failed_click";
   if (freshToken()) return boxSeen ? "clicked" : "auto";
   if (boxSeen) return clicked ? "stalled" : sawError ? "error" : "refused";
-  return scriptState === "failed" ? "script" : sawError || gaveUp ? "error" : "none";
+  return scriptState === "failed" ? "script" : sawError || gaveUp ? "error" : scriptState === "loading" ? "slow" : "none";
 }
 
 /**
  * Resolves with a fresh token as soon as there is one, or "" after timeoutMs (default 10 s) or as soon as it is certain none will
- * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (autofill, a form
- * with no phone entry). If Cloudflare asks the customer to tick its box (before or while this waits), the wait is restarted ONCE
+ * come. It never rejects and never throws. A fresh token resolves at once. It starts the check if nothing has (a form that was
+ * filled without any event). If Cloudflare asks the customer to tick its box (before or while this waits), the wait is restarted ONCE
  * with a fresh boxMs (default 10 s) window, the box is scrolled into view and opts.onCountdown(secondsLeft) is called now and then
  * once a second (the only interval, and only during that window). Total bound: timeoutMs + boxMs.
  */
@@ -454,10 +456,6 @@ function arm() {
 }
 
 /**
- * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: the first selection in the
- * form (focusing or changing any field), or the form arriving already filled in (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
- */
-/**
  * A form that arrives already filled (saved draft, browser restore, autofill) fires no event at all, so look at the values
  * instead: the same single start as a first selection, and a no-op when it already started or nothing is filled in.
  */
@@ -466,6 +464,10 @@ export function syncTurnstile(formEl) {
   if (f && ["customerName", "phone", "address"].some((n) => f[n] && String(f[n].value || "").trim()) && turnstileConfigured()) arm();
 }
 
+/**
+ * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: the first selection in the
+ * form (focusing or changing any field), or the form arriving already filled in (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
+ */
 export function armTurnstile(formEl, ready) {
   if (armed || !turnstileConfigured()) return;
   armed = true;

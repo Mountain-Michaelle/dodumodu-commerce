@@ -397,3 +397,64 @@ test("previewOrder (held orders) prices a package order exactly like createOrder
   }
   assert.deepEqual(view.packageItems, row.packageItems);
 });
+
+/* ---- speed: independent reads in flight together; bookkeeping after the response on the public route ---- */
+import { notificationService } from "./notificationService";
+
+test("the payment-rules read and the discount-tier read are in flight together (one wait, not two)", async () => {
+  const events: string[] = [];
+  const slow = <T>(tag: string, value: T) => async (): Promise<T> => { events.push(`start:${tag}`); await new Promise((r) => setTimeout(r, 30)); events.push(`end:${tag}`); return value; };
+  paymentRulesRepo.get = slow("rules", rules) as never;
+  discountTiersRepo.findActive = slow("tiers", TIERS) as never;
+  await orderService.createOrder(db, env, order({ state: "Lagos" }));
+  assert.deepEqual(events.slice(0, 2).sort(), ["start:rules", "start:tiers"], `both reads start before either finishes: ${events.join(",")}`);
+});
+
+test("a refused COD order still writes nothing even though the tier read ran alongside", async () => {
+  await assert.rejects(() => orderService.createOrder(db, env, order({ state: "Kano" })), CodNotAvailableError);
+  assert.equal(inserted.length, 0);
+});
+
+test("with a defer hook the response does not wait for history/notification; run later they happen, in order", async () => {
+  const calls: string[] = [];
+  ordersRepo.writeStatusHistory = async () => { calls.push("history"); };
+  notificationService.createForAdmins = (async () => { calls.push("notify"); }) as never;
+  const held: { run?: () => Promise<void> } = {};
+  const { order: created } = await orderService.createOrder(db, env, order({ state: "Lagos" }), { defer: (work) => { held.run = work; } });
+  assert.equal(created.status, "confirmed_cod");
+  assert.equal(inserted.length, 1, "the order itself is stored before it returns");
+  assert.deepEqual(calls, [], "nothing of the bookkeeping has run when createOrder returns");
+  assert.ok(held.run, "it was handed to the hook");
+  await held.run!();
+  assert.deepEqual(calls, ["history", "notify"], "history first, then the notification, exactly as inline");
+});
+
+test("a failing deferred step is swallowed and the next step still runs", async () => {
+  const calls: string[] = [];
+  ordersRepo.writeStatusHistory = async () => { calls.push("history"); throw new Error("db down"); };
+  notificationService.createForAdmins = (async () => { calls.push("notify"); }) as never;
+  const held: { run?: () => Promise<void> } = {};
+  await orderService.createOrder(db, env, order({ state: "Lagos" }), { defer: (work) => { held.run = work; } });
+  await assert.doesNotReject(() => held.run!());
+  assert.deepEqual(calls, ["history", "notify"]);
+});
+
+test("without a hook (admin console, scripts) the bookkeeping is awaited inline, as before", async () => {
+  const calls: string[] = [];
+  ordersRepo.writeStatusHistory = async () => { calls.push("history"); };
+  notificationService.createForAdmins = (async () => { calls.push("notify"); }) as never;
+  await orderService.createOrder(db, env, order({ state: "Lagos" }));
+  assert.deepEqual(calls, ["history", "notify"], "both done by the time createOrder returned");
+});
+
+test("with auto-assign switched ON nothing is deferred: history, assign and notification stay inline and in order", async () => {
+  const calls: string[] = [];
+  ordersRepo.writeStatusHistory = async () => { calls.push("history"); };
+  const { assignmentRepo } = await import("../data/assignmentRepo");
+  assignmentRepo.autoAssignToPrimary = (async () => { calls.push("assign"); }) as never;
+  notificationService.createForAdmins = (async () => { calls.push("notify"); }) as never;
+  let deferred = false;
+  await orderService.createOrder(db, { ...env, ASSIGNMENT_MODE_ENABLED: "true" } as unknown as Env, order({ state: "Lagos" }), { defer: () => { deferred = true; } });
+  assert.equal(deferred, false);
+  assert.deepEqual(calls, ["history", "assign", "notify"]);
+});

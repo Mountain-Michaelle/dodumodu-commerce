@@ -123,6 +123,7 @@ risk flag (allowlist; unknown values are ignored and never reject an order; only
 | stalled | check_stalled | the customer interacted but no token arrived in time |
 | failed_click | check_failed_click | the customer interacted and Cloudflare then reported a failure (no reload, no retry) |
 | none | check_none | no box and no token within the 10 s wait: stays unverified |
+| slow | check_slow | the script was still downloading when the 10 s wait ended (slow network) |
 | script | check_script | Cloudflare's script could not load |
 | error | check_error | Cloudflare reported an error and nothing else explains it |
 

@@ -280,7 +280,7 @@ async function withCheck(opts = {}) {
   await sleep(400);
   assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
-  assert.equal(t.posts[0].checkSignal, "none", "evidence: no challenge appeared and no token arrived");
+  assert.equal(t.posts[0].checkSignal, "slow", "evidence: Cloudflare's script never finished loading (a slow network), so no challenge could appear");
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
   assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
@@ -415,6 +415,33 @@ async function withCheck(opts = {}) {
     w.localStorage.setItem("skincare_order_draft:glow-serum", JSON.stringify({ savedAt: Date.now() })); } });
   await sleep(150);
   assert.equal(typeof t.window.__turnstileLoaded, "undefined", "nothing restored (an empty draft) starts nothing");
+  t.window.close();
+}
+
+// 4b8. the script loaded and the widget ran, but no token and no box came within the wait: "none"
+{
+  const t = await withCheck();
+  fill(t.doc);
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "none", "evidence: nothing was shown and nothing was issued");
+  t.window.close();
+}
+
+// 4d2. a tokenless order that ran out of time is rejected: the next tap gets a FRESH check (not a dead one that mislabels the evidence)
+{
+  let n = 0;
+  const t = await withCheck({ respond: () => (++n === 1 ? { ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].checkSignal, "slow");
+  const t1 = Date.now();
+  submit(t.doc); await sleep(450);
+  assert.equal(t.posts.length, 2, "the corrected order is sent");
+  assert.equal(t.posts[1].checkSignal, "slow", "evidence of the second attempt is what really happened, not an error left over from the first");
+  assert.ok(Date.now() - t1 >= 250, "and it waited for a fresh check like any first tap");
   t.window.close();
 }
 

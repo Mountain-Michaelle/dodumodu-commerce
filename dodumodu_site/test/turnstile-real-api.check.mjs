@@ -640,6 +640,12 @@ const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); };
   host.dataset.sitekey = "0x4AAAAAAAtestkey";
 }
 {
+  // the script request is still in flight when the wait ends: slow, not "no challenge"
+  const t = await page("sig-slow", () => true);
+  t.phone();
+  assert.equal(t.mod.checkSignal(), "slow");
+}
+{
   // the check is not configured: no claim at all
   host.dataset.sitekey = "";
   const t = await page("sig-off", () => true);

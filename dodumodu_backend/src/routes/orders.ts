@@ -107,7 +107,7 @@ const HELD_ORDER_ID_BASE = 1_000_000_000;
 // ("constructor", "__proto__") can never resolve to anything but a listed signal.
 const CHECK_SIGNAL_FLAGS = new Map([
   ["auto", "check_auto"], ["clicked", "check_clicked"], ["refused", "check_refused"], ["stalled", "check_stalled"],
-  ["failed_click", "check_failed_click"], ["none", "check_none"], ["script", "check_script"], ["error", "check_error"],
+  ["failed_click", "check_failed_click"], ["none", "check_none"], ["slow", "check_slow"], ["script", "check_script"], ["error", "check_error"],
 ]);
 const UNVERIFIED_PER_IP_PER_HOUR = 8;
 
@@ -162,7 +162,15 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     });
   }
 
-  const product = await productsRepo.findById(db, parsed.data.productId).catch(() => null);
+  const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
+  // Two independent reads (the product, and the spam-hold decision) go out together instead of one after the other. The hold
+  // decision's outcome, including a thrown domain error, is kept as a value and handled below exactly where it always was.
+  const productRead = productsRepo.findById(db, parsed.data.productId).catch(() => null);
+  const holdRead = isReplay ? null : decideHold(db, c.env, parsed.data, reqMeta).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  const product = await productRead;
   const checkEnabled = product?.botCheckEnabled !== false;
   const token = parsed.data.turnstileToken;
 
@@ -190,15 +198,16 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   // applies to this product and only for a NEW order: a replay keeps the tags its order already has.
   const signalFlag = CHECK_SIGNAL_FLAGS.get(parsed.data.checkSignal);
   const creationFlags = checkEnabled && !isReplay && signalFlag ? [signalFlag] : [];
-  const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
 
   // Verified spam (one unproven phone flooding the form) is HELD instead of stored: the customer still sees the normal
   // thank-you page, the order is emailed to SPAM_ORDER_EMAIL and listed under Abuse & spam, and an admin can release it.
   // Every doubt - a returning customer, a replay, a mail or database problem - resolves to "store it normally".
   // Held orders skip the regular backup email below: they are announced on the spam address only.
-  if (!isReplay) {
+  if (holdRead) {
     try {
-      const hold = await decideHold(db, c.env, parsed.data, reqMeta);
+      const outcome = await holdRead;
+      if (!outcome.ok) throw outcome.error;
+      const hold = outcome.value;
       if (hold.hold) {
         const view = hold.view;
         return c.json({
@@ -240,6 +249,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       clientKind: c.get("clientKind") ?? null,
       botCheck,
       riskFlags: creationFlags,
+      // Status history, auto-assign and the admin notification follow the stored order; none of them is part of the answer.
+      defer: (work) => runInBackground(c, work, "order_bookkeeping_failed"),
     });
     created = true;
     // Everything below is internal bookkeeping about an order that is ALREADY stored: the Cloudflare verification, the

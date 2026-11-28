@@ -118,6 +118,22 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
   c.set("browser", browserLabel(c.req.header("user-agent")));
   const db = createDb(c.env.DATABASE_URL);
 
+  // The three lookups below (idempotency key, the same order again, the manual spam flag) do not depend on one another's DATA, so
+  // the last two are sent now, together with the first, instead of waiting their turn: about two network round trips less on
+  // every new order. Their answers are still READ and ACTED ON in the original order (a replay first, then the flag), and each
+  // keeps its own error handling. A "same order" read made for a request that turns out to be a replay is simply ignored.
+  const settle = <T>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const sameOrderEligible = Boolean(ip && body && typeof body.phone === "string" && typeof body.customerName === "string"
+    && typeof body.productId === "number" && Number.isInteger(body.productId) && typeof body.paymentMethod === "string");
+  const sameRead = sameOrderEligible
+    ? settle(ordersRepo.findRecentSameOrder(db, {
+      ip: ip as string, productId: body!.productId as number, packageId: typeof body!.packageId === "string" ? body!.packageId : null,
+      quantity: typeof body!.quantity === "number" ? body!.quantity : 1, paymentMethod: body!.paymentMethod as string,
+      phone: (body!.phone as string).trim(), nameLower: (body!.customerName as string).trim().toLowerCase(), seconds: SAME_ORDER_WINDOW_SECONDS,
+    }))
+    : null;
+  const flagRead = phoneNorm ? settle(spamRepo.findActive(db, phoneNorm)) : null;
+
   let replay = false;
   if (idempotencyKey && idempotencyKey.length > 0) {
     try {
@@ -146,19 +162,13 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
   // idempotency key) is a replay too: it reuses the stored order and never creates another. Needs a recorded address, a
   // well-formed body and an exact match on product, package, quantity, payment method, phone and name - anything less is
   // simply not treated as a duplicate (a genuine repeat purchase later than the window is a new order).
-  if (!replay && ip && body && typeof body.phone === "string" && typeof body.customerName === "string"
-      && typeof body.productId === "number" && Number.isInteger(body.productId)
-      && typeof body.paymentMethod === "string") {
-    try {
-      const same = await ordersRepo.findRecentSameOrder(db, {
-        ip, productId: body.productId, packageId: typeof body.packageId === "string" ? body.packageId : null,
-        quantity: typeof body.quantity === "number" ? body.quantity : 1, paymentMethod: body.paymentMethod,
-        phone: body.phone.trim(), nameLower: body.customerName.trim().toLowerCase(), seconds: SAME_ORDER_WINDOW_SECONDS,
-      });
-      if (same) { replay = true; c.set("prefetchedOrder", same); }
-    } catch (error) {
+  if (!replay && sameRead) {
+    const outcome = await sameRead;
+    if (outcome.ok) {
+      if (outcome.value) { replay = true; c.set("prefetchedOrder", outcome.value); }
+    } else {
       // Never refuse or fail an order because this extra check could not run.
-      console.error(JSON.stringify({ event: "same_order_lookup_failed", detail: error instanceof Error ? error.message : String(error) }));
+      console.error(JSON.stringify({ event: "same_order_lookup_failed", detail: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) }));
     }
   }
 
@@ -169,16 +179,18 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
   // A null phoneNorm is NOT flagged: we could not identify the customer, so we
   // must not invent an identity and then exclude them on the strength of it.
   let flag: Awaited<ReturnType<typeof spamRepo.findActive>> = null;
-  try {
-    flag = phoneNorm ? await spamRepo.findActive(db, phoneNorm) : null;
-  } catch (error) {
-    // Fail OPEN. Order creation needs this same database, so refusing here could
-    // not protect anything it was not already preventing.
-    console.error(JSON.stringify({
-      event: "abuse_system_error", stage: "spam_flag_lookup", ip,
-      detail: error instanceof Error ? error.message : String(error),
-    }));
-    flag = null;
+  if (flagRead) {
+    const outcome = await flagRead;
+    if (outcome.ok) flag = outcome.value;
+    else {
+      // Fail OPEN. Order creation needs this same database, so refusing here could
+      // not protect anything it was not already preventing.
+      const error = outcome.error;
+      console.error(JSON.stringify({
+        event: "abuse_system_error", stage: "spam_flag_lookup", ip,
+        detail: error instanceof Error ? error.message : String(error),
+      }));
+    }
   }
   if (flag) {
     return c.json({
