@@ -7,7 +7,7 @@ import { secretMatches } from "../shared/secureEqual";
 import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox, orders } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
-import type { PaymentProviderId } from "../payments/types";
+import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 
 async function retryInboxRow(
   db: ReturnType<typeof createDb>,
@@ -288,6 +288,19 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   }
   const [latest] = await db.select().from(paymentAttempts)
     .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+  // The checkout was never issued (Paystack errored or the answer was lost while the order was placed). That is not a failed
+  // payment, so no new reference is made: the SAME attempt is resumed, which first asks Paystack whether it ever created the
+  // session and only then initializes it. A session that exists but cannot be shown stays "still being verified".
+  if (latest && !latest.checkoutUrl && (latest.status === "unknown" || latest.status === "initializing")) {
+    try {
+      const resumedUrl = await paymentService.createCheckout(db, c.env, order);
+      if (!resumedUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
+      return c.json({ checkoutUrl: resumedUrl, paymentReference: latest.reference, orderReference: order.reference });
+    } catch (error) {
+      if (error instanceof PaymentProviderError) return c.json({ error: "Payment could not be started right now. Please retry shortly." }, 503);
+      throw error;
+    }
+  }
   if (!latest || (latest.status !== "failed" && latest.status !== "cancelled")) {
     return c.json({ error: "The previous payment is not confirmed as failed yet" }, 409);
   }

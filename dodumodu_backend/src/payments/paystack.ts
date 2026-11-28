@@ -163,6 +163,11 @@ async function paystackRequest<T>(env: Env, path: string, init: RequestInit): Pr
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    // "No such transaction" on a verify call is a definite answer, not an outage: Paystack never created that session (for example the
+    // initialize call failed before it did). It is reported separately so the caller can tell "never existed" from "could not ask".
+    if (response.status === 404 && path.startsWith("/transaction/verify/")) {
+      throw new PaymentProviderError("Paystack has no transaction with this reference.", "not_found", false);
+    }
     // Never copy provider response text into logs/errors: it may contain customer or account data.
     throw new PaymentProviderError(`Paystack request failed (HTTP ${response.status}).`, "http_error", response.status >= 500 || response.status === 429);
   }

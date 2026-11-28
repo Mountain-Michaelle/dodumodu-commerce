@@ -238,6 +238,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     const { order, checkoutUrl } = await orderService.createOrder(db, c.env, parsed.data, {
       // The row the guard already found, so a replay does not repeat the lookup.
       prefetched: c.get("prefetchedOrder") ?? null,
+      // The guard already found no order under this key; createOrder does not ask again (the unique constraint still decides a race).
+      idempotencyKeyUnused: c.get("idempotencyKeyUnused") === true,
       // The product record read a moment ago FOR THIS REQUEST (never one cached from another order): it is not read twice.
       product: product ?? undefined,
       // The same header the abuse layer keyed on, so the two cannot disagree about

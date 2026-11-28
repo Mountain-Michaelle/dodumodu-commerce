@@ -43,6 +43,8 @@ function readIp(c: Context<{ Bindings: Env; Variables: Vars }>): string | null {
 export type OrderGuardVars = {
   parsedBody: unknown;
   prefetchedOrder?: OrderRow | null;
+  /** True when the guard looked the idempotency key up for this request and found no order. */
+  idempotencyKeyUnused?: boolean;
   /** The verified address, or null. */
   clientIp?: string | null;
   /** The client-declared device token, or null. NOT a fingerprint. */
@@ -139,6 +141,7 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     try {
       const existing = await ordersRepo.findByIdempotencyKey(db, idempotencyKey);
       replay = existing !== null;
+      if (!replay) c.set("idempotencyKeyUnused", true);
       if (replay) {
         // Hand the row to the route so createOrder does not repeat the lookup.
         // One authority, one lookup: the route still falls back to querying itself

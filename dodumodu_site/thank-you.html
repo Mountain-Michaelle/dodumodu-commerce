@@ -226,6 +226,31 @@
     if (paymentReference && !isCodOrder) {
       (async function pollPaymentStatus() {
         var apiBase = window.API_BASE || window.location.origin;
+        function showRetry() {
+          if (!(order.customerEmail && order.reference) || !retryButton.hidden) return;
+          retryButton.hidden = false;
+          retryButton.addEventListener("click", async function () {
+            retryButton.disabled = true;
+            retryButton.textContent = "Preparing secure checkout…";
+            try {
+              var retryResponse = await fetch(apiBase + "/paystack/retry", {
+                method: "POST",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify({ reference: order.reference, email: order.customerEmail })
+              });
+              var retryResult = await retryResponse.json();
+              if (!retryResponse.ok || typeof retryResult.checkoutUrl !== "string") {
+                throw new Error(retryResult.error || "A new payment session is not available yet.");
+              }
+              window.location.assign(retryResult.checkoutUrl);
+            } catch (error) {
+              statusEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
+              retryButton.disabled = false;
+              retryButton.textContent = "Try payment again";
+            }
+          });
+        }
         for (var attempt = 0; attempt < 8; attempt += 1) {
           try {
             var response = await fetch(apiBase + "/payment-status/" + encodeURIComponent(paymentReference), {
@@ -245,30 +270,7 @@
                 messageEl.textContent = "We could not confirm a successful payment for this order.";
                 statusEl.textContent = "Payment not completed.";
                 paymentNoteEl.textContent = "You can try a new secure payment session. Your order and previous attempt remain recorded.";
-                if (order.customerEmail && order.reference) {
-                  retryButton.hidden = false;
-                  retryButton.addEventListener("click", async function () {
-                    retryButton.disabled = true;
-                    retryButton.textContent = "Preparing secure checkout…";
-                    try {
-                      var retryResponse = await fetch(apiBase + "/paystack/retry", {
-                        method: "POST",
-                        cache: "no-store",
-                        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-                        body: JSON.stringify({ reference: order.reference, email: order.customerEmail })
-                      });
-                      var retryResult = await retryResponse.json();
-                      if (!retryResponse.ok || typeof retryResult.checkoutUrl !== "string") {
-                        throw new Error(retryResult.error || "A new payment session is not available yet.");
-                      }
-                      window.location.assign(retryResult.checkoutUrl);
-                    } catch (error) {
-                      statusEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
-                      retryButton.disabled = false;
-                      retryButton.textContent = "Try payment again";
-                    }
-                  });
-                }
+                showRetry();
                 return;
               }
               statusEl.textContent = "Payment is still pending confirmation…";
@@ -280,6 +282,9 @@
         }
         messageEl.textContent = "Your order is saved, but payment has not been confirmed yet.";
         statusEl.textContent = "Payment is still pending verification. Please do not treat this order as paid.";
+        // The checkout may simply never have been issued (the payment provider errored while the order was placed). The same button asks
+        // the server to resume this order's payment; it answers "still being verified" when that is not safe yet.
+        showRetry();
         paymentNoteEl.textContent = "If this message remains, contact our team with your order reference. You can retry once the previous attempt is confirmed as unsuccessful.";
       })();
     }

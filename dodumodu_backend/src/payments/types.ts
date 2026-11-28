@@ -60,7 +60,7 @@ export interface PaymentProvider {
 export class PaymentProviderError extends Error {
   constructor(
     message: string,
-    readonly code: "not_configured" | "timeout" | "http_error" | "invalid_response" | "mismatch" = "http_error",
+    readonly code: "not_configured" | "timeout" | "http_error" | "invalid_response" | "mismatch" | "not_found" = "http_error",
     readonly retryable = true,
   ) {
     super(message);

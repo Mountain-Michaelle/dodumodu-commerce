@@ -120,6 +120,8 @@ export const orderService = {
     // round trip, not a second source of truth.
     options: {
       prefetched?: OrderRow | null;
+      /** The guard already looked this idempotency key up for THIS request and found no order, so it is not looked up a second time. The unique constraint stays the authority for a concurrent twin. */
+      idempotencyKeyUnused?: boolean;
       /** The product record the caller read for THIS request, so it is not read a second time. Never a cached copy from another request. */
       product?: Awaited<ReturnType<typeof productsRepo.findById>>;
       ip?: string | null;
@@ -146,7 +148,7 @@ export const orderService = {
     // the first successfully created order wins, full stop.
     const existing = options.prefetched !== undefined && options.prefetched !== null
       ? options.prefetched
-      : await ordersRepo.findByIdempotencyKey(db, input.idempotencyKey);
+      : options.idempotencyKeyUnused ? null : await ordersRepo.findByIdempotencyKey(db, input.idempotencyKey);
     if (existing) {
       if (existing.paymentMethod !== input.paymentMethod) {
         throw new PaymentMethodMismatchError(
@@ -320,7 +322,7 @@ export const orderService = {
     else await bookkeeping();
     if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
       try {
-        checkoutUrl = await paymentService.createCheckout(db, env, order);
+        checkoutUrl = await paymentService.createCheckout(db, env, order, { fresh: true });
       } catch (error) {
         logError("payment_checkout_failed", error, { reference: order.reference });
         throw new PaymentUnavailableError("Your order is saved, but payment could not be initialized. Please retry shortly.");

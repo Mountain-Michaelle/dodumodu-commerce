@@ -18,9 +18,17 @@ export type CheckoutSubject = Pick<OrderRow, "id" | "idempotencyKey" | "referenc
  * money snapshot are written before any network request and are never changed.
  * A lease prevents simultaneous retries from initializing the same reference.
  */
-async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, allowNewAttempt = false): Promise<string | undefined> {
-  let [attempt] = await db.select().from(paymentAttempts)
-    .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
+async function createOrResumeCheckout(
+  db: Db, env: Env, order: CheckoutSubject, allowNewAttempt = false,
+  // The order row was inserted by THIS request a moment ago: it has no payment attempt yet, nobody else can hold its checkout, and
+  // it cannot have been paid, so the lookups that only guard against those cases are skipped (fewer sequential database round trips
+  // while the customer waits). The atomic claim and the provider/amount snapshot below are unchanged.
+  fresh = false,
+): Promise<string | undefined> {
+  let [attempt] = fresh
+    ? []
+    : await db.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.id)).limit(1);
 
   const createAttempt = async (isRetry: boolean) => {
     const providerId = (env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase();
@@ -75,16 +83,26 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     let verifiedStatus: "success" | "failed" | "pending" | "unknown" = "unknown";
     let transactionId: string | null = null;
     let providerDomain: "test" | "live" | null = null;
+    // True only when Paystack answered "no such transaction": the earlier initialize call never created a session.
+    let sessionNeverCreated = false;
     const registeredProvider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
     if (registeredProvider) {
-      const verified = await registeredProvider.verify(attempt.reference);
-      if (verified.provider !== attempt.provider || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
-        || verified.currency !== attempt.currency) {
-        throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
+      let verified: Awaited<ReturnType<typeof registeredProvider.verify>> | null = null;
+      try {
+        verified = await registeredProvider.verify(attempt.reference);
+      } catch (error) {
+        if (error instanceof PaymentProviderError && error.code === "not_found") sessionNeverCreated = true;
+        else throw error;
       }
-      verifiedStatus = verified.status;
-      transactionId = verified.transactionId;
-      providerDomain = verified.providerDomain;
+      if (verified) {
+        if (verified.provider !== attempt.provider || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
+          || verified.currency !== attempt.currency) {
+          throw new PaymentProviderError("The provider verification does not match the stored attempt.", "mismatch", false);
+        }
+        verifiedStatus = verified.status;
+        transactionId = verified.transactionId;
+        providerDomain = verified.providerDomain;
+      }
     }
     if (verifiedStatus === "success" || verifiedStatus === "failed") {
       const target = verifiedStatus === "success" ? "paid" : "failed";
@@ -103,15 +121,19 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       });
       return undefined;
     }
-    // A pending/unknown provider result is not permission to re-initialize.
-    await db.update(paymentAttempts).set({
-      status: "unknown",
-      failureCode: "provider_session_unknown",
-      lastVerifiedAt: new Date(),
-      initializationLeaseUntil: null,
-      updatedAt: new Date(),
-    }).where(eq(paymentAttempts.id, attempt.id));
-    return undefined;
+    if (!sessionNeverCreated) {
+      // A pending/unknown provider result is not permission to re-initialize.
+      await db.update(paymentAttempts).set({
+        status: "unknown",
+        failureCode: "provider_session_unknown",
+        lastVerifiedAt: new Date(),
+        initializationLeaseUntil: null,
+        updatedAt: new Date(),
+      }).where(eq(paymentAttempts.id, attempt.id));
+      return undefined;
+    }
+    // Paystack has no such transaction, so no payment can exist for this reference and re-initializing the SAME reference cannot
+    // create a second session (and Paystack itself refuses a duplicate reference). Fall through to the normal claim + initialize.
   }
 
   const now = new Date();
@@ -134,12 +156,13 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     throw new PaymentProviderError("Payment initialization is already in progress. Retry shortly.", "timeout", true);
   }
 
-  const [preflightAttempt] = await db.select().from(paymentAttempts)
-    .where(eq(paymentAttempts.id, attempt.id)).limit(1);
-  const preflightOrder = await ordersRepo.findById(db, order.id);
-  if (!preflightAttempt || preflightAttempt.status !== "initializing"
-    || !preflightOrder || (preflightOrder.status !== "awaiting_payment" && preflightOrder.status !== "failed")) {
-    return undefined;
+  // `claimed` IS the attempt as the claim left it (atomic UPDATE ... RETURNING), so it is not read again. The order is re-read only when
+  // it was not created by this very request.
+  if (!fresh) {
+    const preflightOrder = await ordersRepo.findById(db, order.id);
+    if (!preflightOrder || (preflightOrder.status !== "awaiting_payment" && preflightOrder.status !== "failed")) {
+      return undefined;
+    }
   }
 
   let checkoutUrl: string;
@@ -196,8 +219,11 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     throw error;
   }
 
+  // The pending write and the order re-read do not depend on each other, so they are in flight together.
+  let persisted: typeof paymentAttempts.$inferSelect | undefined;
+  const orderRead = fresh ? null : ordersRepo.findById(db, order.id);
   try {
-    await db.update(paymentAttempts).set({
+    [persisted] = await db.update(paymentAttempts).set({
       status: "pending",
       checkoutUrl,
       providerReference,
@@ -205,7 +231,7 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
       initializationLeaseUntil: null,
       failureCode: null,
       updatedAt: new Date(),
-    }).where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, "initializing")));
+    }).where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, "initializing"))).returning();
   } catch {
     // Do not discard a valid provider URL because the persistence acknowledgement
     // failed. The attempt/reference already exist; webhook and reconciliation can
@@ -218,9 +244,10 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
     }));
   }
 
-  const [finalAttempt] = await db.select().from(paymentAttempts)
-    .where(eq(paymentAttempts.id, attempt.id)).limit(1);
-  const finalOrder = await ordersRepo.findById(db, order.id);
+  // The write's own RETURNING row is the attempt's final state; only when it did not apply (or failed) is the attempt read again.
+  const finalAttempt = persisted ?? (await db.select().from(paymentAttempts)
+    .where(eq(paymentAttempts.id, attempt.id)).limit(1))[0];
+  const finalOrder = fresh ? order : await orderRead;
   if (!finalAttempt || !["pending", "initializing", "unknown"].includes(finalAttempt.status)
     || !finalOrder || (finalOrder.status !== "awaiting_payment" && finalOrder.status !== "failed")) {
     return undefined;
@@ -229,8 +256,8 @@ async function createOrResumeCheckout(db: Db, env: Env, order: CheckoutSubject, 
 }
 
 export const paymentService = {
-  async createCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
-    return createOrResumeCheckout(db, env, order);
+  async createCheckout(db: Db, env: Env, order: CheckoutSubject, options: { fresh?: boolean } = {}): Promise<string | undefined> {
+    return createOrResumeCheckout(db, env, order, false, options.fresh === true);
   },
 
   async createRetryCheckout(db: Db, env: Env, order: CheckoutSubject): Promise<string | undefined> {
@@ -353,6 +380,7 @@ export const paymentService = {
         transactionId: string | null;
         providerDomain: "test" | "live" | null;
       } | null = null;
+      let neverCreated = false;
 
       try {
         const provider = createPaymentProviderRegistry(env).get(providerId);
@@ -380,8 +408,14 @@ export const paymentService = {
             });
           }
         }
-      } catch {
-        // Provider outages and timeouts are unknown, never payment failures.
+      } catch (error) {
+        // Provider outages and timeouts are unknown, never payment failures. The one definite answer is "no such transaction" for an
+        // attempt that never received a checkout URL: Paystack never created the session, so nothing can have been paid, and the
+        // attempt is closed as failed so the customer's existing "Try payment again" path opens.
+        if (error instanceof PaymentProviderError && error.code === "not_found" && !attempt.checkoutUrl) {
+          verification = { status: "FAILED", reference: expectedReference, amountKobo: expectedAmount, currency: expectedCurrency, transactionId: null, providerDomain: null };
+          neverCreated = true;
+        }
       }
 
       await ordersRepo.incrementRetryCount(db, order.id);
@@ -399,6 +433,7 @@ export const paymentService = {
           providerDomain: verification.providerDomain,
           source: "payment_reconcile",
           currentOrderStatus: order.status,
+          ...(neverCreated ? { failureCode: "session_never_created" } : {}),
         });
         if (result.applied) repaired.push(order.id);
       }
