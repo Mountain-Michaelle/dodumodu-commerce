@@ -75,3 +75,15 @@ test("a null category name exports as an empty cell, not as the text null", () =
   const csv = orderCsv([order]);
   assert.equal(csv.includes("null"), false);
 });
+
+test("the export shows the EXACT discount (27.5), not the whole percent kept for older readers", () => {
+  const col = (order: Record<string, unknown>) => {
+    const csv = orderCsv([{ id: 1, reference: "r", createdAt: new Date("2026-01-03T10:30:00.000Z"), ...order } as unknown as OrderListItem]).split("\r\n");
+    return csv[1].split(",")[csv[0].split(",").indexOf("discountPercent")];
+  };
+  assert.equal(col({ discountPercent: 28, discountBps: 2750 }), "27.5", "decimal percentages are exported as they were applied");
+  assert.equal(col({ discountPercent: 27, discountBps: 2709 }), "27.09");
+  assert.equal(col({ discountPercent: 20, discountBps: 2000 }), "20");
+  assert.equal(col({ discountPercent: 10, discountBps: null }), "10", "an order placed before basis points existed keeps its whole percent");
+  assert.equal(col({ discountPercent: 10 }), "10");
+});

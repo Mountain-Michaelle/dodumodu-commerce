@@ -1,10 +1,10 @@
 import { getPageData, createOrder } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
-  renderPackageSelector, renderQuantityStepper, renderPriceBreakdown, setFieldError,
+  renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
-import { bundleQuantity } from "./pricing.js";
+import { bundleQuantity, computePackageBreakdown, computePriceBreakdown } from "./pricing.js";
 import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
@@ -122,6 +122,16 @@ export function initProductPage({ slug, productId }) {
     return pkg ? bundleQuantity(pkg) * pricing.quantity : pricing.quantity;
   };
 
+  // The total on screen, computed by the same functions that paint it. It is sent with the order ONLY so the server can
+  // refuse (not trust) an order whose price changed after this page was built; the server prices everything itself.
+  const currentAmount = () => {
+    const pkg = hasPackages() ? chosenPackage() : null;
+    return pkg
+      ? computePackageBreakdown({ ...pkg, price: pkg.price ?? pricing.product.price }, pricing.quantity).amount
+      : computePriceBreakdown(pricing.product.price, pricing.quantity, pricing.discountTiers).amount;
+  };
+  const collectPayload = () => ({ ...collectOrderPayload(form, productId), expectedAmount: currentAmount() });
+
   function rerenderPricing() {
     const pkg = hasPackages() ? chosenPackage() : null;
     // The ceiling counts items and a package holds several, so the most of THIS package that fits is lower.
@@ -132,8 +142,10 @@ export function initProductPage({ slug, productId }) {
       priceBreakdownEl.innerHTML = ""; // nothing chosen, nothing to price
     } else {
       renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
-        pkg ? { label: pkg.label, price: pkg.price ?? pricing.product.price, discountPercent: pkg.discountPercent } : null);
+        pkg ? { ...pkg, price: pkg.price ?? pricing.product.price } : null);
     }
+    // Every card shows what one of ITS package costs at this quantity, from the same number the price card uses.
+    if (hasPackages()) syncPackagePrices(packageList, pricing.packageOptions, pricing.quantity, pricing.product.price);
     renderQuantityStepper(quantityStepper, pricing.quantity, maxQuantity, (newQuantity) => {
       // A different quantity is a different order: an earlier attempt's idempotency key must not travel with it.
       if (newQuantity !== pricing.quantity) clearIdempotencyKey();
@@ -148,7 +160,7 @@ export function initProductPage({ slug, productId }) {
   // The anti-spam check is armed here but does NOTHING until the customer first selects a field of this form (or the form arrives filled)
   // (see turnstile.js): no request, no script, no timer at load, reload, scroll or idle. The order never waits for it.
   optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
-    maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: pricing.packageOptions.length >= 2,
+    maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages(),
   }).valid));
 
   // The gallery, testimonials, prices and delivery options are all printed into a published page, so rendering needs no
@@ -180,7 +192,7 @@ export function initProductPage({ slug, productId }) {
     paymentRules = parsePaymentRules(data.paymentRules);
 
     // A product with packages is ordered by choosing one (the list comes first) and then how many (the stepper below it).
-    renderPackageSelector(packageList, packageField, pricing.packageOptions, pricing.product.price);
+    renderPackageSelector(packageList, packageField, pricing.packageOptions, pricing.product.price, pricing.quantity);
     rerenderPricing();
 
     // A published page already drew its gallery and testimonials. Only a page without them builds them from data.
@@ -446,7 +458,7 @@ export function initProductPage({ slug, productId }) {
         if (checkSignal() === "failed_click") say(statusEl, "Stay calm, submitting your order...", "loading");
         else if (!waited) say(statusEl, "Submitting order...", "loading");
       }
-      const payload = collectOrderPayload(form, productId);
+      const payload = collectPayload();
       payload.turnstileToken = freshToken();
       payload.checkSignal = checkSignal(); // what really happened with the check, for the evidence tab (a note; the server never trusts it)
       if (!payload.turnstileToken) abandonCheck(); // out of time: the widget and its timers go before the request, nothing competes with it

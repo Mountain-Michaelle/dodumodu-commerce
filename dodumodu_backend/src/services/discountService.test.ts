@@ -47,58 +47,113 @@ test("no discount when no tier applies (quantity below every active minQuantity)
   assert.equal(discountService.resolveDiscountPercent(1, tiersStartingAt2), 0);
 });
 
-// ---- packages: price x how many, less the PACKAGE'S OWN discount ----
+// ---- packages: each package owns its quantity tiers, in basis points --------------------------------
 
-test("packages: the total is the SUM for the whole quantity, with the package's own discount off the whole", () => {
-  // 3 packages at 30,000 = 90,000, at this package's 20%
-  const b = discountService.computePackageBreakdown({ price: 3000000, discountPercent: 20 }, 3);
-  assert.deepEqual(b, { count: 3, subtotal: 9000000, discountPercent: 20, discountAmount: 1800000, amount: 7200000 });
+const TIERS = [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 3, discountBps: 2750 }, { minQuantity: 5, discountBps: 4000 }];
+const pkg = (discountTiers: unknown, price = 3000000) => ({ price, discountTiers });
+
+test("packages: the discount is the HIGHEST threshold not exceeding the quantity, at every quantity", () => {
+  const pct = (n: number) => discountService.computePackageBreakdown(pkg(TIERS), n).discountBps;
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 20].map(pct), [1000, 1000, 2750, 2750, 4000, 4000, 4000]);
 });
 
-test("packages: the same package has the same percent at any quantity (no tier table involved)", () => {
-  for (const n of [1, 2, 3, 5, 20]) {
-    assert.equal(discountService.computePackageBreakdown({ price: 1000000, discountPercent: 15 }, n).discountPercent, 15);
+test("packages: below the lowest threshold there is no discount (a package may start its tiers at 3)", () => {
+  const only3 = [{ minQuantity: 3, discountBps: 500 }];
+  assert.deepEqual([1, 2, 3, 9].map((n) => discountService.computePackageBreakdown(pkg(only3), n).discountBps), [0, 0, 500, 500]);
+});
+
+test("packages: quantity 1 can carry its own discount (a single item discounted)", () => {
+  const b = discountService.computePackageBreakdown(pkg([{ minQuantity: 1, discountBps: 2000 }]), 1);
+  assert.deepEqual(b, { count: 1, subtotal: 3000000, discountBps: 2000, discountAmount: 600000, amount: 2400000 });
+});
+
+test("packages: decimal percentages with two places: 27.5%, 27.09%, 25.80%", () => {
+  const amountFor = (bps: number, price: number, n = 1) => discountService.computePackageBreakdown(pkg([{ minQuantity: 1, discountBps: bps }], price), n);
+  // 27.5% of 15,000.00 = 4,125.00
+  assert.deepEqual(amountFor(2750, 1500000), { count: 1, subtotal: 1500000, discountBps: 2750, discountAmount: 412500, amount: 1087500 });
+  // 27.09% of 15,000.00 = 4,063.50
+  assert.equal(amountFor(2709, 1500000).discountAmount, 406350);
+  // 25.80% of 3,333.33 (333333 kobo) = 86,000 kobo + ... = 85999.914 -> 86000
+  assert.equal(amountFor(2580, 333333).discountAmount, 86000);
+  assert.equal(amountFor(2580, 333333, 3).discountAmount, Math.floor((333333 * 3 * 2580 + 5000) / 10000));
+});
+
+test("packages: rounding is half-up to a whole kobo, exactly at the half", () => {
+  // 50 kobo x 1% = 0.5 kobo -> rounds UP to 1; 49 kobo x 1% = 0.49 -> 0; 150 x 1% = 1.5 -> 2
+  assert.equal(discountService.discountAmountFor(50, 100), 1);
+  assert.equal(discountService.discountAmountFor(49, 100), 0);
+  assert.equal(discountService.discountAmountFor(150, 100), 2);
+  assert.equal(discountService.discountAmountFor(0, 9000), 0);
+});
+
+test("packages: integer-safe: identical to an arbitrary-precision (BigInt) reference on 50,000 random cases", () => {
+  let seed = 99;
+  const rand = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % n; };
+  for (let i = 0; i < 50000; i++) {
+    const price = 1 + rand(2_000_000_000); // up to ₦20 million per package
+    const count = 1 + rand(20);
+    const bps = rand(9001);
+    const subtotal = price * count;
+    const reference = Number((BigInt(subtotal) * BigInt(bps) + 5000n) / 10000n);
+    assert.equal(discountService.discountAmountFor(subtotal, bps), reference, `${subtotal} x ${bps}bps`);
   }
 });
 
-test("packages: another package, another discount: each is priced on its own", () => {
-  const price = 3000000;
-  const a = discountService.computePackageBreakdown({ price, discountPercent: 0 }, 2);
-  const b = discountService.computePackageBreakdown({ price, discountPercent: 10 }, 2);
-  const c = discountService.computePackageBreakdown({ price, discountPercent: 25 }, 2);
-  assert.deepEqual([a.amount, b.amount, c.amount], [6000000, 5400000, 4500000]);
-});
-
-test("packages: no discount costs exactly price x quantity", () => {
-  const b = discountService.computePackageBreakdown({ price: 3000000, discountPercent: 0 }, 4);
-  assert.deepEqual(b, { count: 4, subtotal: 12000000, discountPercent: 0, discountAmount: 0, amount: 12000000 });
-});
-
-test("packages: rounding is whole kobo, and amount + discount always equals the subtotal", () => {
-  for (const price of [1, 3, 7, 333, 12345, 999999, 1500001]) {
-    for (const pct of [0, 1, 7, 10, 33, 90]) {
-      for (let count = 1; count <= 20; count++) {
-        const b = discountService.computePackageBreakdown({ price, discountPercent: pct }, count);
-        assert.ok(Number.isInteger(b.discountAmount) && Number.isInteger(b.amount));
-        assert.equal(b.amount + b.discountAmount, b.subtotal);
-        assert.equal(b.subtotal, price * count);
-        assert.ok(b.amount >= 0);
-      }
-    }
+test("packages: the total is the SUM for the whole quantity and amount + discount always equals the subtotal", () => {
+  for (const price of [1, 7, 333, 99999, 1500001]) for (const bps of [0, 1, 2709, 2750, 9000]) for (let n = 1; n <= 20; n++) {
+    const b = discountService.computePackageBreakdown(pkg([{ minQuantity: 1, discountBps: bps }], price), n);
+    assert.equal(b.subtotal, price * n);
+    assert.equal(b.amount + b.discountAmount, b.subtotal);
+    assert.ok(b.amount >= 0 && Number.isInteger(b.amount) && Number.isInteger(b.discountAmount));
   }
+});
+
+test("packages: two packages never share tiers: each is priced by its own", () => {
+  const a = pkg([{ minQuantity: 1, discountBps: 500 }]);
+  const b = pkg([{ minQuantity: 1, discountBps: 2500 }, { minQuantity: 2, discountBps: 3000 }]);
+  const c = pkg([]);
+  const of = (p: unknown, n: number) => discountService.computePackageBreakdown(p as never, n).discountBps;
+  assert.deepEqual([of(a, 1), of(b, 1), of(c, 1), of(a, 2), of(b, 2), of(c, 2)], [500, 2500, 0, 500, 3000, 0]);
+  assert.deepEqual(a.discountTiers, [{ minQuantity: 1, discountBps: 500 }], "reading a package never mutates it");
+});
+
+test("packages: tier order in storage does not matter, and a duplicate resolves to the SMALLER discount (never over-discounts)", () => {
+  const shuffled = [{ minQuantity: 5, discountBps: 4000 }, { minQuantity: 1, discountBps: 1000 }, { minQuantity: 3, discountBps: 2750 }];
+  assert.deepEqual([1, 3, 5].map((n) => discountService.computePackageBreakdown(pkg(shuffled), n).discountBps), [1000, 2750, 4000]);
+  const dup = [{ minQuantity: 2, discountBps: 3000 }, { minQuantity: 2, discountBps: 1000 }];
+  assert.equal(discountService.computePackageBreakdown(pkg(dup), 2).discountBps, 1000);
+});
+
+test("packages: garbage tiers in storage are ignored, never trusted", () => {
+  const junk = [{ minQuantity: 0, discountBps: 5000 }, { minQuantity: 2, discountBps: 9001 }, { minQuantity: 1.5, discountBps: 100 },
+    { minQuantity: 2, discountBps: -1 }, { minQuantity: "2", discountBps: 100 }, null, 7, { minQuantity: 4 }, { minQuantity: 1001, discountBps: 100 }, { minQuantity: 2, discountBps: 250 }];
+  const tiers = discountService.packageTiers({ discountTiers: junk });
+  assert.deepEqual(tiers, [{ minQuantity: 2, discountBps: 250 }]);
+});
+
+test("packages: a package saved with a single whole discountPercent reads as one quantity-1 tier; a tier list wins over it", () => {
+  assert.deepEqual(discountService.packageTiers({ discountPercent: 20 }), [{ minQuantity: 1, discountBps: 2000 }]);
+  assert.deepEqual(discountService.packageTiers({ discountPercent: 20, discountTiers: [] }), [], "an explicit empty list means none");
+  assert.deepEqual(discountService.packageTiers({}), []);
+  assert.deepEqual(discountService.packageTiers({ discountPercent: 20.5 }), [], "a fractional legacy value is not trusted");
 });
 
 // ---- the storefront and the server must agree on every kobo (§8.8) ----
-test("parity: the storefront's package maths (pricing.js) and the server's agree on 5,000 random orders", async () => {
+test("parity: pricing.js and the server agree, and both match the BigInt reference, on 20,000 random orders with decimal tiers", async () => {
   // The site file is plain ES module code with no browser dependency, so the real file is imported, not a copy.
   const sitePath = "../../../dodumodu_site/shared/scripts/pricing.js";
-  const site = await import(sitePath) as { computePackageBreakdown: (p: unknown, n: number) => unknown; computePriceBreakdown: (...a: unknown[]) => unknown };
+  const site = await import(sitePath) as { computePackageBreakdown: (p: unknown, n: number) => { discountBps: number; discountAmount: number; amount: number; subtotal: number }; computePriceBreakdown: (...a: unknown[]) => unknown };
   let seed = 7;
   const rand = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % n; };
-  for (let i = 0; i < 5000; i++) {
-    const pkg = { price: 1 + rand(5_000_000), discountPercent: rand(91) };
+  for (let i = 0; i < 20000; i++) {
+    const tiers = Array.from({ length: rand(6) }, () => ({ minQuantity: 1 + rand(8), discountBps: rand(9001) })); // may repeat quantities
+    const p = { price: 1 + rand(2_000_000_000), discountTiers: tiers };
     const count = 1 + rand(20);
-    assert.deepEqual(site.computePackageBreakdown(pkg, count), discountService.computePackageBreakdown(pkg, count), JSON.stringify({ pkg, count }));
+    const server = discountService.computePackageBreakdown(p, count);
+    const client = site.computePackageBreakdown(p, count);
+    assert.deepEqual(client, server, JSON.stringify({ p, count }));
+    const bps = BigInt(server.discountBps);
+    assert.equal(server.discountAmount, Number((BigInt(p.price * count) * bps + 5000n) / 10000n));
   }
   for (const [price, qty] of [[1500000, 1], [1500000, 3], [999999, 7], [1, 20], [123456789, 5]]) {
     assert.deepEqual(site.computePriceBreakdown(price, qty, SEED_TIERS), discountService.computePriceBreakdown(price, qty, SEED_TIERS));
