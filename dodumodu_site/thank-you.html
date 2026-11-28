@@ -201,9 +201,11 @@
         );
       }
       rows.push('<div class="price-breakdown-row"><span>Subtotal</span><span>' + formatNaira(order.subtotal) + "</span></div>");
-      if (order.discountPercent > 0) {
+      // The exact percent (27.5, 27.09): discountBps when the server sent it, else the whole percent older orders have.
+      var pct = typeof order.discountBps === "number" ? order.discountBps / 100 : order.discountPercent;
+      if (pct > 0 && order.discountAmount > 0) {
         rows.push(
-          '<div class="price-breakdown-row price-breakdown-discount"><span>Discount (' + esc(order.discountPercent) +
+          '<div class="price-breakdown-row price-breakdown-discount"><span>Discount (' + esc(pct) +
           '%)</span><span>\u2212' + formatNaira(order.discountAmount) + "</span></div>"
         );
       }

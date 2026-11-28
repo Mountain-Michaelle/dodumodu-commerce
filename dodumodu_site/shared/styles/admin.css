@@ -1241,7 +1241,7 @@ p:last-child { margin-bottom: 0; }
 .package-card-title { font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
 
 /* Name on its own line, then items / price / discount side by side; stacked on a phone. */
-.package-card-grid { display: grid; gap: .625rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.package-card-grid { display: grid; gap: .625rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .package-card-grid .package-field:first-child { grid-column: 1 / -1; }
 
 .package-field { display: grid; gap: .25rem; min-width: 0; align-content: start; }
@@ -1257,18 +1257,30 @@ p:last-child { margin-bottom: 0; }
 .package-field[data-invalid="true"] .package-input { outline-color: var(--danger); }
 .package-field-error { min-height: 1em; font-size: .72rem; color: var(--danger); }
 
-/* One-tap discounts: the usual ones, so nobody has to type them. */
-.package-presets { display: flex; flex-wrap: wrap; gap: .375rem; }
-.package-preset {
-  min-height: 36px; min-width: 52px; padding: 0 .75rem; border-radius: 999px; border: 1px solid var(--border-strong);
-  background: var(--surface); color: var(--text); font-size: .8rem; font-weight: 600; cursor: pointer;
-}
-.package-preset[data-active="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+/* A package's own quantity discounts: one row per tier, the plus beneath them on the right. */
+.package-tiers { display: grid; gap: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+.package-tiers-title { margin: 0; font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.package-tiers-list { display: grid; gap: .5rem; }
+.package-tier-head, .package-tier-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 44px; gap: .5rem; align-items: start; }
+.package-tier-head { font-size: .7rem; font-weight: 600; color: var(--text-muted); }
+.tier-cell { display: grid; gap: .25rem; min-width: 0; }
+.tier-cell > input, .tier-cell .package-input input { min-height: 44px; width: 100%; box-sizing: border-box; min-width: 0; font: inherit; }
+.tier-cell > input { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 .625rem; background: var(--surface); color: var(--text); }
+.tier-cell > input[readonly] { background: var(--surface-alt); color: var(--text-muted); font-weight: 700; }
+.package-tier-row[data-invalid="true"] .tier-cell > input, .package-tier-row[data-invalid="true"] .package-input { border-color: var(--danger); }
+.tier-pays { align-self: center; font-size: .8rem; font-weight: 600; color: var(--text-muted); min-height: 44px; display: flex; align-items: center; }
+.tier-pays[data-state="ok"] { color: var(--ok); }
+.tier-remove-spacer { display: block; width: 44px; }
+.package-tier-row .icon-button { min-width: 44px; min-height: 44px; }
 
-/* What the customer will pay for ONE of this package, live. */
-.package-preview { margin: 0; padding: .5rem .75rem; border-radius: var(--radius-sm); font-size: .8rem; font-weight: 600; }
-.package-preview[data-state="ok"] { background: var(--ok-soft); color: var(--ok); }
-.package-preview[data-state="idle"] { background: var(--surface-alt); color: var(--text-muted); font-weight: 400; }
+/* Reusable: a plus in a circle, aligned to the right of whatever list it sits beneath. */
+.plus-foot { display: flex; justify-content: flex-end; }
+.icon-plus {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  border: 1.5px solid var(--primary); background: var(--primary-soft); color: var(--primary); cursor: pointer;
+}
+.icon-plus:hover { background: var(--primary); color: #fff; }
+.icon-plus:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .package-empty { padding: 1rem; border: 1.5px dashed var(--border-strong); border-radius: var(--radius); text-align: center; }
 .package-empty-title { margin: 0 0 .25rem; font-weight: 700; }
@@ -1283,8 +1295,9 @@ p:last-child { margin-bottom: 0; }
 input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 
 @media (max-width: 560px) {
-  .package-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .package-card-grid .package-field:nth-child(4) { grid-column: 1 / -1; }
+  .package-tier-head { display: none; }
+  .package-tier-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 44px; }
+  .package-tier-row .tier-pays { grid-column: 1 / -1; grid-row: 2; min-height: 0; padding-left: .125rem; }
 }
 
 /* ------------------------------------------------- packages on an order */

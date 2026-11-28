@@ -271,3 +271,18 @@
   font-size: 0.72rem;
   font-weight: 700;
 }
+
+/* The original price, clearly crossed out, beside what it costs now. Only ever rendered when a discount really applies. */
+.package-price { display: flex; flex-direction: column; align-items: flex-end; }
+.package-was, .price-was {
+  color: var(--color-text-muted);
+  font-weight: 400;
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--color-error);
+}
+.package-was { font-size: 0.8rem; line-height: 1.2; }
+.package-now { display: block; }
+.price-total { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; }
+.price-was { font-size: 0.85em; }
+@media (max-width: 340px) { .package-price { align-items: flex-start; } }

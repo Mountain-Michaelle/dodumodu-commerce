@@ -17,8 +17,15 @@ export const packageOptionSchema = z.object({
   label: z.string().trim().min(1).max(120),
   quantity: z.coerce.number().int().min(1).max(1000).default(1),
   price: z.coerce.number().int().positive(),
-  // This package's own discount, in whole percent. Capped below 100 so a slipped digit cannot make it free.
-  discountPercent: z.coerce.number().int().min(0).max(90).default(0),
+  // THIS package's own quantity discounts: from `minQuantity` of it, `discountBps` off (100 = 1%, so 27.5% is 2750).
+  // Strict numbers, not coerced: a blank field must be an error, never silently 0. Duplicate quantities, ordering and the
+  // rest are enforced where packages are normalised (productService.normalizePackages), the one place that saves them.
+  discountTiers: z.array(z.object({
+    minQuantity: z.number({ error: "Quantity is required" }).int("Quantity must be a whole number").min(1, "Quantity must be 1 or more").max(1000, "Quantity can be at most 1000"),
+    discountBps: z.number({ error: "Discount is required" }).int("Discount allows two decimal places at most").min(0, "Discount cannot be negative").max(9000, "Discount can be at most 90%"),
+  })).max(20, "A package can have at most 20 discount tiers").default([]),
+  // Legacy input only (a client from before tiers): one whole percent, read as a single quantity-1 tier. Never stored.
+  discountPercent: z.number().int().min(0).max(90).optional(),
 });
 
 export const productUpsertSchema = z.object({

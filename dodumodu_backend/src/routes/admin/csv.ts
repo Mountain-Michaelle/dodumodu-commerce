@@ -44,6 +44,11 @@ function cellFor(order: OrderListItem, column: string): unknown {
   if (column === "categoryName") return order.categoryName ?? "";
   // "Name x count (units each) @ price", one segment per package, in the order they were chosen. Empty for
   // orders without packages, so old rows export exactly as before apart from the new blank column.
+  // The exact discount (27.5, not 28): discount_bps when present, else the whole percent older orders were stored with.
+  if (column === "discountPercent") {
+    const bps = (order as { discountBps?: number | null }).discountBps;
+    return bps == null ? String(order.discountPercent) : String(bps / 100);
+  }
   if (column === "packages") {
     const items = (order as { packageItems?: { label: string; quantity: number; price: number; count: number }[] | null }).packageItems;
     return Array.isArray(items) ? items.map((i) => `${i.label} x${i.count} (${i.quantity} each) @ ${i.price}`).join("; ") : "";

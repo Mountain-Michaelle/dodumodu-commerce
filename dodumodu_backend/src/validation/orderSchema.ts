@@ -45,6 +45,10 @@ export const orderSchema = z.object({
   productId: z.number().int().positive(),
   // A product WITH packages is ordered by choosing ONE of them (`packageId`) and how many of it (`quantity`); what the
   // package holds and costs comes from the product row. Without packages, `quantity` is the number of units.
+  // The total the customer was SHOWN, in kobo. Never used to price anything: the server computes its own figure and only
+  // COMPARES. If they differ (an admin changed a price after the page was built) the order is refused with the current
+  // price instead of silently charging something other than what was displayed.
+  expectedAmount: z.number().int().min(0).max(1_000_000_000_000).optional(),
   packageId: z.string().min(1).optional(),
   quantity: z.number().int(), // Upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
   customerName: printable(120).pipe(z.string().trim().min(2)),

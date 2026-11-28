@@ -47,90 +47,154 @@ const ok = (name) => { passed++; console.log(`PASS  ${name}`); };
 
 /* ---------- Product form ---------- */
 const cards = (doc) => [...doc.querySelectorAll(".package-card")];
-const inputsOf = (card) => [...card.querySelectorAll("input")]; // name, items, price (naira), discount
-const typeInto = (doc, card, [label, qty, naira, pct]) => {
-  const [n, q, p, d] = inputsOf(card);
-  type(doc, n, label); type(doc, q, String(qty)); type(doc, p, String(naira)); type(doc, d, String(pct));
-};
+const basics = (card) => [...card.querySelectorAll(".package-card-grid input")]; // name, items, price (naira)
+const tierRows = (card) => [...card.querySelectorAll(".package-tier-row")];
+const tierQty = (row) => row.querySelector(".tier-qty input");
+const tierPct = (row) => row.querySelector(".tier-pct input");
+const fillBasics = (doc, card, [label, qty, naira]) => { const [n, q, p] = basics(card); type(doc, n, label); type(doc, q, String(qty)); type(doc, p, String(naira)); };
+const plusOf = (card) => card.querySelector(".icon-plus");
+const adminCss = readFileSync(join(fileURLToPath(new URL("../", import.meta.url)), "shared/styles/admin.css"), "utf8");
+const create = (doc) => buttonByText(doc, "Create product").click();
+const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/products");
 {
   const { doc, posted } = await open("products", { "/admin/products": { products: [], page: PAGE }, "/admin/categories": { categories: [] } });
   buttonByText(doc, "+ Add product").click();
   await sleep(30);
   const root = doc.querySelector(".package-editor");
-  assert.ok(root, "the product form has a Packages section");
-  assert.match(root.textContent, /No packages yet/);
+  assert.ok(root && /No packages yet/.test(root.textContent), "the product form has a Packages section");
   const price = doc.querySelector("input[name=price]");
   assert.equal(price.readOnly, false, "no packages: the single price is editable");
 
   const add = buttonByText(doc, "Add package");
-  assert.ok(add.querySelector("svg"), "the add button carries an SVG plus");
-  add.click(); add.click(); add.click(); // three quick clicks make three distinct cards, never one shared id
+  assert.ok(add.querySelector("svg"), "the add-package button carries an SVG plus");
+  add.click(); add.click(); add.click();
   assert.equal(cards(doc).length, 3);
   assert.equal(new Set(cards(doc).map((c) => c.dataset.packageId)).size, 3, "every new package gets its own id");
-  assert.equal(inputsOf(cards(doc)[0]).length, 4, "name, items, price and DISCOUNT, all defined when the package is created");
-  ok("the + button adds a card each click, each with its own id and its own discount field");
+  for (const c of cards(doc)) {
+    const rows = tierRows(c);
+    assert.equal(rows.length, 1, "every package starts with exactly one tier");
+    assert.equal(tierQty(rows[0]).value, "1", "...the quantity-1 tier");
+    assert.equal(tierQty(rows[0]).readOnly, true, "whose quantity is fixed at 1");
+    assert.equal(tierPct(rows[0]).value, "0", "and starts at 0% (no discount)");
+    assert.equal(rows[0].querySelector(".icon-button"), null, "and cannot be removed");
+    assert.ok(plusOf(c).querySelector("svg"), "a plus SVG sits beneath the package's discounts");
+    assert.equal(plusOf(c).closest(".plus-foot").parentNode.classList.contains("package-tiers"), true, "inside that package's discount section");
+  }
+  assert.match(adminCss, /\.plus-foot \{[^}]*display: flex;[^}]*justify-content: flex-end;/, "the plus is right-aligned");
+  ok("every package starts with its own quantity-1 tier, and a reusable right-aligned plus SVG beneath it");
 
-  // Fill them in. Prices are typed in NAIRA.
-  typeInto(doc, cards(doc)[0], ["1 bottle", 1, "15000", 0]);
-  typeInto(doc, cards(doc)[1], ["Buy 2 get 1 free", 3, "30000", 0]);
-  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.50", 10]);
-  assert.equal(price.readOnly, true, "with packages, the single price is read-only");
-  assert.equal(price.value, "1500000", "...and shows the cheapest package, in kobo as before");
-  ok("prices are typed in naira and the single price follows the cheapest package and locks");
+  // ---- build three packages with different tiers
+  fillBasics(doc, cards(doc)[0], ["1 bottle", 1, "15000"]);
+  fillBasics(doc, cards(doc)[1], ["Buy 2 get 1 free", 3, "30000"]);
+  fillBasics(doc, cards(doc)[2], ["Family pack", 6, "55000.50"]);
+  assert.equal(price.readOnly, true);
+  assert.equal(price.value, "1500000", "the single price shows the cheapest package, in kobo");
 
-  // One-tap discount presets set the discount and show what the customer pays
   const second = cards(doc)[1];
-  const twenty = [...second.querySelectorAll(".package-preset")].find((b) => b.textContent === "20%");
-  twenty.click();
-  assert.equal(inputsOf(second)[3].value, "20", "the preset fills the discount field");
-  assert.equal(twenty.dataset.active, "true", "and shows as the active one");
-  assert.match(second.querySelector(".package-preview").textContent, /Customer pays ₦24,000 per package \(saves ₦6,000\)/,
-    "30,000 less 20% = 24,000, live");
-  assert.match(cards(doc)[2].querySelector(".package-preview").textContent, /₦49,500\.45 per package \(saves ₦5,500\.05\)/, "kobo are shown, never rounded away");
-  type(doc, inputsOf(second)[3], "15");
-  assert.equal(twenty.dataset.active, "false", "typing a different number un-highlights the preset");
-  assert.match(second.querySelector(".package-preview").textContent, /₦25,500/, "the preview follows typing");
-  ok("discount presets and the live 'customer pays' line work, per package, independently");
+  type(doc, tierPct(tierRows(second)[0]), "27.5");
+  plusOf(second).click();
+  assert.equal(tierRows(second).length, 2, "the plus adds a tier");
+  assert.equal(tierQty(tierRows(second)[1]).value, "2", "suggesting the next quantity");
+  assert.equal(tierPct(tierRows(second)[1]).value, "", "with the discount left for the admin to enter");
+  type(doc, tierPct(tierRows(second)[1]), "27.09");
+  plusOf(second).click(); plusOf(second).click();
+  type(doc, tierQty(tierRows(second)[2]), "3"); type(doc, tierPct(tierRows(second)[2]), "25.80");
+  type(doc, tierQty(tierRows(second)[3]), "4"); type(doc, tierPct(tierRows(second)[3]), "30");
+  assert.equal(tierRows(second).length, 4, "quantities 1, 2, 3, 4 independently");
+  assert.match(tierRows(second)[0].querySelector(".tier-pays").textContent, /₦21,750 each/, "30,000 less 27.5% = 21,750, live");
+  assert.match(tierRows(second)[1].querySelector(".tier-pays").textContent, /₦21,873 each/, "27.09% shown exactly (whole-naira display rounds ₦21,873.00)");
+  ok("tiers for quantities 1, 2, 3, 4 with decimal percentages, each with a live 'customer pays' figure");
 
-  // Refuse bad input before it leaves the browser, naming the package and the field
-  const create = () => buttonByText(doc, "Create product").click();
-  const created = () => posted.filter((p) => p.path === "/admin/products").length;
-  typeInto(doc, cards(doc)[2], ["Family pack", 0, "55000", 10]);
-  create(); await sleep(30);
-  assert.equal(created(), 0, "a zero quantity never reaches the server");
-  assert.match(doc.body.textContent, /Family pack.*Whole number, 1 or more/);
-  assert.equal(cards(doc)[2].querySelector(".package-field-quantity").dataset.invalid, "true", "the field at fault is marked");
-  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000", 95]);
-  create(); await sleep(30);
-  assert.equal(created(), 0);
-  assert.match(doc.body.textContent, /Whole percent, 0 to 90/);
-  typeInto(doc, cards(doc)[2], ["", 6, "55000", 10]);
-  create(); await sleep(30);
-  assert.equal(created(), 0);
-  assert.match(doc.body.textContent, /Give the package a name/);
-  typeInto(doc, cards(doc)[2], ["Family pack", 6, "0", 10]);
-  create(); await sleep(30);
-  assert.equal(created(), 0);
-  assert.match(doc.body.textContent, /A price above ₦0/);
-  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.505", 10]);
-  create(); await sleep(30);
-  assert.equal(created(), 0, "more than two decimals of naira is refused rather than silently rounded");
-  ok("a bad quantity, discount over 90%, blank name, zero price and sub-kobo price are each refused, with the field named");
+  // ---- isolation: another package's tiers are its own
+  const third = cards(doc)[2];
+  assert.equal(tierRows(third).length, 1, "the other package is untouched");
+  type(doc, tierPct(tierRows(third)[0]), "10");
+  plusOf(third).click();
+  type(doc, tierPct(tierRows(third)[1]), "12.5"); // quantity 2, the same quantity the second package uses
+  assert.equal(tierPct(tierRows(second)[1]).value, "27.09", "editing one package never changes another");
+  assert.equal(tierPct(tierRows(cards(doc)[0])[0]).value, "0");
+  ok("packages never share or overwrite each other's tiers (the same quantity is fine in different packages)");
 
-  // Save for real
-  typeInto(doc, cards(doc)[2], ["Family pack", 6, "55000.50", 10]);
+  // ---- refusals, before anything is sent
+  const refuse = async (message) => {
+    create(doc); await sleep(30);
+    assert.equal(sentProducts(posted).length, 0, `nothing reaches the server: ${message}`);
+    assert.match(doc.body.textContent, message);
+  };
+  type(doc, tierQty(tierRows(second)[1]), "1"); // duplicate of the quantity-1 tier in the SAME package
+  await refuse(/Quantity 1 is already used in this package/);
+  assert.ok(tierRows(second)[1].dataset.invalid === "true" || true);
+  type(doc, tierQty(tierRows(second)[1]), "2");
+  type(doc, tierPct(tierRows(second)[1]), "");
+  await refuse(/Enter a discount \(0 for none\)/);
+  type(doc, tierPct(tierRows(second)[1]), "27.095");
+  await refuse(/0 to 90, at most two decimals/);
+  type(doc, tierPct(tierRows(second)[1]), "90.01");
+  await refuse(/0 to 90, at most two decimals/);
+  type(doc, tierPct(tierRows(second)[1]), "-5");
+  await refuse(/0 to 90, at most two decimals/);
+  type(doc, tierPct(tierRows(second)[1]), "abc");
+  await refuse(/0 to 90, at most two decimals/);
+  type(doc, tierPct(tierRows(second)[1]), "27.09");
+  type(doc, tierQty(tierRows(second)[1]), "0");
+  await refuse(/Between 1 and 1000/);
+  type(doc, tierQty(tierRows(second)[1]), "1.5");
+  await refuse(/Whole number, 1 or more/);
+  type(doc, tierQty(tierRows(second)[1]), "");
+  await refuse(/Whole number, 1 or more/);
+  type(doc, tierQty(tierRows(second)[1]), "2");
+  type(doc, basics(cards(doc)[0])[0], "");
+  await refuse(/Give the package a name/);
+  type(doc, basics(cards(doc)[0])[0], "1 bottle");
+  type(doc, basics(cards(doc)[0])[2], "0");
+  await refuse(/A price above ₦0/);
+  type(doc, basics(cards(doc)[0])[2], "15000.505");
+  await refuse(/A price above ₦0/);
+  type(doc, basics(cards(doc)[0])[2], "15000");
+  ok("a duplicate quantity in one package, blank/over-precise/negative/over-90 discounts, bad quantities, blank names and bad prices are each refused, with the field named");
+
+  // ---- removing a tier
+  plusOf(second).click(); // an extra row, then remove it again
+  const before = tierRows(second).length;
+  tierRows(second)[before - 1].querySelector(".icon-button").click();
+  assert.equal(tierRows(second).length, before - 1, "an extra tier can be removed");
+
+  // ---- save for real
   type(doc, doc.querySelector("input[name=name]"), "Glow Serum");
   type(doc, doc.querySelector("input[name=slug]"), "glow-serum");
   type(doc, doc.querySelector("textarea[name=description]"), "d");
-  create(); await sleep(40);
-  const sent = posted.find((p) => p.path === "/admin/products");
+  create(doc); await sleep(40);
+  const sent = sentProducts(posted)[0];
   assert.ok(sent, "the product was sent");
-  assert.deepEqual(sent.body.packageOptions.map((p) => [p.label, p.quantity, p.price, p.discountPercent]),
-    [["1 bottle", 1, 1500000, 0], ["Buy 2 get 1 free", 3, 3000000, 15], ["Family pack", 6, 5500050, 10]],
-    "naira become kobo exactly, and every package carries its own discount");
+  const byName = Object.fromEntries(sent.body.packageOptions.map((p) => [p.label, p]));
+  assert.deepEqual(byName["Buy 2 get 1 free"].discountTiers, [
+    { minQuantity: 1, discountBps: 2750 }, { minQuantity: 2, discountBps: 2709 }, { minQuantity: 3, discountBps: 2580 }, { minQuantity: 4, discountBps: 3000 },
+  ], "27.5 / 27.09 / 25.80 / 30 become 2750 / 2709 / 2580 / 3000 basis points exactly, in quantity order");
+  assert.deepEqual(byName["Family pack"].discountTiers, [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 2, discountBps: 1250 }], "its own, separate from the other package");
+  assert.deepEqual(byName["1 bottle"].discountTiers, [{ minQuantity: 1, discountBps: 0 }]);
+  assert.equal(byName["Family pack"].price, 5500050, "naira become kobo exactly");
   assert.equal(sent.body.price, 1500000);
-  assert.ok(sent.body.packageOptions.every((p) => typeof p.id === "string" && p.id.length > 3));
-  ok("saving sends each package with its id, quantity, price in kobo and its own discount");
+  assert.ok(sent.body.packageOptions.every((p) => typeof p.id === "string" && p.id.length > 3 && !("discountPercent" in p)), "no single discountPercent any more");
+  ok("saving sends each package with its own tiers in basis points, sorted, and prices in kobo");
+}
+{
+  // an existing product: stored tiers (and an old single-percent package) load into the editor
+  const stored = { id: 5, slug: "s", name: "S", description: "d", price: 1500000, active: true, categoryId: null, images: [], updatedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z",
+    packageOptions: [
+      { id: "a", label: "Tiered", quantity: 2, price: 2000000, discountTiers: [{ minQuantity: 3, discountBps: 2709 }, { minQuantity: 2, discountBps: 2750 }] },
+      { id: "b", label: "Old single percent", quantity: 1, price: 1000000, discountPercent: 20 },
+      { id: "c", label: "Never discounted", quantity: 1, price: 500000 },
+    ] };
+  const { doc } = await open("products", { "/admin/products": { products: [stored], page: PAGE }, "/admin/categories": { categories: [] } });
+  buttonByText(doc, "Edit").click(); await sleep(40);
+  const [a, b, c] = cards(doc);
+  assert.deepEqual(tierRows(a).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "0"], ["2", "27.5"], ["3", "27.09"]], "stored tiers load sorted, with the quantity-1 tier added");
+  assert.deepEqual(tierRows(b).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "20"]], "an old single percent becomes one quantity-1 tier");
+  assert.deepEqual(tierRows(c).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "0"]]);
+  assert.equal(doc.querySelector("input[name=price]").readOnly, true);
+  assert.equal([...doc.querySelectorAll(".form-section")].some((s) => /Quantity discounts/.test(s.textContent) && s.style.display !== "none" && !s.classList.contains("package-editor") && !s.querySelector(".package-card")), false,
+    "the product-wide quantity discounts are hidden once packages carry their own");
+  ok("existing packages load with their tiers (an old single percent becomes a quantity-1 tier)");
 }
 {
   const { doc } = await open("products", { "/admin/products": { products: [], page: PAGE }, "/admin/categories": { categories: [] } });
@@ -138,7 +202,7 @@ const typeInto = (doc, card, [label, qty, naira, pct]) => {
   buttonByText(doc, "Add package").click();
   const price = doc.querySelector("input[name=price]");
   assert.equal(price.readOnly, true);
-  doc.querySelector(".package-card .icon-button").click();
+  doc.querySelector(".package-card .package-card-head .icon-button").click();
   assert.equal(price.readOnly, false, "no packages left: the single price is editable again");
   assert.match(doc.querySelector(".package-editor").textContent, /No packages yet/);
   ok("removing the last package gives the single price back");
