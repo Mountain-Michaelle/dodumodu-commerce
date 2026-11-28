@@ -334,6 +334,22 @@ test("HAPPY PATH: Pay now -> hosted checkout -> pay -> back on the site, order i
   assert.ok(fake.calls.verify >= 1, "payment status was confirmed server-to-server with the provider");
   const outbox = await db.select().from(paymentOutbox).where(sql`(payload->>'orderId')::int = ${order.id}`);
   assert.equal(outbox.filter((o) => o.eventType === "payment_succeeded").length, 1, "exactly one 'payment received' notification event");
+  // The payment trail: the admin can reconstruct this payment, in order, with ids.
+  const trailTypes = async () => (await auditFor(order.id)).map((r) => r.eventType);
+  await waitFor(async () => (await trailTypes()).includes("webhook_received") && (await trailTypes()).includes("payment_succeeded"), 6000, "trail has webhook + success");
+  const trail = await auditFor(order.id);
+  const types = trail.map((r) => r.eventType);
+  for (const t of ["checkout_created", "callback_returned", "webhook_received", "payment_succeeded"]) assert.ok(types.includes(t), `trail has ${t}: ${types.join(",")}`);
+  assert.equal(types.filter((t) => t === "webhook_received").length, 1);
+  assert.ok(types.indexOf("checkout_created") < types.indexOf("payment_succeeded"), "checkout comes before success");
+  const created = trail.find((r) => r.eventType === "checkout_created")!;
+  assert.equal((created.detail as any).reference, attempt.reference);
+  assert.ok((created.detail as any).accessCode, "the access code is in the trail");
+  const success = trail.find((r) => r.eventType === "payment_succeeded" && (r.detail as any).applied === true)!;
+  assert.equal(success.outcome, "paid");
+  assert.equal((success.detail as any).transactionId, attempt.providerTransactionId, "Paystack transaction id recorded");
+  assert.ok(trail.every((r) => r.paymentAttemptId === attempt.id), "every line names its attempt");
+  assert.equal(JSON.stringify(trail).includes(FAKE_SECRET_KEY), false, "no secret in the trail");
   assert.deepEqual(noBrowserErrors(s), []);
   assert.deepEqual(s.log.nav.filter((n) => n.startsWith("/thank-you")).length, 1);
   await s.ctx.close();
@@ -432,6 +448,8 @@ test("DECLINE then RETRY: failed attempt is recorded, the customer can start a N
   assert.equal(order.status, "failed");
   const first = (await attemptsFor(order.id))[0];
   assert.equal(first.status, "failed");
+  const declinedTrail = (await auditFor(order.id)).map((r) => `${r.eventType}:${r.outcome}`);
+  assert.ok(declinedTrail.includes("payment_failed:failed"), `a decline is in the trail: ${declinedTrail.join(",")}`);
 
   await s.page.click("#retry-payment");
   await toCheckout(s);
@@ -444,6 +462,8 @@ test("DECLINE then RETRY: failed attempt is recorded, the customer can start a N
   await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
   const [done] = await db.select().from(orders).where(eq(orders.id, order.id));
   assert.equal(done.status, "paid");
+  const retried = (await auditFor(order.id)).map((r) => r.eventType);
+  assert.ok(retried.includes("retry_checkout_created"), `the retry is in the trail: ${retried.join(",")}`);
   await s.ctx.close();
 });
 

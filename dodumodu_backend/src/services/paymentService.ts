@@ -5,6 +5,7 @@ import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { createPaymentProviderRegistry } from "../payments/registry";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 import { paymentAttempts, paymentAuditEvents, paymentOutbox } from "../schema";
+import { recordPaymentEvent } from "./paymentAudit";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
@@ -83,6 +84,7 @@ async function createOrResumeCheckout(
     let verifiedStatus: "success" | "failed" | "pending" | "unknown" = "unknown";
     let transactionId: string | null = null;
     let providerDomain: "test" | "live" | null = null;
+    let providerStatus: string | null = null;
     // True only when Paystack answered "no such transaction": the earlier initialize call never created a session.
     let sessionNeverCreated = false;
     const registeredProvider = createPaymentProviderRegistry(env).get(attempt.provider as PaymentProviderId);
@@ -102,6 +104,7 @@ async function createOrResumeCheckout(
         verifiedStatus = verified.status;
         transactionId = verified.transactionId;
         providerDomain = verified.providerDomain;
+        providerStatus = verified.rawStatus;
       }
     }
     if (verifiedStatus === "success" || verifiedStatus === "failed") {
@@ -118,6 +121,7 @@ async function createOrResumeCheckout(
         providerDomain,
         source: "payment_attempt_recovery",
         currentOrderStatus: order.status,
+        providerStatus,
       });
       return undefined;
     }
@@ -209,6 +213,10 @@ async function createOrResumeCheckout(
         failureCode: error.code,
       });
     } else {
+      await recordPaymentEvent(db, {
+        orderId: order.id, attemptId: attempt.id, provider: attempt.provider, eventType: "checkout_init_unknown", outcome: "manual_review",
+        detail: { reference: attempt.reference, failureCode: error instanceof PaymentProviderError ? error.code : "initialization_error" },
+      });
       await db.update(paymentAttempts).set({
         status: "unknown",
         initializationLeaseUntil: null,
@@ -244,6 +252,10 @@ async function createOrResumeCheckout(
     }));
   }
 
+  await recordPaymentEvent(db, {
+    orderId: order.id, attemptId: attempt.id, provider: attempt.provider, eventType: "checkout_created", outcome: "ok",
+    detail: { reference: attempt.reference, providerReference, accessCode, amountKobo: attempt.amountKobo, currency: attempt.currency, resumed: !fresh },
+  });
   // The write's own RETURNING row is the attempt's final state; only when it did not apply (or failed) is the attempt read again.
   const finalAttempt = persisted ?? (await db.select().from(paymentAttempts)
     .where(eq(paymentAttempts.id, attempt.id)).limit(1))[0];
@@ -379,6 +391,7 @@ export const paymentService = {
         currency: string;
         transactionId: string | null;
         providerDomain: "test" | "live" | null;
+        providerStatus?: string | null;
       } | null = null;
       let neverCreated = false;
 
@@ -398,6 +411,7 @@ export const paymentService = {
               currency: result.currency,
               transactionId: result.transactionId,
               providerDomain: result.providerDomain,
+              providerStatus: result.rawStatus,
             };
           } else if (!matches) {
             await db.insert(paymentAuditEvents).values({
@@ -433,6 +447,7 @@ export const paymentService = {
           providerDomain: verification.providerDomain,
           source: "payment_reconcile",
           currentOrderStatus: order.status,
+          providerStatus: verification.providerStatus ?? (neverCreated ? "not_found" : null),
           ...(neverCreated ? { failureCode: "session_never_created" } : {}),
         });
         if (result.applied) repaired.push(order.id);

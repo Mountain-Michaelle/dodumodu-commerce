@@ -131,7 +131,7 @@ const ICON_COPY = [
 
 export function ordersView({ shell, identity }) {
   const state = {
-    page: 1, pageSize: 50, q: "", status: "", action: "", paymentMethod: "", from: "", to: "",
+    page: 1, pageSize: 50, q: "", status: "", action: "", paymentMethod: "", paymentState: "", from: "", to: "",
     // Assignment Mode (fulfilment routing). assignmentMode is the client toggle;
     // assignedTo filters to one staff member; deleted surfaces soft-deleted
     // orders (hidden from the normal list by the server).
@@ -180,6 +180,7 @@ export function ordersView({ shell, identity }) {
       // filter ride along; all are absent when off, which means "no filter".
       const data = await ui.load((signal) => api.get(`/orders${qs({
         q: state.q, status: state.status, availableAction: state.availableAction, paymentMethod: state.paymentMethod,
+        ...(state.paymentState ? { paymentState: state.paymentState } : {}),
         from: state.from, to: state.to, page: state.page, pageSize: state.pageSize,
         ...(state.assignmentMode && !state.assignedTo ? { unassigned: "true" } : {}),
         ...(state.assignedTo ? { assignedTo: state.assignedTo } : {}),
@@ -924,20 +925,25 @@ export function ordersView({ shell, identity }) {
               ["Attempt status", attempt.status],
               ["Payment reference", el("code", { class: "reference", text: attempt.reference })],
               ["Amount", `${attempt.amountKobo} ${attempt.currency} minor units`],
-              ["Provider transaction", attempt.providerTransactionId || el("span", { class: "muted", text: "Not returned" })],
+              ["Provider transaction", attempt.providerTransactionId ? el("code", { class: "reference", text: attempt.providerTransactionId }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Provider reference", attempt.providerReference ? el("code", { class: "reference", text: attempt.providerReference }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Access code", attempt.accessCode ? el("code", { class: "reference", text: attempt.accessCode }) : el("span", { class: "muted", text: "Not returned" })],
+              ["Idempotency key", el("code", { class: "reference", text: attempt.idempotencyKey || "—" })],
+              ["Created", attempt.createdAt ? formatDateTime(attempt.createdAt) : "—"],
               ["Provider environment", attempt.providerDomain || el("span", { class: "muted", text: "Not available" })],
               ["Last verified", attempt.lastVerifiedAt ? formatDateTime(attempt.lastVerifiedAt) : el("span", { class: "muted", text: "Not verified" })],
               ["Failure code", attempt.failureCode || el("span", { class: "muted", text: "None" })],
             ]))),
 
-        el("h3", { class: "detail-heading", text: "Payment review history" }),
+        el("h3", { class: "detail-heading", text: "Payment timeline (newest first)" }),
         (Array.isArray(data.paymentAudit) ? data.paymentAudit : []).length === 0
-          ? el("p", { class: "muted", text: "No payment review events recorded." })
+          ? el("p", { class: "muted", text: "No payment events recorded." })
           : (data.paymentAudit || []).map((event) => el("div", { class: "detail-block" },
             definitionList([
               ["Event", event.eventType],
               ["Provider", event.provider],
               ["Outcome", event.outcome],
+              ["Attempt", event.paymentAttemptId ? `#${event.paymentAttemptId}` : el("span", { class: "muted", text: "Order-level" })],
               ["Recorded", event.createdAt ? formatDateTime(event.createdAt) : "—"],
               ["Details", JSON.stringify(event.detail || {})],
             ]))),
@@ -1061,11 +1067,11 @@ export function ordersView({ shell, identity }) {
       mount(ui.controls,
         adminSearch({
           value: state.q,
-          placeholder: "Search reference, name, phone or status",
+          placeholder: "Search reference, name, phone, status or payment ID",
           onSearch: (value) => { state.q = value; state.page = 1; load(); },
         }),
         adminFilters({
-          value: { status: state.status, paymentMethod: state.paymentMethod },
+          value: { status: state.status, paymentMethod: state.paymentMethod, paymentState: state.paymentState },
           filters: [
             { key: "status", label: "Status", options: STATUSES },
             { key: "availableAction", label: "Quick Date", options: [
@@ -1080,11 +1086,19 @@ export function ordersView({ shell, identity }) {
               { value: "pay_now", label: "Paid up front" },
               { value: "cod", label: "Pay on delivery" },
             ] },
+            { key: "paymentState", label: "Pay Now state", options: [
+              { value: "awaiting", label: "Awaiting payment" },
+              { value: "paid", label: "Paid" },
+              { value: "failed", label: "Failed" },
+              { value: "cancelled", label: "Cancelled by customer" },
+              { value: "needs_review", label: "Needs review" },
+            ] },
           ],
           onChange: (next) => {
             state.status = next.status || "";
             state.availableAction = next.availableAction || "";
             state.paymentMethod = next.paymentMethod || "";
+            state.paymentState = next.paymentState || "";
             state.page = 1;
             load();
           },

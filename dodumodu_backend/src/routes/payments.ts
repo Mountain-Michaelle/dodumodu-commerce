@@ -7,6 +7,7 @@ import { secretMatches } from "../shared/secureEqual";
 import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbox, orders } from "../schema";
 import { ordersRepo } from "../data/ordersRepo";
 import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
+import { recordPaymentEvent } from "../services/paymentAudit";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 
 async function retryInboxRow(
@@ -103,6 +104,12 @@ async function processRegisteredProviderInboxBatch(
         deadLettered += 1;
         continue;
       }
+      if (claimed.attemptCount === 1) {
+        await recordPaymentEvent(db, {
+          orderId: order.id, attemptId: attempt.id, provider: providerId, eventType: "webhook_received", outcome: "info",
+          detail: { providerEventId: event.eventId, webhookEventType: event.eventType, reference: event.reference, transactionId: event.transactionId, inboxId: item.id },
+        });
+      }
       const reviewEvent = event.eventType.startsWith("refund.") || event.eventType.startsWith("charge.dispute.");
       if (reviewEvent) {
         await db.insert(paymentAuditEvents).values({
@@ -167,7 +174,7 @@ async function processRegisteredProviderInboxBatch(
         reference: verified.reference, amountKobo: verified.amountKobo, currency: verified.currency,
         target: verified.status === "success" ? "paid" : "failed",
         transactionId: verified.transactionId, providerDomain: verified.providerDomain,
-        source: providerId + "_webhook_retry", currentOrderStatus: order.status,
+        source: providerId + "_webhook_retry", currentOrderStatus: order.status, providerStatus: verified.rawStatus,
       });
       await db.update(paymentWebhookEvents).set({
         processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null,
@@ -295,6 +302,10 @@ paymentsRoute.post("/paystack/retry", async (c) => {
     try {
       const resumedUrl = await paymentService.createCheckout(db, c.env, order);
       if (!resumedUrl) return c.json({ error: "Payment status is still being verified. Please retry shortly." }, 409);
+      await recordPaymentEvent(db, {
+        orderId: order.id, attemptId: latest.id, provider: "paystack", eventType: "checkout_resumed", outcome: "ok",
+        detail: { reference: latest.reference, previousStatus: latest.status },
+      });
       return c.json({ checkoutUrl: resumedUrl, paymentReference: latest.reference, orderReference: order.reference });
     } catch (error) {
       if (error instanceof PaymentProviderError) return c.json({ error: "Payment could not be started right now. Please retry shortly." }, 503);
@@ -311,6 +322,10 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   if (!newAttempt) {
     return c.json({ error: "Payment initialization is still being confirmed" }, 409);
   }
+  await recordPaymentEvent(db, {
+    orderId: order.id, attemptId: newAttempt.id, provider: "paystack", eventType: "retry_checkout_created", outcome: "ok",
+    detail: { newReference: newAttempt.reference, previousReference: latest.reference, previousStatus: latest.status },
+  });
   return c.json({ checkoutUrl, paymentReference: newAttempt.reference, orderReference: order.reference });
 });
 
@@ -335,6 +350,11 @@ paymentsRoute.get("/paystack/callback", async (c) => {
     PAYMENT_ENABLED_PROVIDERS: "paystack",
   });
   const verified = await provider.verify(reference);
+  // The browser's own query-string status is only recorded as a claim, never used: the verified status is what counts.
+  await recordPaymentEvent(db, {
+    orderId: order.id, attemptId: attempt.id, provider: "paystack", eventType: "callback_returned", outcome: "info",
+    detail: { reference, queryStatusClaimed: c.req.query("status") ?? null, verifiedProviderStatus: verified.rawStatus, transactionId: verified.transactionId },
+  });
   if (verified.provider !== "paystack" || verified.reference !== attempt.reference || verified.amountKobo !== attempt.amountKobo
     || verified.currency !== attempt.currency || attempt.amountKobo !== order.amount
     || attempt.currency !== order.currency) {
@@ -368,6 +388,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
       providerDomain: verified.providerDomain,
       source: "paystack_callback_verify",
       currentOrderStatus: order.status,
+      providerStatus: verified.rawStatus,
     });
   }
   const destination = new URL("/thank-you.html", c.env.SITE_URL);

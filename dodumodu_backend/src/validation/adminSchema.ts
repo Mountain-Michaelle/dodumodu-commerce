@@ -110,6 +110,8 @@ export const orderListFiltersSchema = z.object({
   deleted: z.enum(["true", "false"]).optional(),
   // Orders that belong to an open rotating-phone-flood alert ("RPF Suspect"). Absent = no filter.
   abuseTag: z.enum(["rpf_suspect"]).optional(),
+  // Pay Now money state (reads payment attempts + audit). Implies Pay Now: COD orders never match.
+  paymentState: z.enum(["awaiting", "paid", "failed", "cancelled", "needs_review"]).optional(),
 });
 
 export type OrderListFiltersInput = z.infer<typeof orderListFiltersSchema>;

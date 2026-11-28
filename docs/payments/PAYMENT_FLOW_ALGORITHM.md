@@ -58,6 +58,19 @@ Nothing is ever marked paid on a 404.
 | `payment_outbox` | `payment_succeeded` etc. | durable notification events, one per payment |
 | `order_status_history`, `admin_notifications` | the normal order bookkeeping | unchanged from main |
 
+### Payment trail and admin search
+
+Every step writes a `payment_audit_events` row (best effort: a failed audit write is logged and never blocks a payment): `checkout_created`,
+`checkout_init_unknown`, `webhook_received`, `callback_returned` (the browser's query status is recorded only as a claim),
+`payment_succeeded`, `payment_failed`, `payment_abandoned_by_customer` (Paystack status `abandoned`), `retry_checkout_created`,
+`checkout_resumed`, plus the earlier mismatch/late-payment review events. Each names the attempt and carries source, reference,
+Paystack transaction id, access code and before/after order status; a duplicate confirmation is its own line with `applied: false`.
+No migration: it reuses the existing table.
+The order detail shows attempts (with all ids) and this timeline. The admin orders search also matches an exact payment reference
+(including a retry's), Paystack reference, transaction id, access code, attempt idempotency key or webhook event id (6+ characters),
+and the list has a "Pay Now state" filter (awaiting / paid / failed / cancelled by customer / needs review); "Payment: Paid up front"
+lists all Pay Now orders.
+
 Secrets (`PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`) live only in Worker env; the end-to-end test asserts they never appear in any
 response the browser receives. Provider response bodies are never copied into logs.
 

@@ -375,6 +375,9 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
     currency: paymentAttempts.currency,
     status: paymentAttempts.status,
     providerTransactionId: paymentAttempts.providerTransactionId,
+    providerReference: paymentAttempts.providerReference,
+    accessCode: paymentAttempts.accessCode,
+    idempotencyKey: paymentAttempts.idempotencyKey,
     providerDomain: paymentAttempts.providerDomain,
     failureCode: paymentAttempts.failureCode,
     lastVerifiedAt: paymentAttempts.lastVerifiedAt,
@@ -384,13 +387,14 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
   }).from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.createdAt));
   const paymentAudit = await db.select({
     id: paymentAuditEvents.id,
+    paymentAttemptId: paymentAuditEvents.paymentAttemptId,
     provider: paymentAuditEvents.provider,
     eventType: paymentAuditEvents.eventType,
     outcome: paymentAuditEvents.outcome,
     detail: paymentAuditEvents.detail,
     createdAt: paymentAuditEvents.createdAt,
   }).from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, order.id))
-    .orderBy(desc(paymentAuditEvents.createdAt)).limit(50);
+    .orderBy(desc(paymentAuditEvents.createdAt)).limit(200);
   return c.json({ order, paymentAttempts: attempts, paymentAudit });
 }));
 

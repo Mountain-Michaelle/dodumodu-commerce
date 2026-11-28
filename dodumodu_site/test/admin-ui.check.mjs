@@ -519,9 +519,9 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
     // selects kept displaying them. Each change fires its own request, so the
     // LAST orders URL is the one that proves what was actually sent.
     const orderFilterSelects = [...main.querySelectorAll(".filters select")];
-    ok("the orders filter bar renders its three filters", orderFilterSelects.length === 3,
+    ok("the orders filter bar renders its four filters (incl. Pay Now state)", orderFilterSelects.length === 4,
       `found ${orderFilterSelects.length}`);
-    const [ordersStatusPick, , ordersPaymentPick] = orderFilterSelects;
+    const [ordersStatusPick, , ordersPaymentPick, ordersPayStatePick] = orderFilterSelects;
     ordersStatusPick.value = "delivered";
     ordersStatusPick.dispatchEvent(new page.window.Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -533,6 +533,13 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
       filteredOrdersUrl.includes("status=delivered") && filteredOrdersUrl.includes("paymentMethod=cod"),
       `last orders request: ${filteredOrdersUrl}`);
     ok("the status select still shows the operator's choice", ordersStatusPick.value === "delivered");
+    ordersPayStatePick.value = "needs_review";
+    ordersPayStatePick.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const payStateUrl = requestedUrls.filter((url) => url.startsWith("/admin/orders?")).pop() || "";
+    ok("the Pay Now state filter is sent together with the other filters",
+      payStateUrl.includes("paymentState=needs_review") && payStateUrl.includes("status=delivered") && payStateUrl.includes("paymentMethod=cod"),
+      `last orders request: ${payStateUrl}`);
 
     /* ---- selection: a tick must SURVIVE its own re-render ---- */
     // The bug: render() began with state.selected.clear(), and a checkbox's
