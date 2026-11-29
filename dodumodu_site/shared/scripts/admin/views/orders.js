@@ -12,6 +12,8 @@ import { orderBadges, orderEvidenceSection, duplicateSummary, checkOutcome, reas
 
 // Orders placed with packages carry what was chosen (orders.package_items). These two helpers are the only
 // places the admin reads it; an order without it (everything placed before packages) renders as it always did.
+// The orders list is dense (one row carries name, items, address), so its free-text cells are cut tighter than other listings (30).
+const ORDER_CLIP = 12;
 const lineCount = (line) => (line.count > 1 ? ` ×${line.count}` : "");
 const packageItemsOf = (order) => (Array.isArray(order.packageItems) && order.packageItems.length ? order.packageItems : null);
 
@@ -20,12 +22,12 @@ function orderItemCell(row) {
   const items = packageItemsOf(row);
   if (!items) {
     return el("div", { class: "stack" },
-      clipped(row.productName || "—"),
+      clipped(row.productName || "—", {}, ORDER_CLIP),
       el("span", { class: "muted", text: `×${row.quantity}` }));
   }
   return el("div", { class: "stack order-items" },
-    clipped(row.productName || "—"),
-    ...items.slice(0, 2).map((line) => clipped(`${line.label}${lineCount(line)}`, { class: "muted order-item-line" })),
+    clipped(row.productName || "—", {}, ORDER_CLIP),
+    ...items.slice(0, 2).map((line) => clipped(`${line.label}${lineCount(line)}`, { class: "muted order-item-line" }, ORDER_CLIP)),
     items.length > 2 ? el("span", { class: "muted", text: `+${items.length - 2} more` }) : null,
     el("span", { class: "muted", text: `${row.quantity} item${row.quantity === 1 ? "" : "s"} in total` }));
 }
@@ -534,11 +536,11 @@ export function ordersView({ shell, identity }) {
           { label: "Reference", className: "col-ref", render: ({ row }) => el("code", { class: "reference", text: row.reference }) },
           { label: "Placed", className: "col-when", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.createdAt) }) },
           { label: "Customer", render: ({ row }) => el("div", { class: "stack" },
-            clipped(row.customerName, { class: "strong" }),
+            clipped(row.customerName, { class: "strong" }, ORDER_CLIP),
             el("span", { class: "muted mono", text: row.phone }),
             row.createdFromIp ? clipped(row.createdFromIp, { class: "muted mono", title: "Search this address to see every order from it" }) : null) },
           { label: "Delivery", render: ({ row }) => el("div", { class: "stack" },
-            clipped(row.address),
+            clipped(row.address, {}, ORDER_CLIP),
             clipped(row.state, { class: "muted" }),
             el("span", { class: "tag tag-delivery", text: DELIVERY_SHORT[row.deliveryDate] || row.deliveryDate, title: DELIVERY_LABELS[row.deliveryDate] || row.deliveryDate })) },
           { label: "Item", render: ({ row }) => orderItemCell(row) },

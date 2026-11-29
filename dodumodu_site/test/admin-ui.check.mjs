@@ -66,6 +66,7 @@ const { buildXlsx, crc32 } = await import("../shared/scripts/admin/xlsx.js");
   const long = "Vitamin C Brightening Serum Family Bundle Pack"; // 46
   ok("the limit is 30", CLIP_AT === 30);
   ok("30 characters is left alone, 31 is cut to 30 + an ellipsis", clip("a".repeat(30)) === "a".repeat(30) && clip("a".repeat(31)) === "a".repeat(30) + "…");
+  ok("with a limit of 12: 12 characters stay whole, 13 are cut to 12 + an ellipsis", clip("a".repeat(12), 12) === "a".repeat(12) && clip("a".repeat(13), 12) === "a".repeat(12) + "…");
   ok("an emoji is one character, never split in half", clip("😀".repeat(31)) === "😀".repeat(30) + "…");
   ok("empty and missing values are safe", clip(null) === "" && clip(undefined) === "" && clip(0) === "0");
   const cut = clipped(long, { class: "strong" });
@@ -533,8 +534,13 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
     {
       const longAddress = "5 Ogudu Road, Ogudu GRA, Ikeja, Lagos State, Nigeria";
       const cut = [...main.querySelectorAll("tbody td span")].find((n) => n.title === longAddress);
-      ok("a long address is cut to 30 characters + an ellipsis with the full text on hover",
-        cut && cut.textContent === Array.from(longAddress).slice(0, 30).join("") + "…", `cell: ${cut && cut.textContent}`);
+      ok("a long address is cut to 12 characters + an ellipsis with the full text on hover",
+        cut && cut.textContent === Array.from(longAddress).slice(0, 12).join("") + "…", `cell: ${cut && cut.textContent}`);
+      const cells = [...main.querySelectorAll("tbody td span")];
+      const longOnes = cells.filter((n) => n.title && n.title.length > 12 && n.textContent.endsWith("…"));
+      ok("every cut cell in the orders list is at most 12 characters + the ellipsis, with the whole text on hover",
+        longOnes.length >= 1 && longOnes.every((n) => Array.from(n.textContent).length === 13 && n.title.startsWith(n.textContent.slice(0, 12))));
+      ok("short values (a 12-character name) are left whole, with no hover title", !cells.some((n) => n.textContent === "Chioma…"));
       ok("the order's IP address is shown in the list",
         [...main.querySelectorAll("tbody td span.mono")].some((n) => n.textContent === "102.89.12.34"));
     }
