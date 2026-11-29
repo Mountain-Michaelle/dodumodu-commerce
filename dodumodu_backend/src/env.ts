@@ -108,6 +108,8 @@ export type Env = {
   PAYSTACK_SECRET_KEY?: string;
   PAYSTACK_WEBHOOK_SECRET?: string;
   PAYSTACK_EXPECTED_DOMAIN?: "test" | "live";
+  /** The one email sent to Paystack for orders that have none (the order form no longer asks). Defaults to payment@dodumo.com. */
+  PAYSTACK_DEFAULT_EMAIL?: string;
   PAYSTACK_CALLBACK_URL?: string;
   PAYSTACK_ALLOW_LEGACY_SIGNATURE?: string;
   /**

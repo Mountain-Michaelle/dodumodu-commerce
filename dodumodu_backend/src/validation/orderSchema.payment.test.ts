@@ -20,13 +20,13 @@ test("COD orders remain valid without a customer email", () => {
   assert.equal(result.success, true);
 });
 
-test("online payment requires a valid customer email", () => {
+test("online payment no longer needs an email (the form does not ask; Paystack gets a configured default)", () => {
   const missing = orderCreateSchema.safeParse({ ...baseOrder, paymentMethod: "pay_now" });
-  assert.equal(missing.success, false);
-  if (!missing.success) {
-    assert.ok(missing.error.issues.some((issue) => issue.path[0] === "customerEmail"));
-  }
+  assert.equal(missing.success, true);
+  if (missing.success) assert.equal(missing.data.customerEmail, undefined);
+});
 
+test("an email that IS sent (an older cached page, an API client) is still validated", () => {
   const malformed = orderCreateSchema.safeParse({
     ...baseOrder, paymentMethod: "pay_now", customerEmail: "not-an-email",
   });

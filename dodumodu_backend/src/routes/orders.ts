@@ -274,6 +274,8 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       orderId: order.id,
       reference: order.reference,
       customerEmail: order.customerEmail,
+      // Echoed to the browser that just sent it: with no email on file, this (with the reference) is how "Try payment again" proves the order is theirs.
+      phone: order.phone,
       paymentMethod: order.paymentMethod,
       status: order.status,
       flaggedLate: order.flaggedLate,
@@ -327,6 +329,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
           orderId: saved.id,
           reference: saved.reference,
           customerEmail: saved.customerEmail,
+          phone: saved.phone,
           paymentMethod: saved.paymentMethod,
           status: saved.status,
           flaggedLate: saved.flaggedLate,

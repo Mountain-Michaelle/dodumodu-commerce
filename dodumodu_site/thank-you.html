@@ -229,7 +229,7 @@
       (async function pollPaymentStatus() {
         var apiBase = window.API_BASE || window.location.origin;
         function showRetry() {
-          if (!(order.customerEmail && order.reference) || !retryButton.hidden) return;
+          if (!((order.phone || order.customerEmail) && order.reference) || !retryButton.hidden) return;
           retryButton.hidden = false;
           retryButton.addEventListener("click", async function () {
             retryButton.disabled = true;
@@ -239,7 +239,7 @@
                 method: "POST",
                 cache: "no-store",
                 headers: { "Content-Type": "application/json", "Accept": "application/json" },
-                body: JSON.stringify({ reference: order.reference, email: order.customerEmail })
+                body: JSON.stringify(order.phone ? { reference: order.reference, phone: order.phone } : { reference: order.reference, email: order.customerEmail })
               });
               var retryResult = await retryResponse.json();
               if (!retryResponse.ok || typeof retryResult.checkoutUrl !== "string") {

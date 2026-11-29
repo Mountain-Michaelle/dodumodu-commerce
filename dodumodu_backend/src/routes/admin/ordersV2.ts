@@ -189,10 +189,6 @@ const manualOrderSchema = orderSchema.omit({ turnstileToken: true, idempotencyKe
   // Sent by the form so a double-click cannot create two orders; generated here when absent.
   idempotencyKey: z.string().uuid().optional(),
   state: orderSchema.shape.state.refine(isKnownState, "Choose a state from the list"),
-}).superRefine((value, context) => {
-  if (value.paymentMethod === "pay_now" && !value.customerEmail) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["customerEmail"], message: "Enter a valid email address for online payment." });
-  }
 });
 
 // GET /admin-v2/orders/form-options — what the "+ New order" modal needs, behind orders.add (not products.view,

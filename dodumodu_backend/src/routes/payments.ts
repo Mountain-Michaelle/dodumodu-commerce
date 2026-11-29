@@ -8,6 +8,7 @@ import { paymentWebhookEvents, paymentAuditEvents, paymentAttempts, paymentOutbo
 import { ordersRepo } from "../data/ordersRepo";
 import { createPaymentProviderRegistry, resolvePaymentProvider } from "../payments/registry";
 import { recordPaymentEvent } from "../services/paymentAudit";
+import { normalizePhone } from "../shared/normalizePhone";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 
 async function retryInboxRow(
@@ -277,7 +278,9 @@ paymentsRoute.post("/paystack/retry", async (c) => {
   const input = body as Record<string, unknown>;
   const reference = typeof input.reference === "string" ? input.reference.trim() : "";
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const phone = typeof input.phone === "string" ? normalizePhone(input.phone) : null;
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(reference) || (!emailOk && !phone)) {
     return c.json({ error: "Invalid order details" }, 400);
   }
   if ((c.env.PAYMENT_DEFAULT_PROVIDER ?? "paystack").trim().toLowerCase() !== "paystack") {
@@ -286,8 +289,11 @@ paymentsRoute.post("/paystack/retry", async (c) => {
 
   const db = createDb(c.env.DATABASE_URL);
   const order = await ordersRepo.findByReference(db, reference);
-  // The reference and email must both match. Do not disclose whether either one was correct.
-  if (!order || !order.customerEmail || order.customerEmail.trim().toLowerCase() !== email) {
+  // The reference and ONE of (email on the order, phone on the order) must match. Orders placed without an email are proven by phone.
+  // Do not disclose whether either one was correct.
+  const emailMatches = emailOk && Boolean(order?.customerEmail) && order!.customerEmail!.trim().toLowerCase() === email;
+  const phoneMatches = phone !== null && order !== null && normalizePhone(order.phone) === phone;
+  if (!order || !(emailMatches || phoneMatches)) {
     return c.json({ error: "Order not found" }, 404);
   }
   if (order.paymentMethod !== "pay_now" || (order.status !== "failed" && order.status !== "awaiting_payment")) {
@@ -341,7 +347,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
   }
   const order = await ordersRepo.findById(db, attempt.orderId);
   if (!order) return c.json({ error: "Order not found" }, 404);
-  if (order.paymentMethod !== "pay_now" || !order.customerEmail) {
+  if (order.paymentMethod !== "pay_now") {
     return c.json({ error: "No Paystack payment is associated with this order" }, 409);
   }
   const provider = resolvePaymentProvider({

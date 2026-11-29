@@ -8,9 +8,6 @@ export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) 
   const get = (name) => formEl.elements[name]?.value?.trim() || "";
 
   if (get("customerName").length < 2) errors.customerName = "Enter your full name";
-  if (get("paymentMethod") === "pay_now" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(get("customerEmail"))) {
-    errors.customerEmail = "Enter a valid email address for online payment";
-  }
   if (!PHONE_RE.test(get("phone"))) errors.phone = "Enter a valid phone number";
   if (!PHONE_RE.test(get("whatsapp"))) errors.whatsapp = "Enter a valid WhatsApp number";
   if (get("address").length < 5) errors.address = "Enter your full delivery address";
@@ -35,7 +32,6 @@ export function collectOrderPayload(formEl, productId) {
     packageId: packageId || undefined,
     quantity: parseInt(get("quantity"), 10),
     customerName: get("customerName"),
-    customerEmail: get("customerEmail") || undefined,
     phone: get("phone"),
     whatsapp: get("whatsapp"),
     address: get("address"),

@@ -63,10 +63,8 @@ export const orderSchema = z.object({
   questionNotes: printable(500).optional(),
 });
 
-export const orderCreateSchema = orderSchema.superRefine((value, context) => {
-  if (value.paymentMethod === "pay_now" && !value.customerEmail) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["customerEmail"], message: "Enter a valid email address for online payment." });
-  }
-});
+// The order form no longer collects an email (Paystack gets a configured default instead, see payments/checkoutEmail.ts). The field is
+// still accepted, and validated when present, so a page cached before this change keeps working.
+export const orderCreateSchema = orderSchema;
 
 export type OrderInput = z.infer<typeof orderSchema>;
