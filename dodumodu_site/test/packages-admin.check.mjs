@@ -224,7 +224,8 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   const withPackages = cells.find((t) => t.includes("ddmd-a1b2c3d4e5f6071"));
   const legacy = cells.find((t) => t.includes("ddmd-e5f60718a1b2c3d"));
   assert.match(withPackages, /1 bottle/);
-  assert.match(withPackages, /Buy 2 get 1 free \(3 bottles\)/);
+  assert.match(withPackages, /Buy 2 get 1 …/, "a long package name is cut to 12 characters in the list");
+  assert.ok([...doc.querySelectorAll("tbody td span")].some((n) => n.title === "Buy 2 get 1 free (3 bottles)"), "the whole package name stays on hover");
   assert.match(withPackages, /\+1 more/, "only two package names, the rest summarised");
   assert.match(withPackages, /4 items in total/);
   assert.match(legacy, /Glow Serum/);
