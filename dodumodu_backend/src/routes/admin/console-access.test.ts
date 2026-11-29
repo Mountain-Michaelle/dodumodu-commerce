@@ -81,6 +81,21 @@ test("manual order: an admin creates one; it records who created it and the SERV
   assert.equal(hist[0].changed_by, `admin:${admin.email}`, "the audit trail names the operator");
 });
 
+test("order detail: names the product (not undefined) and returns every long value whole", async () => {
+  const longName = "Adaeze Chukwuemeka-Nwosu The Third";
+  const longAddress = "Plot 14, Chief Obafemi Awolowo Way, Off Allen Avenue Roundabout, Ikeja, Lagos State";
+  const made = await call("POST", "/admin-v2/orders", admin.cookie, order({ customerName: longName, address: longAddress }));
+  assert.equal(made.status, 201, await made.clone().text());
+  const id = (await json(made)).order.id;
+  const res = await call("GET", `/admin-v2/orders/${id}`, admin.cookie);
+  assert.equal(res.status, 200);
+  const d = (await json(res)).order;
+  assert.equal(d.productName, "Access fixture", "the product's name is in the detail");
+  assert.equal(d.productSlug, `${tag}-serum`, "and its slug");
+  assert.equal(d.customerName, longName, "no truncation in the detail");
+  assert.equal(d.address, longAddress, "no truncation in the detail");
+});
+
 test("manual order: package prices apply, and an unknown package or product is a field error, not a 500", async () => {
   const ok = await call("POST", "/admin-v2/orders", admin.cookie, order({ quantity: 2 }));
   assert.equal(ok.status, 201); { const o = (await json(ok)).order; assert.equal(o.unitPrice, 2800000); assert.ok(o.amount > 0 && o.amount <= 5600000, "server-priced (quantity discounts may apply)"); }

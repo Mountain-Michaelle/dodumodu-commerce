@@ -234,4 +234,34 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   ok("the Orders list names the packages of a package order and leaves older orders as they were");
 }
 
+/* ---------- Order detail modal: never "undefined", and nothing cut (only the list is truncated) ---------- */
+{
+  const longName = "Adaeze Chukwuemeka-Nwosu The Third";
+  const longAddress = "Plot 14, Chief Obafemi Awolowo Way, Off Allen Avenue Roundabout, Ikeja, Lagos State";
+  const longProduct = "Vitamin C Brightening Serum Family Bundle Pack";
+  const detail = { ...ORDER_BASE, id: 9, reference: "ddmd-9a9a9a9a9a9a9a9", productId: 7, productName: longProduct, productSlug: "vitamin-c-family", customerName: longName,
+    address: longAddress, quantity: 1, subtotal: 1500000, amount: 1500000, packageId: null, packageItems: null, actions: [] };
+  const { doc } = await open("orders", { "/admin/orders": { orders: [detail], page: { ...PAGE, total: 1 } }, "/admin/orders/9": { order: detail, history: [] } });
+  const viewButton = [...doc.querySelectorAll("button, a, [role=menuitem]")].find((b) => /view details/i.test(b.textContent));
+  assert.ok(viewButton, "the row has a View details action");
+  viewButton.click();
+  await sleep(40);
+  const modal = [...doc.querySelectorAll(".overlay .modal")].pop();
+  assert.ok(modal, "the detail modal opens");
+  const text = modal.textContent;
+  assert.doesNotMatch(text, /undefined/, "no 'undefined' anywhere in the detail");
+  assert.ok(text.includes(`${longProduct} (vitamin-c-family)`), "the product shows in full, with its slug");
+  assert.ok(text.includes(longName) && text.includes(longAddress), "customer name and address are whole in the modal");
+  assert.ok(!text.includes("…"), "nothing in the modal is truncated");
+  // an order whose product could not be resolved reads as a number, never as 'undefined (undefined)'
+  const orphan = { ...detail, id: 10, reference: "ddmd-1010101010101010", productName: undefined, productSlug: undefined };
+  const { doc: doc2 } = await open("orders", { "/admin/orders": { orders: [orphan], page: { ...PAGE, total: 1 } }, "/admin/orders/10": { order: orphan, history: [] } });
+  [...doc2.querySelectorAll("button, a, [role=menuitem]")].find((b) => /view details/i.test(b.textContent)).click();
+  await sleep(40);
+  const text2 = [...doc2.querySelectorAll(".overlay .modal")].pop().textContent;
+  assert.doesNotMatch(text2, /undefined/);
+  assert.match(text2, /Product #7/);
+  ok("the order detail names its product, shows every long value whole, and never prints 'undefined'");
+}
+
 console.log(`\nPACKAGES ADMIN OK (${passed} checks)`);

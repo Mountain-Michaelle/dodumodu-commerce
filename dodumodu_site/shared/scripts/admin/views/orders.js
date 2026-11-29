@@ -894,7 +894,7 @@ export function ordersView({ shell, identity }) {
 
         el("h3", { class: "detail-heading", text: "What was ordered" }),
         definitionList([
-          ["Product", `${order.productName} (${order.productSlug})`],
+          ["Product", order.productName ? `${order.productName} (${order.productSlug})` : `Product #${order.productId}`],
           ...(packageItemsOf(order)
             ? [
               ["Packages", orderPackagesList(packageItemsOf(order))],

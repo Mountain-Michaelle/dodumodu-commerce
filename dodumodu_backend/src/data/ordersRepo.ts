@@ -58,6 +58,13 @@ export const ordersRepo = {
     return row ?? null;
   },
 
+  /** The product's display name and slug for an order's detail screen (the detail row itself only carries productId). */
+  async productLabelFor(db: Db, productId: number): Promise<{ productName: string; productSlug: string }> {
+    const [row] = await db.select({ productName: products.name, productSlug: products.slug })
+      .from(products).where(eq(products.id, productId)).limit(1);
+    return row ?? { productName: "", productSlug: "" };
+  },
+
   async findById(db: Db, id: number): Promise<OrderRow | null> {
     const [row] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
     return row ?? null;
