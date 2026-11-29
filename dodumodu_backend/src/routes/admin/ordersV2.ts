@@ -367,6 +367,7 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
   // Row-level scope (Phase 6): conceal an out-of-scope order as the same 404 a
   // missing one gets, so a mono operator cannot probe for other people's orders.
   if (!orderScope(sess).allows(order.assignedTo)) throw new AuthRejectError("order");
+  const productLabel = await ordersRepo.productLabelFor(db, order.productId);
   const attempts = await db.select({
     id: paymentAttempts.id,
     provider: paymentAttempts.provider,
@@ -395,7 +396,7 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
     createdAt: paymentAuditEvents.createdAt,
   }).from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, order.id))
     .orderBy(desc(paymentAuditEvents.createdAt)).limit(200);
-  return c.json({ order, paymentAttempts: attempts, paymentAudit });
+  return c.json({ order: { ...order, ...productLabel }, paymentAttempts: attempts, paymentAudit });
 }));
 
 // GET /admin-v2/orders/:id/status — the single status property.
