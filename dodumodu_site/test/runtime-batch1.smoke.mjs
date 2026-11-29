@@ -285,15 +285,14 @@ async function withCheck(opts = {}) {
     }),
   });
   fill(t.doc);
-  const email = t.doc.querySelector('[name="customerEmail"]');
-  email.value = "chioma@example.com";
-  email.dispatchEvent(new t.window.Event("input", { bubbles: true }));
+  assert.equal(t.doc.querySelector('[name="customerEmail"]'), null, "the order form has no email field");
   t.doc.getElementById("order-form").elements["paymentMethod"].value = "pay_now";
   assert.equal(t.doc.getElementById("order-form").elements["paymentMethod"].value, "pay_now");
   submit(t.doc);
   await sleep(80);
   assert.equal(t.posts.length, 1, "Pay Now posts immediately without waiting for the challenge");
   assert.equal(t.posts[0].paymentMethod, "pay_now");
+  assert.equal("customerEmail" in t.posts[0] && t.posts[0].customerEmail !== undefined, false, "no email is sent");
   assert.equal(t.posts[0].turnstileToken, "", "no fresh token means no wait and no token");
   assert.equal(t.posts[0].checkSignal, "slow", "script still loading at tap time: main's evidence taxonomy");
   const order = t.last();

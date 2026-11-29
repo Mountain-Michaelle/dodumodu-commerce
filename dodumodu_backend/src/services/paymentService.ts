@@ -6,6 +6,7 @@ import { createPaymentProviderRegistry } from "../payments/registry";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
 import { paymentAttempts, paymentAuditEvents, paymentOutbox } from "../schema";
 import { recordPaymentEvent } from "./paymentAudit";
+import { resolveCheckoutEmail } from "../payments/checkoutEmail";
 import { notificationService } from "./notificationService";
 
 const RECONCILE_STALE_MINUTES = 10;
@@ -180,7 +181,7 @@ async function createOrResumeCheckout(
         reference: attempt.reference,
         amountKobo: attempt.amountKobo,
         currency: attempt.currency,
-        customerEmail: order.customerEmail ?? "",
+        customerEmail: resolveCheckoutEmail(order.customerEmail, env),
         metadata: { orderReference: order.reference, orderId: order.id },
       });
       if (initialized.provider !== attempt.provider || initialized.reference !== attempt.reference

@@ -237,7 +237,8 @@ async function openSession() {
   fake.reset();
   const ctx = await browser.newContext({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, extraHTTPHeaders: { "cf-connecting-ip": nextIp() } });
   const page = await ctx.newPage();
-  const email = `ada.${tag}.${++sessionSeq}@example.com`;
+  // The form has no email field any more: each session is told apart by its own phone number.
+  const phone = `0801${String(1000000 + (++sessionSeq) * 7 + Math.floor(Math.random() * 6)).padStart(7, "0")}`.slice(0, 11);
   const log = { console: [] as Array<{ type: string; text: string }>, orderPosts: 0, nav: [] as string[], t: {} as Record<string, number> };
   page.on("console", (m) => log.console.push({ type: m.type(), text: m.text() }));
   page.on("pageerror", (e) => log.console.push({ type: "pageerror", text: e.message }));
@@ -252,16 +253,16 @@ async function openSession() {
     const r = await rt.fetch({ url: target, maxRedirects: 0 });
     await rt.fulfill({ response: r });
   });
-  return { ctx, page, log, email };
+  return { ctx, page, log, phone };
 }
-async function fillAndSubmit(s: Session, opts: { email?: string; submit?: boolean } = {}) {
+async function fillAndSubmit(s: Session, opts: { submit?: boolean } = {}) {
   const p = s.page;
   await p.goto(`${siteBase}/product`);
   await p.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
-  await p.fill("[name=customerEmail]", opts.email ?? s.email);
+  assert.equal(await p.locator("[name=customerEmail]").count(), 0, "the order form asks for no email");
   await p.fill("[name=customerName]", "Ada Obi");
-  await p.fill("[name=phone]", "08012345678");
-  await p.fill("[name=whatsapp]", "08012345678");
+  await p.fill("[name=phone]", s.phone);
+  await p.fill("[name=whatsapp]", s.phone);
   await p.fill("[name=address]", "12 Allen Avenue, Ikeja");
   await p.locator("[name=address]").blur();
   await p.selectOption("[name=state]", { index: 1 });
@@ -282,7 +283,7 @@ async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(60); }
 }
-const ordersOf = (s: Session) => db.select().from(orders).where(eq(orders.customerEmail, s.email));
+const ordersOf = (s: Session) => db.select().from(orders).where(inArray(orders.phone, [s.phone, `+234${s.phone.slice(1)}`]));
 const allOrders = () => db.select().from(orders).where(eq(orders.productId, productId));
 const attemptsFor = (orderId: number) => db.select().from(paymentAttempts).where(eq(paymentAttempts.orderId, orderId));
 const inboxFor = (ref: string) => db.select().from(paymentWebhookEvents).where(eq(paymentWebhookEvents.paymentReference, ref));
@@ -299,7 +300,7 @@ test("HAPPY PATH: Pay now -> hosted checkout -> pay -> back on the site, order i
   s.log.t.atCheckout = Date.now();
   console.log(`  [timing] tap Pay now -> on hosted checkout: ${s.log.t.atCheckout - s.log.t.click} ms (local DB + fake Paystack; real network adds its own latency)`);
 
-  // What the customer sees is the provider's page, carrying the server's amount and the email entered.
+  // What the customer sees is the provider's page, carrying the server's amount.
   assert.equal(await s.page.locator("#fake-checkout").count(), 1);
   assert.match(await s.page.locator("#amt").innerText(), /NGN 15000\.00/);
   assert.equal(s.log.orderPosts, 1, "exactly one order request");
@@ -528,7 +529,7 @@ test("NEVER-CREATED SESSION + customer left: reconciliation closes the attempt a
   assert.equal(att.failureCode, "session_never_created");
   // ... and the existing retry endpoint now works for it with a NEW reference.
   fake.initMode = "ok";
-  const res = await fetch(`${siteBase}/paystack/retry`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify({ reference: order.reference, email: s.email }) });
+  const res = await fetch(`${siteBase}/paystack/retry`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify({ reference: order.reference, phone: s.phone }) });
   const body = await res.json() as { checkoutUrl?: string; paymentReference?: string };
   assert.equal(res.status, 200);
   assert.ok(body.checkoutUrl?.startsWith("https://checkout.paystack.com/"));
@@ -555,6 +556,29 @@ test("LOST ANSWER: Paystack created the session but the response was lost -> no 
   assert.equal(paid.status, "paid");
   assert.equal(fake.calls.initialize, 1, "never re-initialized");
   await s.ctx.close();
+});
+
+test("NO EMAIL FIELD: the form asks for none; Paystack gets PAYSTACK_DEFAULT_EMAIL, or payment@dodumo.com when it is unset or invalid", async () => {
+  const keep = env.PAYSTACK_DEFAULT_EMAIL;
+  try {
+    for (const [configured, expected] of [[undefined, "payment@dodumo.com"], ["pay@shop.example", "pay@shop.example"], ["not-an-email", "payment@dodumo.com"], ["  Pay@Shop.Example ", "pay@shop.example"]] as const) {
+      env.PAYSTACK_DEFAULT_EMAIL = configured;
+      const s = await openSession();
+      await fillAndSubmit(s);
+      await toCheckout(s);
+      assert.equal(fake.initBodies[0].email, expected, `configured ${JSON.stringify(configured)} -> Paystack receives ${expected}`);
+      const [order] = await ordersOf(s);
+      assert.equal(order.customerEmail, null, "no email is stored on the order: the shared address is for Paystack only");
+      assert.equal(order.status, "awaiting_payment");
+      if (configured === undefined) {
+        // "Try payment again" is proven by reference + the phone on the order. A wrong phone, or a reference alone, is refused.
+        const retry = (body: unknown) => fetch(`${siteBase}/paystack/retry`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
+        assert.equal((await retry({ reference: order.reference, phone: "08099999999" })).status, 404, "someone else's phone does not open the order");
+        assert.equal((await retry({ reference: order.reference })).status, 400, "the reference alone is not enough");
+      }
+      await s.ctx.close();
+    }
+  } finally { env.PAYSTACK_DEFAULT_EMAIL = keep; }
 });
 
 test("SECRETS: the fake secret key never reaches the browser, pages or responses", async () => {
@@ -585,7 +609,7 @@ const dbMeter = { count: 0, delayMs: 0, statements: [] as string[] };
 } as never;
 async function timedOrder(delayMs: number) {
   fake.reset(); dbMeter.count = 0; dbMeter.statements = []; dbMeter.delayMs = delayMs;
-  const body = { idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Ada Obi", customerEmail: `bench.${tag}.${++sessionSeq}@example.com`, phone: "08012345678", whatsapp: "08012345678", address: "12 Allen Avenue, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" };
+  const body = { idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Ada Obi", phone: `0802${String(2000000 + (++sessionSeq)).padStart(7, "0")}`, whatsapp: "08012345678", address: "12 Allen Avenue, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" };
   const t0 = performance.now();
   const res = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
   const ms = Math.round(performance.now() - t0);
