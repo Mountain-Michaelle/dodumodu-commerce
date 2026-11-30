@@ -200,7 +200,7 @@ before(async () => {
 
   Object.assign(env, {
     DATABASE_URL: process.env.DATABASE_URL!, ENVIRONMENT: "sandbox", MAX_ORDER_QUANTITY: "10", SITE_URL: siteBase, ALLOWED_ORIGINS: siteBase,
-    PAYMENT_DEFAULT_PROVIDER: "paystack", PAYMENT_ENABLED_PROVIDERS: "paystack", PAYSTACK_SECRET_KEY: FAKE_SECRET_KEY,
+    PAYMENT_DEFAULT_PROVIDER: "paystack", PAYMENT_ENABLED_PROVIDERS: "paystack", PAYSTACK_SECRET_KEY: FAKE_SECRET_KEY, PAYSTACK_DEFAULT_EMAIL: "payment@dodumo.com",
     RATE_LIMIT_KV: memoryKv(), PAYSTACK_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET, PAYSTACK_EXPECTED_DOMAIN: "test", PAYSTACK_CALLBACK_URL: `${siteBase}/paystack/callback`,
   });
   browser = await chromium.launch();
@@ -558,24 +558,36 @@ test("LOST ANSWER: Paystack created the session but the response was lost -> no 
   await s.ctx.close();
 });
 
-test("NO EMAIL FIELD: the form asks for none; Paystack gets PAYSTACK_DEFAULT_EMAIL, or payment@dodumo.com when it is unset or invalid", async () => {
+test("NO EMAIL FIELD: the form asks for none; Paystack gets <env local>+<order reference>@<env domain>, and a missing/invalid env fails closed", async () => {
   const keep = env.PAYSTACK_DEFAULT_EMAIL;
   try {
-    for (const [configured, expected] of [[undefined, "payment@dodumo.com"], ["pay@shop.example", "pay@shop.example"], ["not-an-email", "payment@dodumo.com"], ["  Pay@Shop.Example ", "pay@shop.example"]] as const) {
+    for (const [configured, local, domain] of [["payment@dodumo.com", "payment", "dodumo.com"], ["  Pay+old@Shop.Example ", "pay", "shop.example"]] as const) {
       env.PAYSTACK_DEFAULT_EMAIL = configured;
+      fake.reset();
       const s = await openSession();
       await fillAndSubmit(s);
       await toCheckout(s);
-      assert.equal(fake.initBodies[0].email, expected, `configured ${JSON.stringify(configured)} -> Paystack receives ${expected}`);
       const [order] = await ordersOf(s);
-      assert.equal(order.customerEmail, null, "no email is stored on the order: the shared address is for Paystack only");
+      assert.equal(fake.initBodies[0].email, `${local}+${order.reference.toLowerCase()}@${domain}`, `configured ${JSON.stringify(configured)}`);
+      assert.equal(order.customerEmail, null, "no email is stored on the order: the address is for Paystack only");
       assert.equal(order.status, "awaiting_payment");
-      if (configured === undefined) {
-        // "Try payment again" is proven by reference + the phone on the order. A wrong phone, or a reference alone, is refused.
+      if (configured === "payment@dodumo.com") {
         const retry = (body: unknown) => fetch(`${siteBase}/paystack/retry`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
         assert.equal((await retry({ reference: order.reference, phone: "08099999999" })).status, 404, "someone else's phone does not open the order");
         assert.equal((await retry({ reference: order.reference })).status, 400, "the reference alone is not enough");
       }
+      await s.ctx.close();
+    }
+    // Fail closed: nothing reaches Paystack, but the order is saved.
+    for (const bad of [undefined, "not-an-email"]) {
+      env.PAYSTACK_DEFAULT_EMAIL = bad;
+      fake.reset();
+      const s = await openSession();
+      await fillAndSubmit(s);
+      await s.page.waitForTimeout(1500);
+      assert.equal(fake.initBodies.length, 0, `no Paystack call when PAYSTACK_DEFAULT_EMAIL is ${JSON.stringify(bad)}`);
+      const orders = await ordersOf(s);
+      assert.equal(orders.length, 1, "the order is still saved");
       await s.ctx.close();
     }
   } finally { env.PAYSTACK_DEFAULT_EMAIL = keep; }

@@ -23,6 +23,7 @@ mode = "smart"
 # =============================================================================
 # REQUIRED PRODUCTION VARIABLES — replace every FILL-IN placeholder below
 # =============================================================================
+PAYSTACK_DEFAULT_EMAIL = "payment@dodumo.com"
 R2_BUCKET_NAME = "skincare-media"
 ENVIRONMENT = "production"
 RATE_LIMIT_API_PER_MINUTE = "20"

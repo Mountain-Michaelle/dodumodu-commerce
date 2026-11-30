@@ -181,7 +181,7 @@ async function createOrResumeCheckout(
         reference: attempt.reference,
         amountKobo: attempt.amountKobo,
         currency: attempt.currency,
-        customerEmail: resolveCheckoutEmail(order.customerEmail, env),
+        customerEmail: resolveCheckoutEmail(order.reference, env),
         metadata: { orderReference: order.reference, orderId: order.id },
       });
       if (initialized.provider !== attempt.provider || initialized.reference !== attempt.reference

@@ -5,12 +5,13 @@ and has not been proven. Paystack itself was never contacted: every run below us
 
 ## 1. The flow in nine steps
 
-0. **No email on the form.** The order form asks for no email. Paystack needs one, so the server sends the order's own email when it
-   has one (older orders, admin-entered orders), otherwise ONE shared address: the Worker variable `PAYSTACK_DEFAULT_EMAIL`, or
-   `payment@dodumo.com` when it is unset or not a valid address. Nothing is stored on the order for it. "Try payment again" is proven
-   by the order reference plus the phone number on the order (or the email, for older orders). Trade-off: Paystack's own receipts and
-   customer records all point at the shared address, so the order reference (which is the Paystack reference) is how a Paystack
-   payment is matched to a customer.
+0. **No email on the form.** The order form asks for no email. Paystack needs one and keys its customer record by it, so every order
+   gets its own address built from ONE setting: the Worker variable `PAYSTACK_DEFAULT_EMAIL` (for example `payment@dodumo.com`)
+   becomes `payment+<order reference>@dodumo.com`. A `+tag` already in the setting is replaced. The order's own email is never used and
+   there is no built-in fallback: if the variable is unset or not a valid address, the attempt fails closed (`not_configured`, nothing
+   is sent to Paystack, the order is still saved). The reference is stable, so retries stay one Paystack customer per order. Nothing is
+   stored on the order for it. "Try payment again" is proven by the order reference plus the phone number on the order (or the email,
+   for older orders). Untested against real Paystack: confirm in test mode that it accepts `+` addresses.
 1. **Form (browser).** Pay Now is the default method. It never waits for the Turnstile check (Pay on Delivery keeps its bounded
    10 s + countdown wait). The button is disabled only once the request is on its way; the idempotency key makes a double tap one order.
 2. **Guard (`orderGuard`).** Rate limits and abuse checks; looks the idempotency key up once. A replay returns the stored order.

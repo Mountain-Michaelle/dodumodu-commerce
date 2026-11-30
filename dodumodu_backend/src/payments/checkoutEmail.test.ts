@@ -1,21 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveCheckoutEmail, FALLBACK_PAYSTACK_EMAIL } from "./checkoutEmail";
+import { resolveCheckoutEmail } from "./checkoutEmail";
+import { PaymentProviderError } from "./types";
 
-test("an order's own email is used when it has one (older orders, admin-entered orders), lower-cased", () => {
-  assert.equal(resolveCheckoutEmail("  Buyer@Example.com ", { PAYSTACK_DEFAULT_EMAIL: "pay@shop.example" }), "buyer@example.com");
+const env = { PAYSTACK_DEFAULT_EMAIL: "payment@dodumo.com" };
+
+test("every order gets the env address with its reference as a plus tag", () => {
+  assert.equal(resolveCheckoutEmail("DDMD-ABC123", env), "payment+ddmd-abc123@dodumo.com");
+  assert.equal(resolveCheckoutEmail("ddmd-1", { PAYSTACK_DEFAULT_EMAIL: " Pay@Shop.Example " }), "pay+ddmd-1@shop.example");
 });
-test("no email on the order: the configured default, cleaned up", () => {
-  assert.equal(resolveCheckoutEmail(null, { PAYSTACK_DEFAULT_EMAIL: " Pay@Shop.Example " }), "pay@shop.example");
-  assert.equal(resolveCheckoutEmail(undefined, { PAYSTACK_DEFAULT_EMAIL: "pay@shop.example" }), "pay@shop.example");
-  assert.equal(resolveCheckoutEmail("", { PAYSTACK_DEFAULT_EMAIL: "pay@shop.example" }), "pay@shop.example");
+test("a plus tag already in the env value is replaced, not stacked", () => {
+  assert.equal(resolveCheckoutEmail("ddmd-1", { PAYSTACK_DEFAULT_EMAIL: "pay+old@shop.example" }), "pay+ddmd-1@shop.example");
 });
-test("nothing configured, or a configured value that is not an address: payment@dodumo.com", () => {
-  assert.equal(FALLBACK_PAYSTACK_EMAIL, "payment@dodumo.com");
-  for (const configured of [undefined, "", "   ", "not-an-email", "a@b", "two@@x.com", "spa ce@x.com"]) {
-    assert.equal(resolveCheckoutEmail(null, { PAYSTACK_DEFAULT_EMAIL: configured }), "payment@dodumo.com", JSON.stringify(configured));
+test("the same reference always gives the same email (retries stay one Paystack customer)", () => {
+  assert.equal(resolveCheckoutEmail("ddmd-9", env), resolveCheckoutEmail("ddmd-9", env));
+});
+test("unset or invalid env fails closed: non-retryable not_configured, no fallback", () => {
+  for (const v of [undefined, "", "  ", "not-an-email", "a@b", "two@@x.com", "sp ace@x.com"]) {
+    assert.throws(() => resolveCheckoutEmail("ddmd-1", { PAYSTACK_DEFAULT_EMAIL: v }), (e: unknown) =>
+      e instanceof PaymentProviderError && e.code === "not_configured" && e.retryable === false, JSON.stringify(v));
   }
 });
-test("a malformed email on the order never reaches Paystack: it falls back too", () => {
-  assert.equal(resolveCheckoutEmail("garbage", {}), "payment@dodumo.com");
+test("addresses over the length limit fail closed", () => {
+  assert.throws(() => resolveCheckoutEmail("x".repeat(80), env), PaymentProviderError);
 });
