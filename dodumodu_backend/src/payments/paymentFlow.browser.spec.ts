@@ -440,14 +440,18 @@ test("DUPLICATE WEBHOOK: delivered twice, applied once", async () => {
   await s.ctx.close();
 });
 
-test("DECLINE then RETRY: failed attempt is recorded, the customer can start a NEW session on the same order and pay", async () => {
+test("DECLINE returns to the SAME order page with the typed details kept; the customer can place the order again and pay", async () => {
   const s = await openSession();
   await fillAndSubmit(s);
   await toCheckout(s);
   await s.page.click("#decline");
-  await s.page.waitForURL("**/thank-you.html**", { timeout: 10_000 });
-  await s.page.waitForFunction(() => /Payment not completed/.test(document.body.innerText), null, { timeout: 15_000 });
-  await s.page.waitForSelector("#retry-payment:not([hidden])");
+  await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
+  assert.ok(!/thank-you/.test(s.page.url()), `a cancel never lands on the thank-you page: ${s.page.url()}`);
+  assert.equal(await s.page.inputValue("[name=customerName]"), "Ada Obi");
+  assert.equal(await s.page.inputValue("[name=phone]"), s.phone);
+  assert.equal(await s.page.inputValue("[name=whatsapp]"), s.phone);
+  assert.equal(await s.page.inputValue("[name=address]"), "12 Allen Avenue, Ikeja");
+  assert.ok(!/Payment not completed/.test(await s.page.innerText("body")));
   const [order] = (await ordersOf(s)).slice(-1);
   assert.equal(order.status, "failed");
   const first = (await attemptsFor(order.id))[0];
@@ -455,19 +459,17 @@ test("DECLINE then RETRY: failed attempt is recorded, the customer can start a N
   const declinedTrail = (await auditFor(order.id)).map((r) => `${r.eventType}:${r.outcome}`);
   assert.ok(declinedTrail.includes("payment_failed:failed"), `a decline is in the trail: ${declinedTrail.join(",")}`);
 
-  await s.page.click("#retry-payment");
+  // The customer may change package/method, so they choose again and place the order once more.
+  await s.page.click("#manual-retry-button");
+  await s.page.selectOption("[name=state]", { index: 1 });
+  await s.page.selectOption("[name=deliveryDate]", "tomorrow");
+  await s.page.check("[name=paymentMethod][value=pay_now]");
+  await s.page.click("button[type=submit]");
   await toCheckout(s);
-  assert.equal(fake.calls.initialize, 2, "a second, separate Paystack session");
-  const all = await attemptsFor(order.id);
-  assert.equal(all.length, 2);
-  assert.notEqual(all[0].reference, all[1].reference, "a retry uses a NEW payment reference, never the failed one");
-  assert.equal((await ordersOf(s)).filter((o) => o.id === order.id).length, 1, "same order, not a second order");
+  assert.equal(fake.calls.initialize, 2, "a second Paystack session");
   await s.page.click("#pay");
   await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
-  const [done] = await db.select().from(orders).where(eq(orders.id, order.id));
-  assert.equal(done.status, "paid");
-  const retried = (await auditFor(order.id)).map((r) => r.eventType);
-  assert.ok(retried.includes("retry_checkout_created"), `the retry is in the trail: ${retried.join(",")}`);
+  assert.equal(await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("skincare_order_draft:")).length), 0, "the draft is cleared once paid");
   await s.ctx.close();
 });
 

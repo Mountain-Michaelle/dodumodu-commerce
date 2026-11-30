@@ -146,3 +146,14 @@ unconfirmed answer), the order is still saved, and the customer STAYS on the ord
 offers Try again (focused, so Enter works). Try again re-sends the same order under the SAME idempotency key, so it can only ever resume
 that order's checkout, never create a second one. A Pay on delivery order is a success and still goes to the thank-you page.
 The modal is the existing retry banner restyled (fixed, centred, dimmed by its own shadow): no new element or script.
+
+## When the customer cancels or Paystack declines
+
+The thank-you page is only for a finished payment (paid, or still being verified). A cancel or decline never ends there.
+
+- After Paystack, the callback verifies. If the result is `failed` (cancelled/abandoned/declined) the thank-you page sends the customer straight back to the order page they came from (`order.page`, same-origin paths only) and the "Try again" modal opens.
+- What was typed (name, phone, WhatsApp, address) is kept. It is saved when Place order is tapped and removed only when the payment is confirmed (or when an order is saved with no payment step). Package, quantity, state, date and payment method are NOT restored; the customer chooses them again, so they can change the package or pick another method.
+- On return the idempotency key is cleared, so the next Place order is a new order. The old order stays `failed` in the audit trail (`payment_failed:failed`).
+- The "same order within the window" shortcut ignores `failed` orders, so an identical order placed again after a cancel is created and paid, not replayed into the failed one.
+- A Paystack error at initialize (order saved, no payment page) uses the same modal on the same page.
+- A callback that is still `pending` after about 16 seconds stays on the thank-you page as "still verifying".

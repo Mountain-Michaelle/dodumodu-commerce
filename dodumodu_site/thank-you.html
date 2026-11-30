@@ -263,12 +263,20 @@
             if (response.ok) {
               var result = await response.json();
               if (result.paymentStatus === "success") {
+                try { localStorage.removeItem("skincare_order_draft:" + order.slug); } catch (_) { /* nothing to clear */ }
                 messageEl.textContent = "Your payment is confirmed. Your order is secured and is being processed.";
                 statusEl.textContent = "Payment successful.";
                 paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
                 return;
               }
               if (result.paymentStatus === "failed") {
+                // Cancelled or declined: this page is for a finished or being-verified payment, so the customer goes back to the SAME order
+                // page, where their details were kept, and can change the package or the way they pay.
+                if (order.page && order.page.charAt(0) === "/" && order.page.charAt(1) !== "/") {
+                  try { sessionStorage.setItem("dmr", "1"); } catch (_) { /* the form is still there */ }
+                  window.location.replace(order.page);
+                  return;
+                }
                 messageEl.textContent = "We could not confirm a successful payment for this order.";
                 statusEl.textContent = "Payment not completed.";
                 paymentNoteEl.textContent = "You can try a new secure payment session. Your order and previous attempt remain recorded.";

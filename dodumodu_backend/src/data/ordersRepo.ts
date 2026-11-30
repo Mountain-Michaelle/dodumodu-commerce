@@ -148,6 +148,8 @@ export const ordersRepo = {
       eq(orders.phone, q.phone),
       sql`lower(${orders.customerName}) = ${q.nameLower}`,
       sql`${orders.deletedAt} IS NULL`,
+      // A payment that failed or was cancelled is not "the same order" to place again: the customer is allowed to try once more.
+      sql`${orders.status} <> 'failed'`,
       sql`${orders.createdAt} >= now() - make_interval(secs => ${q.seconds})`,
     )).orderBy(asc(orders.createdAt)).limit(1);
     return row ?? null;
