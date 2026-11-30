@@ -267,7 +267,10 @@ async function fillAndSubmit(s: Session, opts: { submit?: boolean } = {}) {
   await p.locator("[name=address]").blur();
   await p.selectOption("[name=state]", { index: 1 });
   await p.selectOption("[name=deliveryDate]", "tomorrow");
-  assert.equal(await p.locator("[name=paymentMethod]:checked").getAttribute("value"), "pay_now", "Pay now is the default");
+  // Pay on delivery is off in this environment, so Pay now is the only option and the form picks it; the customer's own pick is the same click.
+  assert.equal(await p.locator("[name=paymentMethod][value=cod]").isDisabled(), true);
+  assert.equal(await p.locator("[name=paymentMethod]:checked").getAttribute("value"), "pay_now", "the only option left is chosen for the customer");
+  await p.check("[name=paymentMethod][value=pay_now]");
   if (opts.submit === false) return;
   s.log.t.click = Date.now();
   await p.click("button[type=submit]");

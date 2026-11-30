@@ -86,7 +86,7 @@ function setField(doc, name, value) {
 function fill(doc) {
   setField(doc, "customerName", "Chioma Adeyemi"); setField(doc, "phone", "08012345678"); setField(doc, "whatsapp", "08012345678");
   setField(doc, "address", "12 Allen Avenue, Ikeja"); setField(doc, "state", "Lagos"); setField(doc, "deliveryDate", "tomorrow");
-  setField(doc, "paymentMethod", "cod");
+  doc.querySelector("input[name='paymentMethod'][value='cod']").click(); // nothing is pre-selected: the customer chooses
 }
 const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
 

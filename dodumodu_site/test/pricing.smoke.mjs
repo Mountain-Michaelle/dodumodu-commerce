@@ -125,6 +125,7 @@ const stateSelect = doc.querySelector("select[name='state']");
 const codRadio = doc.querySelector("input[name='paymentMethod'][value='cod']");
 const payNowRadio = doc.querySelector("input[name='paymentMethod'][value='pay_now']");
 const codHint = doc.getElementById("cod-hint");
+const qtyNote = doc.getElementById("cod-qty-note");
 const codOption = doc.querySelector("[data-pay-option='cod']");
 
 const setQuantity = (n) => {
@@ -151,8 +152,16 @@ setQuantity(5);
 assert.equal(codRadio.disabled, true, "COD is withdrawn at the bulk ceiling");
 assert.equal(codOption.dataset.unavailable, "true");
 assert.equal(payNowRadio.checked, true, "a checked COD radio is moved back to pay now");
-assert.ok(/bulk/i.test(codHint.textContent), `bulk reason is explained: ${codHint.textContent}`);
+assert.ok(/up to 4/.test(qtyNote.textContent) && /pay online/.test(qtyNote.textContent), `bulk reason is explained under the quantity: ${qtyNote.textContent}`);
+assert.equal(qtyNote.dataset.tone, "info", "the notice reuses the message design (info tone), not an error");
+assert.equal(codHint.textContent, "", "the payment hint does not repeat the bulk sentence");
 console.log("PASS: COD withdrawn at quantity 5 and the selection corrected to pay now");
+
+// Back under the ceiling: the notice goes, and a Pay now the FORM picked is withdrawn so the customer chooses again.
+setQuantity(1);
+assert.equal(qtyNote.textContent, "", "the quantity notice clears");
+assert.equal(payNowRadio.checked || codRadio.checked, false, "nothing is pre-selected once both options are open again");
+console.log("PASS: notice clears and the form's own Pay now pick is withdrawn when both options return");
 
 // A state outside the list, back under the ceiling: refused for the state, not
 // the quantity, and the message names the state the customer actually chose.
@@ -173,7 +182,7 @@ console.log("PASS: COD withdrawn for the 'Other' state bucket");
 setState("Enugu");
 assert.equal(codRadio.disabled, false, "COD is offered again in an eligible state");
 assert.equal(codOption.dataset.unavailable, "false");
-assert.ok(/available in your area/.test(codHint.textContent),
+assert.ok(/available for up to/.test(codHint.textContent),
   `the refusal is replaced by the positive hint: ${codHint.textContent}`);
 console.log("PASS: COD re-enabled after switching back to an eligible state");
 

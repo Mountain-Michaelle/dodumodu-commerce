@@ -90,12 +90,12 @@ export function initProductPage({ slug, productId }) {
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
+  const codQtyNote = document.getElementById("cod-qty-note");
   if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
-  // answers, in which case the form stays neutral — the HTML's checked
-  // "Pay now" is already the safe default, and orderService.ts is the only
-  // voice. An empty rule set from the server is NOT null: that is COD being
+  // answers, in which case the form stays neutral — the customer simply
+  // picks a method, and orderService.ts is the only voice. An empty rule set from the server is NOT null: that is COD being
   // switched off, and the option goes grey.
   let paymentRules = null;
 
@@ -282,28 +282,36 @@ export function initProductPage({ slug, productId }) {
    * customer wondering whether they missed a checkbox, and the reason is the
    * thing that converts them to "Pay now".
    */
+  // True while the Pay now choice was made by the form (the only option left), not by the customer.
+  let autoPicked = false;
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
-    const decision = decideCod(chosenState, currentUnits(), paymentRules);
+    // No state chosen yet: only the quantity can rule COD out (the state rule waits for a state).
+    const decision = decideCod(chosenState || (paymentRules?.codStates[0] ?? ""), currentUnits(), paymentRules);
     const unavailable = decision.allowed === false;
+    const pay = form.elements["paymentMethod"];
 
-    for (const input of form.querySelectorAll('input[name="paymentMethod"]')) {
-      if (input.value !== "cod") continue;
-      input.disabled = unavailable;
-      input.closest(".radio-option")?.setAttribute("data-unavailable", unavailable ? "true" : "false");
+    const cod = form.querySelector('input[name="paymentMethod"][value="cod"]');
+    cod.disabled = unavailable;
+    cod.closest(".radio-option").setAttribute("data-unavailable", unavailable);
+
+    // Pay now is the only option left: choose it for the customer (never leave a disabled radio checked). When Pay on delivery
+    // comes back (smaller quantity, another state) a choice the form made is withdrawn so the customer picks again.
+    const was = pay.value;
+    if (unavailable ? was !== "pay_now" : autoPicked && was) {
+      pay.forEach((r) => (r.checked = unavailable && r.value === "pay_now")); // RadioNodeList.value = "" would not uncheck
+      autoPicked = unavailable;
+      if (was) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
     }
 
-    // Never leave a disabled radio checked: that would submit a payment method
-    // the customer can no longer see as chosen.
-    if (unavailable && form.elements["paymentMethod"].value === "cod") {
-      form.elements["paymentMethod"].value = "pay_now";
-    }
+    // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
+    const bulk = unavailable && decision.reason === "bulk";
+    const hint = bulk || !chosenState ? "" : codHint(chosenState, currentUnits(), paymentRules);
+    say(codQtyNote, bulk ? decision.message : "", "info");
+    say(codHintEl, unavailable ? hint : "", "info");
+    if (!unavailable) codHintEl.textContent = hint;
 
-    if (codHintEl) {
-      codHintEl.textContent = chosenState && paymentRules ? codHint(chosenState, currentUnits(), paymentRules) : "";
-    }
-
-    if (paymentField?.dataset.invalid === "true" && !unavailable) setFieldError(paymentField, "");
+    if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
   }
 
   stateSelect?.addEventListener("change", refreshPaymentOptions);
@@ -315,7 +323,11 @@ export function initProductPage({ slug, productId }) {
   // genuine user click fires `change` on a radio: the gate's programmatic
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
-    radio.addEventListener("change", clearIdempotencyKey);
+    radio.addEventListener("change", () => {
+      autoPicked = false;
+      clearIdempotencyKey();
+      if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
+    });
   }
 
   // ---- Validation: take the customer to what needs fixing ------------------------
@@ -420,20 +432,8 @@ export function initProductPage({ slug, productId }) {
       return;
     }
 
-    // Re-run the COD gate at submit time. Only a courtesy — orderService.ts
-    // makes this exact decision again before it prices anything, so a customer
-    // on an old tab that never loaded the rules still gets refused server-side.
-    // `paymentRules` being null means "page-data never answered": stay silent
-    // and let the server be the only voice.
-    if (paymentRules && form.elements["paymentMethod"].value === "cod") {
-      const decision = decideCod(stateSelect?.value || "", currentUnits(), paymentRules);
-      if (!decision.allowed) {
-        setFieldError(paymentField, decision.message);
-        say(statusEl, decision.message, "warning");
-        focusFirstInvalid();
-        return;
-      }
-    }
+    // The COD gate is not re-run here: every quantity, package and state change already ran it (refreshPaymentOptions), which
+    // disables the option and picks Pay now, and orderService.ts decides again before pricing and answers with the same sentence.
 
     // NOT disabled yet: while the human check is still being waited for the button stays live (a second tap is ignored by `busy`).
     // It is disabled only once the order request itself is on its way.

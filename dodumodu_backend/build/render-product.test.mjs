@@ -451,3 +451,16 @@ test('written reviews and WhatsApp screenshots are two sections: screenshots are
   // lazy review photo too
   assert.match(rev, /class="testimonial-image"[^>]*loading="lazy"[^>]*decoding="async"/)
 })
+
+test('state list: only Pay-on-delivery states are offered, plus Other (pay online); no rules keeps the original list', () => {
+  const states = (rules) => {
+    const html = renderProduct({ ...baseSnapshot, paymentRules: rules }, { css: '', jsPath: '/site.js' })
+    const select = html.match(/<select[^>]*name="state"[\s\S]*?<\/select>/)[0]
+    return [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+  }
+  assert.deepEqual(states({ codStates: ['Lagos', 'Ogun <b>'], codBulkThreshold: 6 }), ['Select your state', 'Lagos', 'Ogun &lt;b&gt;', 'Other (pay online)'])
+  assert.deepEqual(states({}), ['Select your state', 'Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo', 'Other'])
+  assert.deepEqual(states({ codStates: [], codBulkThreshold: 0 }), ['Select your state', 'Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo', 'Other'])
+  const html = renderProduct({ ...baseSnapshot, paymentRules: {} }, { css: '', jsPath: '/site.js' })
+  assert.ok(!/name="paymentMethod"[^>]*checked/.test(html), 'no payment method is pre-selected')
+})

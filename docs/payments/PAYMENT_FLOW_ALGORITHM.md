@@ -127,3 +127,14 @@ the checkout URL, the `checkout_created` audit row, status history, notification
 simulated 20 ms per database call (a model, not a Neon measurement): about 243 ms before, about 99 ms after, fake Paystack included.
 Each remaining step is a database round trip, so the real time is (about 5 round trips x Neon latency) + Paystack's own time.
 
+
+## Choosing how to pay (Pay now / Pay on delivery)
+
+Nothing is pre-selected: the customer chooses, and submitting without a choice says "Please choose how you'd like to pay".
+Pay on delivery is offered only when BOTH hold: the state is one of the Pay-on-delivery states, and the order has no more than the
+admin limit of items (Settings -> "Most items that can pay on delivery"; 5 means 1-5 items pay on delivery, 6 or more pay now; stored as the
+first quantity that must pay now, so 6). If either fails, Pay on delivery is greyed out (even if it was selected), Pay now is chosen for
+the customer, and a friendly note says why: under the quantity for a big order, under the payment options for a state. If the customer
+goes back to a quantity or state that allows both, a Pay now the form picked is withdrawn and they choose again.
+The State list shows only the Pay-on-delivery states plus "Other (pay online)", built into the page at publish time (no script).
+The server applies the same rule before pricing (`codPolicyService`), so a stale tab or forged request is refused with the same sentence.

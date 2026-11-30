@@ -109,7 +109,7 @@ function fillForm(doc, quantity) {
   setField(doc, "address", "12 Allen Avenue, Ikeja");
   setField(doc, "state", "Lagos");
   setField(doc, "deliveryDate", "tomorrow");
-  setField(doc, "paymentMethod", "cod");
+  doc.querySelector("input[name='paymentMethod'][value='cod']").click(); // nothing is pre-selected: the customer chooses
   if (quantity) setField(doc, "quantity", String(quantity));
 }
 

@@ -51,12 +51,15 @@ function inlineStyleHashes() {
 const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Same page with Pay on Delivery offered in Lagos (the default snapshot publishes no COD states, i.e. COD off).
 const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// Pay on delivery for 1-5 items in Lagos only; 6 or more (or any other state) pays online.
+const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
+    if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
+    else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
@@ -385,5 +388,50 @@ test("reload with a saved draft: the check starts by itself (no phone or address
   // untouched since the reload: Cloudflare's script was requested and the widget drawn (staged: it runs once the rest of the form is chosen)
   await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 8000 });
   assert.equal(log.posts.length, 0);
+  await ctx.close();
+});
+
+test("Payment choice: nothing is pre-selected, only Pay-on-delivery states are listed (plus Other), and a missing choice is asked for kindly", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-cod6" });
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').count(), 0, "the customer chooses how to pay");
+  assert.deepEqual(await page.$$eval("[name=state] option", (o) => o.map((x) => x.textContent)), ["Select your state", "Lagos", "Other (pay online)"]);
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=whatsapp]", "08012345678");
+  await page.fill("[name=address]", "12 Allen Avenue, Ikeja"); await page.selectOption("[name=state]", "Lagos");
+  await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => document.querySelector('[data-field="paymentMethod"]')?.dataset.invalid === "true");
+  assert.equal(await page.locator('[data-field="paymentMethod"] .field-error').textContent(), "Please choose how you'd like to pay");
+  assert.equal(log.posts.length, 0, "nothing is sent until a method is chosen");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  assert.equal(await page.locator('[data-field="paymentMethod"]').getAttribute("data-invalid"), "false", "choosing clears the message");
+  await ctx.close();
+});
+
+test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') leave only Pay now, with a friendly note where the customer acts", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod6" });
+  const cod = page.locator('[name="paymentMethod"][value="cod"]');
+  const note = page.locator("#cod-qty-note");
+  await page.selectOption("[name=state]", "Lagos");
+  const qty = page.locator("[name=quantity]");
+  assert.ok(await qty.count() > 0, "the page has a quantity input");
+  for (const n of [1, 5]) {
+    await qty.fill(String(n)); await qty.dispatchEvent("input");
+    assert.equal(await cod.isDisabled(), false, `${n} item(s): Pay on delivery is offered`);
+    assert.equal(await page.locator('[name="paymentMethod"]:checked').count(), 0, `${n} item(s): the customer still chooses`);
+    assert.equal(await note.textContent(), "");
+  }
+  await cod.check();
+  await qty.fill("6"); await qty.dispatchEvent("input");
+  assert.equal(await cod.isDisabled(), true, "6 items: Pay on delivery is switched off even though it was selected");
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now", "and Pay now is the one option");
+  const text = await note.textContent();
+  assert.ok(/up to 5/.test(text) && /pay online/i.test(text), `friendly note: ${text}`);
+  assert.equal(await note.getAttribute("data-tone"), "info", "uses the existing message design, as information, not an error");
+  await qty.fill("5"); await qty.dispatchEvent("input");
+  assert.equal(await cod.isDisabled(), false, "back to 5: offered again");
+  assert.equal(await note.textContent(), "");
+  await page.selectOption("[name=state]", "Other");
+  assert.equal(await cod.isDisabled(), true, "'Other' pays online");
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now");
   await ctx.close();
 });

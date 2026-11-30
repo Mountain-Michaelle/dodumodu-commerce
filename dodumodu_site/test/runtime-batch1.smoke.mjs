@@ -200,7 +200,7 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
 // 3b. the optional check cannot even request its script: the order is unaffected (one tokenless request, nothing thrown into the submit)
 {
   const t = await boot({ mutate(w, d) { d.getElementById("cf-turnstile").dataset.sitekey = "0xKEY"; } });
-  const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
+  const set = (n, v) => { if (n === "paymentMethod") t.doc.querySelector(`input[name='paymentMethod'][value='${v}']`).checked = true; else t.doc.querySelector(`[name='${n}']`).value = v; };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
   t.doc.head.appendChild = () => { throw new Error("script boom"); };
@@ -363,7 +363,7 @@ async function withCheck(opts = {}) {
 // 4b4. nothing started the check (no phone change): Place order starts it itself, and a token that comes in time is sent
 {
   const t = await withCheck();
-  const set = (n, v) => { t.doc.querySelector(`[name='${n}']`).value = v; };
+  const set = (n, v) => { if (n === "paymentMethod") t.doc.querySelector(`input[name='paymentMethod'][value='${v}']`).checked = true; else t.doc.querySelector(`[name='${n}']`).value = v; };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
   assert.equal(t.window.__cfgs.length, 0);
