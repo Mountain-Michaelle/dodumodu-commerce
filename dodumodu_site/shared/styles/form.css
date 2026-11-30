@@ -108,6 +108,8 @@
   background: #fff6f5;
 }
 
+.field[data-invalid="true"] .radio-option { border-color: var(--color-error); background: #fff6f5; }
+
 .field[data-invalid="true"] label,
 .field[data-invalid="true"] legend { color: #991b1b; }
 
@@ -202,14 +204,14 @@
   display: none;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  font-size: 0.85rem;
+  padding: 16px;
+  font-size: 0.9rem;
 }
 
-.retry-banner[data-visible="true"] { display: flex; }
-
-@media (min-width: 480px) {
-  .retry-banner { flex-direction: row; align-items: center; }
+/* A light modal with no extra element: fixed and centred, the page dimmed by the box-shadow, solid so the form behind never shows through. */
+.retry-banner[data-visible="true"] {
+  display: flex; position: fixed; z-index: 60; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 88%; max-width: 360px; background: #fffbeb; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
 }
 
 .manual-retry-button {

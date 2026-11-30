@@ -256,7 +256,8 @@ body { overflow-anchor: none; }
 @media (max-width: 400px) { .cf-turnstile[data-ready] { margin-inline: -12px; max-width: none; display: flex; justify-content: center; } }
 
 /* ---- Payment method hint (COD availability, driven by codRules.js) ---- */
-.cod-hint { font-size: 0.78rem; color: #1e3a8a; line-height: 1.4; min-height: 1em; }
+.cod-hint { font-size: 0.78rem; color: #1e3a8a; line-height: 1.4; }
+.cod-hint:empty { display: none; }
 .radio-option[data-unavailable="true"] {
   opacity: 0.55;
   cursor: not-allowed;

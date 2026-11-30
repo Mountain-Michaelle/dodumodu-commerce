@@ -5,7 +5,7 @@ import {
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { bundleQuantity, computePackageBreakdown, computePriceBreakdown } from "./pricing.js";
-import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
+import { parsePaymentRules, decideCod } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
 import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
@@ -306,10 +306,8 @@ export function initProductPage({ slug, productId }) {
 
     // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
     const bulk = unavailable && decision.reason === "bulk";
-    const hint = bulk || !chosenState ? "" : codHint(chosenState, currentUnits(), paymentRules);
     say(codQtyNote, bulk ? decision.message : "", "info");
-    say(codHintEl, unavailable ? hint : "", "info");
-    if (!unavailable) codHintEl.textContent = hint;
+    say(codHintEl, !bulk && unavailable && chosenState ? decision.message : "", "info");
 
     if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
   }
@@ -582,6 +580,13 @@ export function initProductPage({ slug, productId }) {
         }
         continue;
       }
+      // A Pay now order that is saved but has no payment page yet: the thank-you page is for a finished (or being-verified) payment,
+      // so the customer stays here. Same key kept: Try again can only ever be the SAME order, and the server resumes its checkout.
+      if (result.paymentMethod === "pay_now" && !result.checkoutUrl) {
+        getOrCreateIdempotencyKey(idempotencyKey);
+        say(ui.statusEl, "");
+        return offerRetry(ui);
+      }
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
       try {
@@ -601,9 +606,15 @@ export function initProductPage({ slug, productId }) {
     // Out of automatic tries. The order may or may not have reached the server (the reply could be what was lost), which is why
     // the same key is kept: sending it again can only ever be the SAME order. The customer's input stays exactly as it is.
     say(ui.statusEl, lastErr?.status ? "Our service is busy right now." : "We could not reach the server.", "warning");
+    offerRetry(ui);
+  }
+
+  /** The "try again" modal: shown over the form, focused so Enter works, and the submit button is free again. */
+  function offerRetry(ui) {
     ui.retryBanner.dataset.visible = "true";
     ui.submitButton.disabled = false;
     ui.submitButton.dataset.loading = "false";
+    manualRetryButton.focus();
   }
 
   optional("page-data", startPageData);

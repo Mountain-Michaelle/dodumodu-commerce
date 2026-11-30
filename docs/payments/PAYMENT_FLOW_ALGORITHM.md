@@ -138,3 +138,11 @@ the customer, and a friendly note says why: under the quantity for a big order, 
 goes back to a quantity or state that allows both, a Pay now the form picked is withdrawn and they choose again.
 The State list shows only the Pay-on-delivery states plus "Other (pay online)", built into the page at publish time (no script).
 The server applies the same rule before pricing (`codPolicyService`), so a stale tab or forged request is refused with the same sentence.
+
+## When a Pay now order is saved but has no payment page yet
+
+The thank-you page is for a finished payment or one being verified. If Paystack could not give a checkout page (down, slow, or an
+unconfirmed answer), the order is still saved, and the customer STAYS on the order page: a small modal says it did not go through and
+offers Try again (focused, so Enter works). Try again re-sends the same order under the SAME idempotency key, so it can only ever resume
+that order's checkout, never create a second one. A Pay on delivery order is a success and still goes to the thank-you page.
+The modal is the existing retry banner restyled (fixed, centred, dimmed by its own shadow): no new element or script.

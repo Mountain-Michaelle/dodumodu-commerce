@@ -490,7 +490,11 @@ test("PAYSTACK DOWN (HTTP 500): the order is SAVED, the customer lands on the st
   const s = await openSession();
   fake.initMode = "http500";
   await fillAndSubmit(s);
-  await s.page.waitForURL("**/thank-you.html**", { timeout: 12_000 }); // accepted order, no checkout: the status page takes over
+  // Saved order, no payment page yet: the customer STAYS on the order page (the thank-you page is for a finished or being-verified payment)
+  // and gets a modal with Try again.
+  await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 12_000 });
+  assert.ok(!s.page.url().includes("thank-you"), "not sent to the thank-you page");
+  assert.equal(await s.page.evaluate(() => document.activeElement?.id), "manual-retry-button", "focus is on Try again");
   const rows = await ordersOf(s);
   assert.equal(rows.length, 1, "the order is stored even though payment init failed");
   assert.notEqual(rows[0].status, "paid");
@@ -499,10 +503,9 @@ test("PAYSTACK DOWN (HTTP 500): the order is SAVED, the customer lands on the st
   assert.equal(att.status, "unknown", "an ambiguous provider error is neither success nor failure");
   assert.equal(att.checkoutUrl, null);
 
-  // Paystack recovers. The status page offers the way forward (no dead end), and it resumes the SAME order.
+  // Paystack recovers. Try again sends the SAME idempotency key from the same page and resumes the SAME order.
   fake.initMode = "ok";
-  await s.page.waitForSelector("#retry-payment:not([hidden])", { timeout: 25_000 });
-  await s.page.click("#retry-payment");
+  await s.page.click("#manual-retry-button");
   await toCheckout(s, 12_000);
   assert.equal((await ordersOf(s)).length, 1, "still ONE order");
   const all = await attemptsFor(rows[0].id);
@@ -519,7 +522,7 @@ test("NEVER-CREATED SESSION + customer left: reconciliation closes the attempt a
   const s = await openSession();
   fake.initMode = "http500";
   await fillAndSubmit(s);
-  await s.page.waitForURL("**/thank-you.html**", { timeout: 12_000 });
+  await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 12_000 });
   const [order] = await ordersOf(s);
   await db.execute(sql`UPDATE orders SET created_at = now() - interval '30 minutes' WHERE id = ${order.id}`);
   const { paymentService } = await import("../services/paymentService");
