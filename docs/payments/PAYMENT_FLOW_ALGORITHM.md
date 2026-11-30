@@ -117,3 +117,13 @@ Measured by counting database round trips (each is one Neon HTTP request) for on
 Not done, and why: opening the connection to `checkout.paystack.com` while the order request is in flight would likely save one to three
 network round trips on a slow phone, but it costs about 45 bytes of gzipped JS and the JS budget has none to spare; the budget was not
 raised. It is a decision for the owner (see the report).
+
+## Speed of the Pay Now answer (what is on the critical path)
+
+The customer's answer waits for: the guard's reads (idempotency, same-order, spam flag, active block, and the product, all in flight
+together) -> the spam-hold decision with the discount-tier read -> the order insert -> ONE statement that inserts the payment attempt
+already `initializing` (reserve + claim) -> the Paystack call. Everything else runs after the response: the pending write that records
+the checkout URL, the `checkout_created` audit row, status history, notifications, abuse counters and risk evaluation. Measured with a
+simulated 20 ms per database call (a model, not a Neon measurement): about 243 ms before, about 99 ms after, fake Paystack included.
+Each remaining step is a database round trip, so the real time is (about 5 round trips x Neon latency) + Paystack's own time.
+

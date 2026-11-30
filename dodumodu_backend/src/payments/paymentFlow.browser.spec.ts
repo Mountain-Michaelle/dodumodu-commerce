@@ -610,18 +610,19 @@ test("SECRETS: the fake secret key never reaches the browser, pages or responses
 // latency shows where the time goes; the simulated numbers are a model, not a measurement of Neon.
 const pgMod = require("pg") as typeof import("pg");
 const origQuery = pgMod.Pool.prototype.query;
-const dbMeter = { count: 0, delayMs: 0, statements: [] as string[] };
+const dbMeter = { count: 0, delayMs: 0, statements: [] as string[], t0: 0 };
 (pgMod.Pool.prototype as { query: unknown }).query = function (this: unknown, ...args: unknown[]) {
   dbMeter.count += 1;
   const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string })?.text ?? "";
-  dbMeter.statements.push(text.replace(/\s+/g, " ").slice(0, 70));
+  const at = Math.round(performance.now() - dbMeter.t0);
+  dbMeter.statements.push(`@${at}ms ` + text.replace(/\s+/g, " ").slice(0, 70));
   const run = () => (origQuery as (...a: unknown[]) => unknown).apply(this, args);
   return dbMeter.delayMs ? new Promise((res, rej) => setTimeout(() => { try { Promise.resolve(run()).then(res, rej); } catch (e) { rej(e); } }, dbMeter.delayMs)) : run();
 } as never;
 async function timedOrder(delayMs: number) {
   fake.reset(); dbMeter.count = 0; dbMeter.statements = []; dbMeter.delayMs = delayMs;
   const body = { idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Ada Obi", phone: `0802${String(2000000 + (++sessionSeq)).padStart(7, "0")}`, whatsapp: "08012345678", address: "12 Allen Avenue, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" };
-  const t0 = performance.now();
+  const t0 = performance.now(); dbMeter.t0 = t0;
   const res = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
   const ms = Math.round(performance.now() - t0);
   const out = await res.json() as { checkoutUrl?: string };
@@ -635,7 +636,7 @@ async function timedOrder(delayMs: number) {
 test("TIMING REPORT: database round trips and time to the hosted checkout (pay_now create-order)", async () => {
   await timedOrder(0); // warm-up
   const base = await timedOrder(0);
-  const sim = await timedOrder(20);
+  const sim = await timedOrder(20); if (process.env.SHOW_QUERIES) console.log(sim.before.map((q, i) => `  sim ${i + 1}. ${q}`).join("\n"));
   console.log(`  [timing] create-order -> checkoutUrl: ${base.atResponse} DB round trips before the answer (${base.queries} in total incl. background), ${base.ms} ms on local Postgres; with a SIMULATED 20 ms per round trip: ${sim.ms} ms (model, not a Neon measurement)`);
   if (process.env.SHOW_QUERIES) console.log(base.before.map((q, i) => `    ${i + 1}. ${q}`).join("\n"));
   assert.ok(base.atResponse <= MAX_CREATE_ORDER_QUERIES, `create-order used ${base.atResponse} DB round trips before answering (budget ${MAX_CREATE_ORDER_QUERIES})`);

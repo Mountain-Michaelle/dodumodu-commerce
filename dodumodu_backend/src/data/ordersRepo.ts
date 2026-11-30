@@ -268,6 +268,8 @@ export const ordersRepo = {
       amountKobo: number;
       currency: string;
       retry: boolean;
+      /** false: only reserve; the caller claims the row itself and does not need it read back (one round trip fewer). */
+      readBack?: boolean;
     },
   ) {
     // The function locks the order row and serializes attempt creation against
@@ -277,6 +279,7 @@ export const ordersRepo = {
       ${input.orderId}, ${input.provider}, ${input.reference}, ${input.idempotencyKey},
       ${input.amountKobo}, ${input.currency}, ${input.retry}
     )`);
+    if (input.readBack === false) return undefined;
     const [attempt] = await db.select().from(paymentAttempts)
       .where(eq(paymentAttempts.orderId, input.orderId))
       .orderBy(desc(paymentAttempts.id)).limit(1);
