@@ -142,8 +142,8 @@ setQuantity(4);
 setState("Lagos");
 assert.equal(codRadio.disabled, false, "COD is offered in Lagos under the ceiling");
 assert.equal(codOption.dataset.unavailable, "false");
-assert.ok(codHint.textContent.includes("4"), `hint names the ceiling: ${codHint.textContent}`);
-console.log("PASS: COD offered in Lagos at quantity 4, hint names the ceiling");
+assert.equal(codHint.textContent, "", "no 'available for up to N items' sentence when it is offered");
+console.log("PASS: COD offered in Lagos at quantity 4, with no hint sentence");
 
 // Same state, at the ceiling: the customer picked COD, so it must be moved off
 // it rather than left as a checked-but-disabled radio that submits itself.
@@ -182,8 +182,7 @@ console.log("PASS: COD withdrawn for the 'Other' state bucket");
 setState("Enugu");
 assert.equal(codRadio.disabled, false, "COD is offered again in an eligible state");
 assert.equal(codOption.dataset.unavailable, "false");
-assert.ok(/available for up to/.test(codHint.textContent),
-  `the refusal is replaced by the positive hint: ${codHint.textContent}`);
+assert.equal(codHint.textContent, "", "the refusal is cleared and no positive sentence replaces it");
 console.log("PASS: COD re-enabled after switching back to an eligible state");
 
 /* ---- Delivery dates: "Today" must not survive the 15:00 WAT cutoff ---------

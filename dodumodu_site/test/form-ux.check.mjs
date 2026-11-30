@@ -442,8 +442,8 @@ ok("COD: a threshold of 0 (missing rules row) closes COD everywhere",
 ok("COD: a garbage payload degrades to closed, never wide open",
   parsePaymentRules({ codStates: "Lagos", codBulkThreshold: "abc" }).codBulkThreshold === 0
   && parsePaymentRules(undefined) === null);
-ok("COD: the hint never quotes a different ceiling than the refusal",
-  codHint("Lagos", 1, RULES).includes("5") && decideCod("Lagos", 9, RULES).message.includes("up to 5"));
+ok("COD: an offer needs no hint sentence; a refusal names the ceiling",
+  codHint("Lagos", 1, RULES) === "" && decideCod("Lagos", 9, RULES).message.includes("up to 5") && codHint("Lagos", 9, RULES).includes("up to 5"));
 ok("COD: the state refusal names the state the customer actually picked",
   decideCod("Kano", 1, RULES).message.includes("Kano"));
 

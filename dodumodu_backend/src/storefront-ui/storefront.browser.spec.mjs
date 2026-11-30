@@ -355,8 +355,10 @@ test("message tones look different from each other, empty messages take no space
   const empty = await page.evaluate(() => { const el = document.querySelector(".form-status"); el.textContent = ""; el.removeAttribute("data-tone"); return { h: el.getBoundingClientRect().height, bg: getComputedStyle(el).backgroundColor }; });
   assert.equal(empty.h, 0, "an empty message occupies no space");
   assert.equal(empty.bg, "rgba(0, 0, 0, 0)");
-  const retry = await page.evaluate(() => { const b = document.getElementById("retry-banner"); b.dataset.visible = "true"; return getComputedStyle(b).backgroundColor; });
-  assert.equal(retry, looks.warning.bg, "the retry banner shares the warning look");
+  const retry = await page.evaluate(() => { const b = document.getElementById("retry-banner"); b.dataset.visible = "true"; const c = getComputedStyle(b); return { color: c.color, border: c.borderTopColor, bg: c.backgroundColor }; });
+  assert.equal(retry.color, looks.warning.color, "the retry modal shares the warning text colour");
+  assert.equal(retry.border, looks.warning.border, "and its border");
+  assert.equal(retry.bg, "rgb(255, 251, 235)", "but is solid, so the form behind it never shows through");
   await ctx.close();
 });
 
@@ -433,5 +435,54 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') l
   await page.selectOption("[name=state]", "Other");
   assert.equal(await cod.isDisabled(), true, "'Other' pays online");
   assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now");
+  await ctx.close();
+});
+
+test("Pay now saved but no payment page: the customer stays on the order page, sees a modal, and Try again re-sends the SAME key and opens the payment page", async () => {
+  const keys = [];
+  const { ctx, page, log } = await open({ tweak: (p) => p.route("**/create-order", (rt) => {
+    const b = JSON.parse(rt.request().postData()); keys.push(b.idempotencyKey);
+    const saved = { orderId: 1, reference: "R1", paymentMethod: "pay_now", status: "awaiting_payment", amount: 1500000 };
+    rt.fulfill({ contentType: "application/json", body: JSON.stringify(keys.length === 1 ? saved : { ...saved, checkoutUrl: "https://checkout.paystack.com/mock-session" }) });
+  }) });
+  await fillForm(page);
+  await page.click("button[type=submit]");
+  await page.waitForSelector("#retry-banner[data-visible=true]");
+  assert.ok(!page.url().includes("thank-you"), "not sent to the thank-you page");
+  const box = await page.locator("#retry-banner").boundingBox();
+  const vp = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height, `the modal sits inside the screen ${JSON.stringify(box)}`);
+  assert.equal(await page.locator("#retry-banner").evaluate((e) => getComputedStyle(e).position), "fixed");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "manual-retry-button", "Try again is focused (Enter works)");
+  assert.equal(await page.locator("#retry-banner").getAttribute("role"), "alertdialog");
+  assert.equal(await page.locator("button[type=submit]").isDisabled(), false);
+  await page.click("#manual-retry-button");
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 4000 });
+  assert.equal(keys.length, 2); assert.equal(keys[0], keys[1], "the same idempotency key: it can only ever be the same order");
+  await ctx.close();
+});
+
+test("a Pay on delivery order is a success: it still goes to the thank-you page", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod", orderBody: { orderId: 1, reference: "R1", paymentMethod: "cod", status: "confirmed_cod", amount: 1500000 } });
+  await fillForm(page);
+  await page.selectOption("[name=state]", "Lagos");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await ctx.close();
+});
+
+test("an unchosen payment method shows its message like the other fields: red option borders, the message right under them, no empty gap", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod6" });
+  await page.click("button[type=submit]");
+  const f = page.locator('[data-field="paymentMethod"]');
+  await f.scrollIntoViewIfNeeded();
+  assert.equal(await f.getAttribute("data-invalid"), "true");
+  const radioBorder = await page.locator(".radio-option").first().evaluate((e) => getComputedStyle(e).borderColor);
+  const nameBorder = await page.locator('[name="customerName"]').evaluate((e) => getComputedStyle(e).borderColor);
+  assert.equal(radioBorder, nameBorder, "the options are marked in the same red as an invalid input");
+  const gap = await page.evaluate(() => { const r = document.querySelector('[data-field="paymentMethod"] .radio-group').getBoundingClientRect(); const m = document.querySelector('[data-field="paymentMethod"] .field-error').getBoundingClientRect(); return m.top - r.bottom; });
+  assert.ok(gap < 30, `the message sits right under the options (gap ${gap}px)`);
+  assert.ok((await f.locator(".field-error").boundingBox()).height > 0 && (await f.locator(".field-error").textContent()).length > 0);
   await ctx.close();
 });

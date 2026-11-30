@@ -82,9 +82,5 @@ export function decideCod(state, quantity, rules) {
 export function codHint(state, quantity, rules) {
   if (!rules) return "";
   const decision = decideCod(state, quantity, rules);
-  if (decision.allowed) {
-    const covered = rules.codBulkThreshold - 1;
-    return `Pay on delivery is available for up to ${covered} ${covered === 1 ? "item" : "items"}.`;
-  }
-  return decision.message;
+  return decision.allowed ? "" : decision.message; // only a refusal is worth saying; an offer needs no sentence
 }
