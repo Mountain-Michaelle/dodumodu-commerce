@@ -154,6 +154,8 @@ export const orderService = {
        * (admin console, scripts, tests), or with ASSIGNMENT_MODE_ENABLED on: everything runs inline exactly as before.
        */
       defer?: (work: () => Promise<void>) => void;
+      /** The discount-tier read, started earlier by the route while other reads were in flight (null: it found none or failed; read it here). */
+      tiersRead?: Promise<Awaited<ReturnType<typeof discountTiersRepo.findActive>> | null>;
     } = {},
   ): Promise<{ order: OrderRow; checkoutUrl?: string }> {
     // Fast path for an obvious retry. This is an optimization, NOT the protection —
@@ -199,7 +201,7 @@ export const orderService = {
     const [rules, tiers] = await Promise.all([
       input.paymentMethod === "cod" ? paymentRulesRepo.get(db) : null,
       // A package carries its own discount, so only a product WITHOUT packages needs the tier table (its own tiers, or the global ones).
-      selection.lines ? [] : discountTiersRepo.findActive(db, product.id),
+      selection.lines ? [] : ((options.tiersRead ? options.tiersRead : Promise.resolve(null)).then((t) => t ?? discountTiersRepo.findActive(db, product.id))),
     ]);
     if (input.paymentMethod === "cod" && rules) {
       const decision = codPolicyService.decideCod(input.state, selection.units, rules);
@@ -345,7 +347,11 @@ export const orderService = {
     else await bookkeeping();
     if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
       try {
-        checkoutUrl = await paymentService.createCheckout(db, env, order, { fresh: true });
+        checkoutUrl = await paymentService.createCheckout(db, env, order, {
+          fresh: true,
+          // The audit row is not part of the answer; on the public route it follows the response.
+          defer: options.defer ? (work) => options.defer!(async () => { await work(); }) : undefined,
+        });
       } catch (error) {
         logError("payment_checkout_failed", error, { reference: order.reference });
         throw new PaymentUnavailableError("Your order is saved, but payment could not be initialized. Please retry shortly.");

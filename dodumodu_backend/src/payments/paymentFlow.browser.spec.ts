@@ -200,7 +200,7 @@ before(async () => {
 
   Object.assign(env, {
     DATABASE_URL: process.env.DATABASE_URL!, ENVIRONMENT: "sandbox", MAX_ORDER_QUANTITY: "10", SITE_URL: siteBase, ALLOWED_ORIGINS: siteBase,
-    PAYMENT_DEFAULT_PROVIDER: "paystack", PAYMENT_ENABLED_PROVIDERS: "paystack", PAYSTACK_SECRET_KEY: FAKE_SECRET_KEY,
+    PAYMENT_DEFAULT_PROVIDER: "paystack", PAYMENT_ENABLED_PROVIDERS: "paystack", PAYSTACK_SECRET_KEY: FAKE_SECRET_KEY, PAYSTACK_DEFAULT_EMAIL: "payment@dodumo.com",
     RATE_LIMIT_KV: memoryKv(), PAYSTACK_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET, PAYSTACK_EXPECTED_DOMAIN: "test", PAYSTACK_CALLBACK_URL: `${siteBase}/paystack/callback`,
   });
   browser = await chromium.launch();
@@ -558,24 +558,35 @@ test("LOST ANSWER: Paystack created the session but the response was lost -> no 
   await s.ctx.close();
 });
 
-test("NO EMAIL FIELD: the form asks for none; Paystack gets PAYSTACK_DEFAULT_EMAIL, or payment@dodumo.com when it is unset or invalid", async () => {
+test("NO EMAIL FIELD: the form asks for none; Paystack gets <env local>+<order reference>@<env domain>, and a missing/invalid env falls back to payment@dodumo.com, never failing the payment", async () => {
   const keep = env.PAYSTACK_DEFAULT_EMAIL;
   try {
-    for (const [configured, expected] of [[undefined, "payment@dodumo.com"], ["pay@shop.example", "pay@shop.example"], ["not-an-email", "payment@dodumo.com"], ["  Pay@Shop.Example ", "pay@shop.example"]] as const) {
+    for (const [configured, local, domain] of [["payment@dodumo.com", "payment", "dodumo.com"], ["  Pay+old@Shop.Example ", "pay", "shop.example"]] as const) {
       env.PAYSTACK_DEFAULT_EMAIL = configured;
+      fake.reset();
       const s = await openSession();
       await fillAndSubmit(s);
       await toCheckout(s);
-      assert.equal(fake.initBodies[0].email, expected, `configured ${JSON.stringify(configured)} -> Paystack receives ${expected}`);
       const [order] = await ordersOf(s);
-      assert.equal(order.customerEmail, null, "no email is stored on the order: the shared address is for Paystack only");
+      assert.equal(fake.initBodies[0].email, `${local}+${order.reference.toLowerCase()}@${domain}`, `configured ${JSON.stringify(configured)}`);
+      assert.equal(order.customerEmail, null, "no email is stored on the order: the address is for Paystack only");
       assert.equal(order.status, "awaiting_payment");
-      if (configured === undefined) {
-        // "Try payment again" is proven by reference + the phone on the order. A wrong phone, or a reference alone, is refused.
+      if (configured === "payment@dodumo.com") {
         const retry = (body: unknown) => fetch(`${siteBase}/paystack/retry`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
         assert.equal((await retry({ reference: order.reference, phone: "08099999999" })).status, 404, "someone else's phone does not open the order");
         assert.equal((await retry({ reference: order.reference })).status, 400, "the reference alone is not enough");
       }
+      await s.ctx.close();
+    }
+    // Unset or invalid setting never blocks a payment: the built-in base is used.
+    for (const bad of [undefined, "not-an-email"]) {
+      env.PAYSTACK_DEFAULT_EMAIL = bad;
+      fake.reset();
+      const s = await openSession();
+      await fillAndSubmit(s);
+      await toCheckout(s);
+      const [order] = await ordersOf(s);
+      assert.equal(fake.initBodies[0].email, `payment+${order.reference.toLowerCase()}@dodumo.com`, `env ${JSON.stringify(bad)}`);
       await s.ctx.close();
     }
   } finally { env.PAYSTACK_DEFAULT_EMAIL = keep; }
@@ -599,18 +610,19 @@ test("SECRETS: the fake secret key never reaches the browser, pages or responses
 // latency shows where the time goes; the simulated numbers are a model, not a measurement of Neon.
 const pgMod = require("pg") as typeof import("pg");
 const origQuery = pgMod.Pool.prototype.query;
-const dbMeter = { count: 0, delayMs: 0, statements: [] as string[] };
+const dbMeter = { count: 0, delayMs: 0, statements: [] as string[], t0: 0 };
 (pgMod.Pool.prototype as { query: unknown }).query = function (this: unknown, ...args: unknown[]) {
   dbMeter.count += 1;
   const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string })?.text ?? "";
-  dbMeter.statements.push(text.replace(/\s+/g, " ").slice(0, 70));
+  const at = Math.round(performance.now() - dbMeter.t0);
+  dbMeter.statements.push(`@${at}ms ` + text.replace(/\s+/g, " ").slice(0, 70));
   const run = () => (origQuery as (...a: unknown[]) => unknown).apply(this, args);
   return dbMeter.delayMs ? new Promise((res, rej) => setTimeout(() => { try { Promise.resolve(run()).then(res, rej); } catch (e) { rej(e); } }, dbMeter.delayMs)) : run();
 } as never;
 async function timedOrder(delayMs: number) {
   fake.reset(); dbMeter.count = 0; dbMeter.statements = []; dbMeter.delayMs = delayMs;
   const body = { idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Ada Obi", phone: `0802${String(2000000 + (++sessionSeq)).padStart(7, "0")}`, whatsapp: "08012345678", address: "12 Allen Avenue, Ikeja", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" };
-  const t0 = performance.now();
+  const t0 = performance.now(); dbMeter.t0 = t0;
   const res = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify(body) });
   const ms = Math.round(performance.now() - t0);
   const out = await res.json() as { checkoutUrl?: string };
@@ -624,7 +636,7 @@ async function timedOrder(delayMs: number) {
 test("TIMING REPORT: database round trips and time to the hosted checkout (pay_now create-order)", async () => {
   await timedOrder(0); // warm-up
   const base = await timedOrder(0);
-  const sim = await timedOrder(20);
+  const sim = await timedOrder(20); if (process.env.SHOW_QUERIES) console.log(sim.before.map((q, i) => `  sim ${i + 1}. ${q}`).join("\n"));
   console.log(`  [timing] create-order -> checkoutUrl: ${base.atResponse} DB round trips before the answer (${base.queries} in total incl. background), ${base.ms} ms on local Postgres; with a SIMULATED 20 ms per round trip: ${sim.ms} ms (model, not a Neon measurement)`);
   if (process.env.SHOW_QUERIES) console.log(base.before.map((q, i) => `    ${i + 1}. ${q}`).join("\n"));
   assert.ok(base.atResponse <= MAX_CREATE_ORDER_QUERIES, `create-order used ${base.atResponse} DB round trips before answering (budget ${MAX_CREATE_ORDER_QUERIES})`);

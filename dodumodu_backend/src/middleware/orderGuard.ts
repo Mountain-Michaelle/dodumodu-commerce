@@ -3,6 +3,7 @@ import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
+import { productsRepo } from "../data/productsRepo";
 import { evaluate, recordOutcome } from "../abuse/guardService";
 import { admit } from "../abuse/admission";
 import * as spamRepo from "../abuse/spamRepo";
@@ -43,6 +44,8 @@ function readIp(c: Context<{ Bindings: Env; Variables: Vars }>): string | null {
 export type OrderGuardVars = {
   parsedBody: unknown;
   prefetchedOrder?: OrderRow | null;
+  /** The product read started by the guard (null when it found none or failed). The route uses it only if the id matches. */
+  productPrefetch?: Promise<Awaited<ReturnType<typeof productsRepo.findById>> | null>;
   /** True when the guard looked the idempotency key up for this request and found no order. */
   idempotencyKeyUnused?: boolean;
   /** The verified address, or null. */
@@ -135,6 +138,17 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     }))
     : null;
   const flagRead = phoneNorm ? settle(spamRepo.findActive(db, phoneNorm)) : null;
+  // The product the order is for is read now, with the guard's own lookups, so the route does not start that read after them.
+  // The route uses it only when its id matches the validated body; otherwise it reads for itself.
+  if (body && typeof body.productId === "number" && Number.isInteger(body.productId)) {
+    c.set("productPrefetch", productsRepo.findById(db, body.productId).catch(() => null));
+  }
+  // The admission check (an index lookup for an active block) does not depend on anything above, so it is in flight with them
+  // instead of after them. Its answer is still read in the same place and order as before: a replay and a manual flag outrank it.
+  const admissionRead = settle(admit(db, c.env, { ip, deviceId }, (event) => {
+    // Everything here is server-side only. None of this text reaches the customer.
+    console.warn(JSON.stringify(event));
+  }, (work) => runInBackground(c, work, "abuse_burst_observation_failed")));
 
   let replay = false;
   if (idempotencyKey && idempotencyKey.length > 0) {
@@ -220,12 +234,9 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
   //
   // With RL_AUTO_BLOCK=shadow this logs what it would have done and refuses nobody.
   // It is inert until the switch is set to "on", which is a deliberate act.
-  const admission = await admit(db, c.env, { ip, deviceId }, (event) => {
-    // Everything here is server-side only. None of this text reaches the customer:
-    // the refusal body below is fixed copy, so a rule name, a device token or the
-    // word "spam" can never leak into the browser.
-    console.warn(JSON.stringify(event));
-  }, (work) => runInBackground(c, work, "abuse_burst_observation_failed"));
+  const admissionOutcome = await admissionRead;
+  if (!admissionOutcome.ok) throw admissionOutcome.error; // admit() fails open itself and does not throw; this keeps the old behaviour if it ever does
+  const admission = admissionOutcome.value;
   if (!admission.allowed) {
     // Retry-After is the authoritative machine-readable form; the body repeats it so
     // a fetch() caller can show it without parsing headers.

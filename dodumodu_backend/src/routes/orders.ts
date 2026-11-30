@@ -8,6 +8,7 @@ import { orderCreateSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
+import { discountTiersRepo } from "../data/discountTiersRepo";
 import { CodNotAvailableError } from "../services/codPolicyService";
 import { sendInBackground, sendOrderBackup, sendOrderFailureAlert } from "../services/orderBackupMailer";
 import { swallow, logError } from "../shared/logger";
@@ -17,7 +18,7 @@ import type { Db } from "../db";
 import type { OrderInput } from "../validation/orderSchema";
 import { resolveOrderApi, isOrderPath, checkOrderOrigin, LEGACY_ORDER_PATH } from "../config/orderApi";
 
-export const ordersRoute = new Hono<{ Bindings: Env; Variables: { parsedBody: unknown; prefetchedOrder?: OrderRow | null } }>();
+export const ordersRoute = new Hono<{ Bindings: Env; Variables: { parsedBody: unknown; prefetchedOrder?: OrderRow | null; productPrefetch?: Promise<Awaited<ReturnType<typeof productsRepo.findById>> | null> } }>();
 
 // Exported for tests only: the fail-closed rules here are security-relevant, so
 // they need to be provable without a real Cloudflare round trip. The schema above
@@ -165,12 +166,18 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
   // Two independent reads (the product, and the spam-hold decision) go out together instead of one after the other. The hold
   // decision's outcome, including a thrown domain error, is kept as a value and handled below exactly where it always was.
-  const productRead = productsRepo.findById(db, parsed.data.productId).catch(() => null);
+  // The guard already started this read with its own lookups; it is used only when it is for this very product id.
+  const productRead = (c.get("productPrefetch") ?? Promise.resolve(null))
+    .then((p) => (p && p.id === parsed.data.productId ? p : productsRepo.findById(db, parsed.data.productId)))
+    .catch(() => null);
   const holdRead = isReplay ? null : decideHold(db, c.env, parsed.data, reqMeta).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
   const product = await productRead;
+  // The discount tiers (a product without packages) are read while the hold decision is still in flight, not after it.
+  const tiersRead = product && product.active && !(Array.isArray(product.packageOptions) && product.packageOptions.length > 0) && !isReplay
+    ? discountTiersRepo.findActive(db, product.id).catch(() => null) : undefined;
   const checkEnabled = product?.botCheckEnabled !== false;
   const token = parsed.data.turnstileToken;
 
@@ -242,6 +249,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       idempotencyKeyUnused: c.get("idempotencyKeyUnused") === true,
       // The product record read a moment ago FOR THIS REQUEST (never one cached from another order): it is not read twice.
       product: product ?? undefined,
+      tiersRead,
       // The same header the abuse layer keyed on, so the two cannot disagree about
       // which address an order came from.
       ip: remoteIp || null,

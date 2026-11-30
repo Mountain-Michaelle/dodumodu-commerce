@@ -5,12 +5,13 @@ and has not been proven. Paystack itself was never contacted: every run below us
 
 ## 1. The flow in nine steps
 
-0. **No email on the form.** The order form asks for no email. Paystack needs one, so the server sends the order's own email when it
-   has one (older orders, admin-entered orders), otherwise ONE shared address: the Worker variable `PAYSTACK_DEFAULT_EMAIL`, or
-   `payment@dodumo.com` when it is unset or not a valid address. Nothing is stored on the order for it. "Try payment again" is proven
-   by the order reference plus the phone number on the order (or the email, for older orders). Trade-off: Paystack's own receipts and
-   customer records all point at the shared address, so the order reference (which is the Paystack reference) is how a Paystack
-   payment is matched to a customer.
+0. **No email on the form.** The order form asks for no email. Paystack needs one and keys its customer record by it, so every order
+   gets its own address: the base from the Worker variable `PAYSTACK_DEFAULT_EMAIL` becomes `payment+<order reference>@dodumo.com`.
+   If the variable is unset or invalid, the built-in base `payment@dodumo.com` is used, so a missing setting never fails a payment.
+   A `+tag` already in the variable is replaced. The order's own email is never used. This is a pure string step (no I/O, never
+   throws, length-safe), so it adds no latency. The reference is stable, so retries stay one Paystack customer per order. Nothing is
+   stored on the order for it. "Try payment again" is proven by the order reference plus the phone number on the order (or the email,
+   for older orders). Untested against real Paystack: confirm in test mode that it accepts `+` addresses.
 1. **Form (browser).** Pay Now is the default method. It never waits for the Turnstile check (Pay on Delivery keeps its bounded
    10 s + countdown wait). The button is disabled only once the request is on its way; the idempotency key makes a double tap one order.
 2. **Guard (`orderGuard`).** Rate limits and abuse checks; looks the idempotency key up once. A replay returns the stored order.
@@ -116,3 +117,13 @@ Measured by counting database round trips (each is one Neon HTTP request) for on
 Not done, and why: opening the connection to `checkout.paystack.com` while the order request is in flight would likely save one to three
 network round trips on a slow phone, but it costs about 45 bytes of gzipped JS and the JS budget has none to spare; the budget was not
 raised. It is a decision for the owner (see the report).
+
+## Speed of the Pay Now answer (what is on the critical path)
+
+The customer's answer waits for: the guard's reads (idempotency, same-order, spam flag, active block, and the product, all in flight
+together) -> the spam-hold decision with the discount-tier read -> the order insert -> ONE statement that inserts the payment attempt
+already `initializing` (reserve + claim) -> the Paystack call. Everything else runs after the response: the pending write that records
+the checkout URL, the `checkout_created` audit row, status history, notifications, abuse counters and risk evaluation. Measured with a
+simulated 20 ms per database call (a model, not a Neon measurement): about 243 ms before, about 99 ms after, fake Paystack included.
+Each remaining step is a database round trip, so the real time is (about 5 round trips x Neon latency) + Paystack's own time.
+
