@@ -103,12 +103,11 @@
 
 .field[data-invalid="true"] input,
 .field[data-invalid="true"] select,
-.field[data-invalid="true"] textarea {
+.field[data-invalid="true"] textarea,
+.field[data-invalid="true"] .radio-option {
   border-color: var(--color-error);
   background: #fff6f5;
 }
-
-.field[data-invalid="true"] .radio-option { border-color: var(--color-error); background: #fff6f5; }
 
 .field[data-invalid="true"] label,
 .field[data-invalid="true"] legend { color: #991b1b; }

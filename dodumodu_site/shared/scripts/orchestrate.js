@@ -282,8 +282,6 @@ export function initProductPage({ slug, productId }) {
    * customer wondering whether they missed a checkbox, and the reason is the
    * thing that converts them to "Pay now".
    */
-  // True while the Pay now choice was made by the form (the only option left), not by the customer.
-  let autoPicked = false;
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
     // No state chosen yet: only the quantity can rule COD out (the state rule waits for a state).
@@ -295,13 +293,10 @@ export function initProductPage({ slug, productId }) {
     cod.disabled = unavailable;
     cod.closest(".radio-option").setAttribute("data-unavailable", unavailable);
 
-    // Pay now is the only option left: choose it for the customer (never leave a disabled radio checked). When Pay on delivery
-    // comes back (smaller quantity, another state) a choice the form made is withdrawn so the customer picks again.
-    const was = pay.value;
-    if (unavailable ? was !== "pay_now" : autoPicked && was) {
-      pay.forEach((r) => (r.checked = unavailable && r.value === "pay_now")); // RadioNodeList.value = "" would not uncheck
-      autoPicked = unavailable;
-      if (was) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
+    // Pay now is the only option left: choose it for the customer (never leave a disabled radio checked).
+    if (unavailable && pay.value !== "pay_now") {
+      if (pay.value) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
+      pay.value = "pay_now";
     }
 
     // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
@@ -322,7 +317,6 @@ export function initProductPage({ slug, productId }) {
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
     radio.addEventListener("change", () => {
-      autoPicked = false;
       clearIdempotencyKey();
       if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
     });
@@ -439,6 +433,7 @@ export function initProductPage({ slug, productId }) {
     retryBanner.dataset.visible = "false";
     say(statusEl, "Placing your order...", "loading");
     busy = true;
+    clearTimeout(draftTimer); saveDraft(form, slug);
 
     // Pay Now is conversion-sensitive: never hold checkout for a Turnstile challenge.
     // Use a fresh token already available at click time, otherwise send immediately without one.
@@ -471,7 +466,7 @@ export function initProductPage({ slug, productId }) {
   });
 
   manualRetryButton.addEventListener("click", async () => {
-    if (!lastAttemptPayload) return;
+    if (!lastAttemptPayload) return void (retryBanner.dataset.visible = "false"); // back from a payment that was not completed: just close
     manualRetryButton.disabled = true;
     retryBanner.dataset.visible = "false";
     submitButton.disabled = true;
@@ -484,6 +479,11 @@ export function initProductPage({ slug, productId }) {
       return submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton });
     });
   });
+
+  // Back from a payment that was not completed (cancelled or declined): the form is as it was left, and the modal says so.
+  try {
+    if (sessionStorage.getItem("dmr")) { sessionStorage.removeItem("dmr"); clearIdempotencyKey(); offerRetry(); }
+  } catch { /* storage unavailable: the form is still there */ }
 
   /**
    * Runs one submission (a tap on Place order, or on Retry) and guarantees the page is usable afterwards, whatever throws:
@@ -517,9 +517,9 @@ export function initProductPage({ slug, productId }) {
     leaving = true;
     clearIdempotencyKey();
     clearTimeout(draftTimer);
-    clearDraft(slug);
+    if (!result.checkoutUrl) clearDraft(slug); // going to pay: what was typed stays until the payment is confirmed (a cancel comes back here)
     restForm();
-    try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* callback reference remains sufficient */ }
+    try { sessionStorage.setItem("skincare_last_order", JSON.stringify({ ...result, page: location.pathname, slug })); } catch (e) { /* callback reference remains sufficient */ }
     disposeTurnstile();
     navigateAfterOrder(result);
   }
@@ -583,9 +583,8 @@ export function initProductPage({ slug, productId }) {
       // A Pay now order that is saved but has no payment page yet: the thank-you page is for a finished (or being-verified) payment,
       // so the customer stays here. Same key kept: Try again can only ever be the SAME order, and the server resumes its checkout.
       if (result.paymentMethod === "pay_now" && !result.checkoutUrl) {
-        getOrCreateIdempotencyKey(idempotencyKey);
         say(ui.statusEl, "");
-        return offerRetry(ui);
+        return offerRetry();
       }
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
@@ -606,14 +605,14 @@ export function initProductPage({ slug, productId }) {
     // Out of automatic tries. The order may or may not have reached the server (the reply could be what was lost), which is why
     // the same key is kept: sending it again can only ever be the SAME order. The customer's input stays exactly as it is.
     say(ui.statusEl, lastErr?.status ? "Our service is busy right now." : "We could not reach the server.", "warning");
-    offerRetry(ui);
+    offerRetry();
   }
 
   /** The "try again" modal: shown over the form, focused so Enter works, and the submit button is free again. */
-  function offerRetry(ui) {
-    ui.retryBanner.dataset.visible = "true";
-    ui.submitButton.disabled = false;
-    ui.submitButton.dataset.loading = "false";
+  function offerRetry() {
+    retryBanner.dataset.visible = "true";
+    submitButton.disabled = false;
+    submitButton.dataset.loading = "false";
     manualRetryButton.focus();
   }
 
