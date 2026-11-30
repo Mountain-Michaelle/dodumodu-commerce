@@ -6,10 +6,10 @@ and has not been proven. Paystack itself was never contacted: every run below us
 ## 1. The flow in nine steps
 
 0. **No email on the form.** The order form asks for no email. Paystack needs one and keys its customer record by it, so every order
-   gets its own address built from ONE setting: the Worker variable `PAYSTACK_DEFAULT_EMAIL` (for example `payment@dodumo.com`)
-   becomes `payment+<order reference>@dodumo.com`. A `+tag` already in the setting is replaced. The order's own email is never used and
-   there is no built-in fallback: if the variable is unset or not a valid address, the attempt fails closed (`not_configured`, nothing
-   is sent to Paystack, the order is still saved). The reference is stable, so retries stay one Paystack customer per order. Nothing is
+   gets its own address: the base from the Worker variable `PAYSTACK_DEFAULT_EMAIL` becomes `payment+<order reference>@dodumo.com`.
+   If the variable is unset or invalid, the built-in base `payment@dodumo.com` is used, so a missing setting never fails a payment.
+   A `+tag` already in the variable is replaced. The order's own email is never used. This is a pure string step (no I/O, never
+   throws, length-safe), so it adds no latency. The reference is stable, so retries stay one Paystack customer per order. Nothing is
    stored on the order for it. "Try payment again" is proven by the order reference plus the phone number on the order (or the email,
    for older orders). Untested against real Paystack: confirm in test mode that it accepts `+` addresses.
 1. **Form (browser).** Pay Now is the default method. It never waits for the Turnstile check (Pay on Delivery keeps its bounded

@@ -558,7 +558,7 @@ test("LOST ANSWER: Paystack created the session but the response was lost -> no 
   await s.ctx.close();
 });
 
-test("NO EMAIL FIELD: the form asks for none; Paystack gets <env local>+<order reference>@<env domain>, and a missing/invalid env fails closed", async () => {
+test("NO EMAIL FIELD: the form asks for none; Paystack gets <env local>+<order reference>@<env domain>, and a missing/invalid env falls back to payment@dodumo.com, never failing the payment", async () => {
   const keep = env.PAYSTACK_DEFAULT_EMAIL;
   try {
     for (const [configured, local, domain] of [["payment@dodumo.com", "payment", "dodumo.com"], ["  Pay+old@Shop.Example ", "pay", "shop.example"]] as const) {
@@ -578,16 +578,15 @@ test("NO EMAIL FIELD: the form asks for none; Paystack gets <env local>+<order r
       }
       await s.ctx.close();
     }
-    // Fail closed: nothing reaches Paystack, but the order is saved.
+    // Unset or invalid setting never blocks a payment: the built-in base is used.
     for (const bad of [undefined, "not-an-email"]) {
       env.PAYSTACK_DEFAULT_EMAIL = bad;
       fake.reset();
       const s = await openSession();
       await fillAndSubmit(s);
-      await s.page.waitForTimeout(1500);
-      assert.equal(fake.initBodies.length, 0, `no Paystack call when PAYSTACK_DEFAULT_EMAIL is ${JSON.stringify(bad)}`);
-      const orders = await ordersOf(s);
-      assert.equal(orders.length, 1, "the order is still saved");
+      await toCheckout(s);
+      const [order] = await ordersOf(s);
+      assert.equal(fake.initBodies[0].email, `payment+${order.reference.toLowerCase()}@dodumo.com`, `env ${JSON.stringify(bad)}`);
       await s.ctx.close();
     }
   } finally { env.PAYSTACK_DEFAULT_EMAIL = keep; }
