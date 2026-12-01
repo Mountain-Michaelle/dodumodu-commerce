@@ -95,6 +95,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
           LOAD_TEST_ORDERS: "150"
+      - name: Run the Pay now browser flow against a fake Paystack (cancel, decline, retry, failed-payment limit)
+        run: NODE_PATH="$(npm root -g)" npm run test:payment:e2e
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/dodumodu_test
       - name: Run storefront and admin UI unit tests
         run: npm run test:ui
       - name: Run storefront browser regression tests

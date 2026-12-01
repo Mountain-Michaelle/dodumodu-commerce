@@ -111,7 +111,7 @@ export const ordersRepo = {
    * phone/WhatsApp number or the same name and address. Candidates only - src/abuse/duplicateOrders.ts decides.
    */
   async duplicateCandidates(db: Db, input: {
-    productId: number; excludeId: number; since: Date; numbers: string[]; rawNumbers: string[]; nameLower: string; addressLower: string;
+    productId: number; excludeId: number; since: Date; ip?: string | null; numbers: string[]; rawNumbers: string[]; nameLower: string; addressLower: string;
   }): Promise<OrderRow[]> {
     const identity: SQL[] = [];
     if (input.numbers.length) identity.push(inArray(orders.phoneNorm, input.numbers));
@@ -119,15 +119,18 @@ export const ordersRepo = {
     if (input.nameLower && input.addressLower) {
       identity.push(and(sql`lower(${orders.customerName}) = ${input.nameLower}`, sql`lower(${orders.address}) = ${input.addressLower}`)!);
     }
-    if (identity.length === 0) return [];
+    // Same product and the same person - or ANY recent order from the same address (a label for a person, never a refusal), in the SAME query.
+    const sameIp = input.ip ? eq(orders.createdFromIp, input.ip) : undefined;
+    const samePerson = identity.length ? and(eq(orders.productId, input.productId), or(...identity)) : undefined;
+    const either = or(samePerson, sameIp);
+    if (!either) return [];
     return db.select().from(orders).where(and(
-      eq(orders.productId, input.productId),
       ne(orders.id, input.excludeId),
       gte(orders.createdAt, input.since),
       sql`${orders.deletedAt} IS NULL`,
-      sql`${orders.status} NOT IN ('delivered','cancelled','failed')`,
-      or(...identity),
-    )).orderBy(desc(orders.createdAt)).limit(25);
+      sql`${orders.status} NOT IN ('delivered','cancelled')`,
+      either,
+)).orderBy(desc(orders.createdAt)).limit(25);
   },
 
   /**
@@ -153,6 +156,19 @@ export const ordersRepo = {
       sql`${orders.createdAt} >= now() - make_interval(secs => ${q.seconds})`,
     )).orderBy(asc(orders.createdAt)).limit(1);
     return row ?? null;
+  },
+
+  /** When this address or phone last had a Pay now payment cancelled/declined (newest first, at most `limit`, last 24h). */
+  async recentFailedPayments(db: Db, q: { ip: string | null; phoneNorm: string | null; limit: number }): Promise<Date[]> {
+    const who: SQL[] = [];
+    if (q.ip) who.push(eq(orders.createdFromIp, q.ip));
+    if (q.phoneNorm) who.push(eq(orders.phoneNorm, q.phoneNorm));
+    if (who.length === 0) return [];
+    const rows = await db.select({ at: orders.createdAt }).from(orders).where(and(
+      eq(orders.status, "failed"), eq(orders.paymentMethod, "pay_now"), sql`${orders.deletedAt} IS NULL`,
+      sql`${orders.createdAt} >= now() - interval '24 hours'`, or(...who),
+    )).orderBy(desc(orders.createdAt)).limit(q.limit);
+    return rows.map((r) => r.at);
   },
 
   /** Orders from this address in the last hour that went through without a verified bot check. */

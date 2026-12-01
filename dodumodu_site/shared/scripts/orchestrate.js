@@ -79,6 +79,8 @@ export function initProductPage({ slug, productId }) {
   const statusEl = form.querySelector(".form-status");
   const retryBanner = document.getElementById("retry-banner");
   const manualRetryButton = document.getElementById("manual-retry-button");
+  const [retryText, , retryClose] = retryBanner.children, retryDefault = retryText.textContent;
+  let tick, until = 0;
   const lateWarning = document.getElementById("late-warning");
   const deliverySelect = form.elements["deliveryDate"];
   const carouselContainer = document.getElementById("carousel");
@@ -317,7 +319,6 @@ export function initProductPage({ slug, productId }) {
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
     radio.addEventListener("change", () => {
-      clearIdempotencyKey();
       if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
     });
   }
@@ -440,6 +441,9 @@ export function initProductPage({ slug, productId }) {
     // Pay on Delivery retains its existing short anti-abuse interaction window. In both cases
     // the order is sent only once; a token arriving after submission is never replayed.
     await attempt(async () => {
+      // The same details keep the same key (so Place order again after a cancel resumes the SAME order); any change is a new order.
+      const sig = [...new FormData(form)].filter((f) => !/^(turn|cf-)/.test(f[0])).join("|");
+      try { if (sessionStorage.getItem("dds") !== sig) { clearIdempotencyKey(); sessionStorage.setItem("dds", sig); } } catch { /* storage unavailable */ }
       const idempotencyKey = getOrCreateIdempotencyKey();
       const paymentMethod = form.elements["paymentMethod"].value;
       if (paymentMethod !== "pay_now" && !freshToken() && canAwaitToken()) {
@@ -466,7 +470,7 @@ export function initProductPage({ slug, productId }) {
   });
 
   manualRetryButton.addEventListener("click", async () => {
-    if (!lastAttemptPayload) return void (retryBanner.dataset.visible = "false"); // back from a payment that was not completed: just close
+    if (!lastAttemptPayload) return void retryClose.click(); // back from a payment that was not completed: just close
     manualRetryButton.disabled = true;
     retryBanner.dataset.visible = "false";
     submitButton.disabled = true;
@@ -482,7 +486,7 @@ export function initProductPage({ slug, productId }) {
 
   // Back from a payment that was not completed (cancelled or declined): the form is as it was left, and the modal says so.
   try {
-    if (sessionStorage.getItem("dmr")) { sessionStorage.removeItem("dmr"); clearIdempotencyKey(); offerRetry(); }
+    if (sessionStorage.getItem("dmr")) { sessionStorage.removeItem("dmr"); offerRetry(); }
   } catch { /* storage unavailable: the form is still there */ }
 
   /**
@@ -500,7 +504,7 @@ export function initProductPage({ slug, productId }) {
       say(statusEl, "Something went wrong. Your details are kept: tap Place order again.", "error");
     } finally {
       busy = false;
-      manualRetryButton.disabled = false;
+      manualRetryButton.disabled = Date.now() < until;
     }
   }
 
@@ -515,7 +519,7 @@ export function initProductPage({ slug, productId }) {
   /** The order is already recorded; never send it again during response handling. */
   function finishOrder(result) {
     leaving = true;
-    clearIdempotencyKey();
+    if (!result.checkoutUrl) clearIdempotencyKey(); // going to pay: the key stays, so a cancel and the same details resume this order (cleared once paid)
     clearTimeout(draftTimer);
     if (!result.checkoutUrl) clearDraft(slug); // going to pay: what was typed stays until the payment is confirmed (a cancel comes back here)
     restForm();
@@ -537,7 +541,7 @@ export function initProductPage({ slug, productId }) {
 
   /** Worth sending again: a dropped connection, a busy service, a plain rate limit. An intentional refusal (ORDER_NOT_ACCEPTED)
    *  and every validation or business-rule answer are final. */
-  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED");
+  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
 
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
@@ -547,6 +551,7 @@ export function initProductPage({ slug, productId }) {
         result = await createOrder(payload, idempotencyKey);
       } catch (err) {
         lastErr = err;
+        if (err.code === "PAYMENT_RATE_LIMITED") return say(ui.statusEl, ""), offerRetry(err.retryAfterSeconds);
         if (!isTransient(err)) {
           if (payload.turnstileToken || payload.checkSignal === "failed_click") resetTurnstile();
           // A final answer - retrying will not change it. The attempt is over, so the key goes too: the next submit is a new
@@ -609,12 +614,23 @@ export function initProductPage({ slug, productId }) {
   }
 
   /** The "try again" modal: shown over the form, focused so Enter works, and the submit button is free again. */
-  function offerRetry() {
+  function offerRetry(wait = 0) {
     retryBanner.dataset.visible = "true";
     submitButton.disabled = false;
     submitButton.dataset.loading = "false";
-    manualRetryButton.focus();
+    clearInterval(tick);
+    until = Date.now() + wait * 1000;
+    const show = () => {
+      const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      manualRetryButton.disabled = s > 0;
+      retryText.textContent = s ? "Too many unfinished payments. Try again in " + new Date(s * 1000).toISOString().slice(11, 19) + "." : retryDefault;
+      if (!s) clearInterval(tick);
+    };
+    show();
+    tick = setInterval(show, 1000);
+    (manualRetryButton.disabled ? retryClose : manualRetryButton).focus();
   }
+  retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; form.scrollIntoView({ block: "center" }); });
 
   optional("page-data", startPageData);
 } catch (e) { report("init", e, !owned); }

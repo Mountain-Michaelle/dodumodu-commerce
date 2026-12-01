@@ -207,11 +207,15 @@
   font-size: 0.9rem;
 }
 
-/* A light modal with no extra element: fixed and centred, the page dimmed by the box-shadow, solid so the form behind never shows through. */
+/* A light modal: fixed and centred with margin:auto (no transform, so its backdrop can cover the whole screen). The ::before backdrop takes every tap and
+   touch, so the form behind cannot be used or scrolled. The close button sits halfway between the modal's bottom edge and the bottom of the screen. */
 .retry-banner[data-visible="true"] {
-  display: flex; position: fixed; z-index: 60; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: 88%; max-width: 360px; background: #fffbeb; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+  display: flex; position: fixed; z-index: 60; inset: 0; margin: auto; height: fit-content;
+  width: 88%; max-width: 360px; background: #fffbeb; touch-action: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
 }
+.retry-banner[data-visible="true"]::before { content: ""; position: fixed; inset: 0; z-index: -1; }
+html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
+.retry-close { position: absolute; top: calc(75% + 25vh - 20px); left: calc(50% - 20px); width: 40px; height: 40px; padding: 0; background: #fff; color: #6b5f59; border: 0; border-radius: 50%; }
 
 .manual-retry-button {
   align-self: flex-start;

@@ -27,10 +27,14 @@ test("a WhatsApp number that matches the earlier PHONE counts as the same person
   assert.equal(refs[0]?.reason, "same_number_within_minutes");
 });
 
-test("a LEGITIMATE repeat purchase is not flagged: the earlier order was delivered, cancelled or failed", () => {
-  for (const status of ["delivered", "cancelled", "failed"]) {
+test("a LEGITIMATE repeat purchase is not flagged: the earlier order was delivered or cancelled", () => {
+  for (const status of ["delivered", "cancelled"]) {
     assert.deepEqual(findDuplicates(order({ createdAt: minutes(5) }), [cand({ status })]), [], status);
   }
+});
+
+test("an earlier order whose payment was cancelled or declined ('failed') still counts: the same person trying again is what this watches", () => {
+  assert.equal(findDuplicates(order({ createdAt: minutes(5) }), [cand({ status: "failed" })])[0]?.reason, "same_number_and_name");
 });
 
 test("a different product is never a duplicate", () => {

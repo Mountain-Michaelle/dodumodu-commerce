@@ -4,7 +4,7 @@
 // want a second order (a gift, a top-up, a repeat purchase) must never be inconvenienced by it, so it is deliberately narrow:
 //
 //   * only orders for the SAME product,
-//   * only orders still OPEN (not delivered, cancelled or failed): a customer buying again after a delivery is a repeat
+//   * only orders still OPEN or with a cancelled/declined payment (not delivered or cancelled): a customer buying again after a delivery is a repeat
 //     purchase, which is the business working, not a duplicate,
 //   * only orders from the last 24 hours,
 //   * and the two orders must share who they are (the same phone/WhatsApp number, or the same name AND address) or arrive
@@ -14,7 +14,8 @@ import { normalizePhone } from "../shared/normalizePhone";
 export const DUPLICATE_WINDOW_MS = 24 * 3_600_000;
 export const DOUBLE_SUBMIT_MS = 15 * 60_000;
 const MAX_REFS = 5;
-const CLOSED_STATUSES = new Set(["delivered", "cancelled", "failed"]);
+// A payment that was cancelled or declined ("failed") still counts: the same person trying again is exactly what this looks for.
+const CLOSED_STATUSES = new Set(["delivered", "cancelled"]);
 
 export interface NewOrderFacts {
   productId: number;

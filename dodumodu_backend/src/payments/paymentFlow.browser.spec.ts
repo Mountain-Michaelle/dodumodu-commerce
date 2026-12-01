@@ -11,6 +11,7 @@
 //                 Paystack accepts these requests: a live/test-mode run with real test keys is still required before launch.
 //
 // Run: DATABASE_URL=postgres://... npm run test:payment:e2e   (needs `npm run build` in dodumodu_site and a migrated test database)
+import { normalizePhone } from "../shared/normalizePhone";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -36,6 +37,8 @@ const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f))!;
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f))!;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+const SHOTS = process.env.SHOTS_DIR; // optional: save screenshots of the modal states for a person to look at
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, name + ".png") }); };
 const db = openTestDb();
 const tag = "pfe" + randomBytes(4).toString("hex");
 const FAKE_SECRET_KEY = "sk_test_" + randomBytes(20).toString("hex");
@@ -440,6 +443,110 @@ test("DUPLICATE WEBHOOK: delivered twice, applied once", async () => {
   await s.ctx.close();
 });
 
+test("FIVE failed payments in 24h from one phone: no new Pay now checkout, the modal counts down, can be closed, and the page behind is locked", async () => {
+  const s = await openSession();
+  const phoneNorm = normalizePhone(s.phone);
+  for (let i = 0; i < 5; i++) {
+    const t = crypto.randomUUID().replaceAll("-", "");
+    await db.insert(orders).values({
+      productId, idempotencyKey: "rl-" + t, customerName: "Ada Obi", phone: s.phone, phoneNorm, whatsapp: s.phone, address: "12 Allen Avenue, Ikeja", state: "Lagos",
+      deliveryFeeType: "free", deliveryDate: "tomorrow", paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN",
+      reference: "ddmd-" + t.slice(0, 15), status: "failed", createdAt: new Date(Date.now() - (i + 1) * 3_600_000),
+    });
+  }
+  const before = fake.calls.initialize;
+  await fillAndSubmit(s);
+  await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
+  const text = await s.page.innerText("#retry-banner");
+  await shot(s.page, "limit-countdown");
+  assert.match(text, /Too many unfinished payments\. Try again in 1\d:\d\d:\d\d\./, `a countdown to the oldest of the five leaving the window (19h left): ${text}`);
+  assert.equal(await s.page.locator("#manual-retry-button").isDisabled(), true, "Try again is off while waiting: " + await s.page.evaluate(() => document.getElementById("retry-banner")!.outerHTML.slice(0, 700)));
+  assert.equal(fake.calls.initialize, before, "Paystack was never called");
+  assert.ok(!/thank-you/.test(s.page.url()));
+  const first = await s.page.innerText("#retry-banner");
+  await s.page.waitForTimeout(1300);
+  assert.notEqual(await s.page.innerText("#retry-banner"), first, "the countdown ticks");
+  // The form behind is locked: a tap on a field lands on the modal's backdrop, and the page cannot scroll.
+  const hit = await s.page.evaluate(() => { const bad = []; for (const [x, y] of [[5, 5], [180, 40], [355, 320], [20, 600], [180, 630]]) { const e = document.elementFromPoint(x, y); if (!e?.closest("#retry-banner")) bad.push(`${x},${y}:${e?.tagName}`); } return bad.join(" ") || "modal"; });
+  assert.equal(hit, "modal", "every point of the screen outside the modal is the modal's backdrop: nothing behind it can be tapped");
+  assert.equal(await s.page.evaluate(() => getComputedStyle(document.documentElement).overflow), "hidden", "the page does not scroll");
+  // The close button sits halfway between the modal's bottom and the bottom of the screen.
+  const m = await s.page.evaluate(() => { const b = document.getElementById("retry-banner")!.getBoundingClientRect(), x = document.getElementById("retry-close")!.getBoundingClientRect(); return { bottom: b.bottom, mid: x.top + x.height / 2, vh: innerHeight, w: x.width }; });
+  assert.ok(Math.abs(m.mid - (m.bottom + m.vh) / 2) < 3, `close button is centred in the gap below the modal: ${JSON.stringify(m)}`);
+  await s.page.click("#retry-close");
+  await shot(s.page, "limit-closed");
+  assert.equal(await s.page.locator("#retry-banner").getAttribute("data-visible"), "false", "the X closes it");
+  assert.equal(await s.page.inputValue("[name=customerName]"), "Ada Obi", "details are still there");
+  // Another phone and address is not held up by it (a different person).
+  const other = await openSession();
+  await fillAndSubmit(other);
+  await toCheckout(other);
+  await s.ctx.close(); await other.ctx.close();
+});
+
+test("CHANGED details after a cancel are a NEW order, and it is labelled as a probable duplicate of the cancelled one (same address and phone)", async () => {
+  const s = await openSession();
+  await fillAndSubmit(s);
+  await toCheckout(s);
+  await s.page.click("#decline");
+  await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
+  await s.page.click("#manual-retry-button");
+  await s.page.selectOption("[name=state]", { index: 1 });
+  await s.page.selectOption("[name=deliveryDate]", "tomorrow");
+  await s.page.fill("[name=address]", "99 Different Road, Yaba");
+  await s.page.check("[name=paymentMethod][value=pay_now]");
+  await s.page.click("button[type=submit]");
+  await toCheckout(s);
+  const placed = (await ordersOf(s)).sort((x, y) => x.id - y.id);
+  assert.equal(placed.length, 2, "a changed address is a new order");
+  assert.equal(placed[0].status, "failed");
+  let flags: string[] = [];
+  for (let i = 0; i < 40 && !flags.includes("probable_duplicate"); i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    [flags] = [(await db.select().from(orders).where(eq(orders.id, placed[1].id)))[0].riskFlags ?? []];
+  }
+  assert.ok(flags.includes("probable_duplicate"), `the cancelled order counts as the one it duplicates: ${flags.join(",")}`);
+  assert.ok(flags.includes("same_ip_repeat"), `another order from the same address in 24h is labelled: ${flags.join(",")}`);
+  await s.ctx.close();
+});
+
+test("failed-payment limit, edge cases: by ADDRESS too, +234 phone format, window edge, only Pay now, 429 shape, a different person is free", async () => {
+  const ip = nextIp();
+  const mk = async (over: Record<string, unknown>) => { const t = crypto.randomUUID().replaceAll("-", ""); await db.insert(orders).values({
+    productId, idempotencyKey: "rl-" + t, customerName: "Edge Case", phone: "08031112222", whatsapp: "08031112222", address: "1 Edge Road", state: "Lagos", deliveryFeeType: "free", deliveryDate: "tomorrow",
+    paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN", reference: "ddmd-" + t.slice(0, 15), status: "failed", ...over } as never); };
+  const place = (phone: string, extra: Record<string, unknown> = {}) => fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify({
+    idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Edge Case", phone, whatsapp: phone, address: "1 Edge Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now", ...extra }) });
+  const hours = (h: number) => new Date(Date.now() - h * 3_600_000);
+  // Four failed from this ADDRESS (other phones), one more from the same phone written +234...: five together.
+  for (let i = 0; i < 4; i++) await mk({ createdFromIp: ip, phone: `0804000${i}00${i}`, phoneNorm: null, createdAt: hours(i + 1) });
+  assert.equal((await place("08031119999")).status, 200, "four is under the limit");
+  await mk({ createdFromIp: ip, createdAt: hours(0.5), status: "awaiting_payment" }); // not a failure
+  await mk({ createdFromIp: ip, createdAt: hours(0.5), paymentMethod: "cod", status: "failed" }); // not Pay now
+  await mk({ createdFromIp: ip, createdAt: hours(25) }); // outside 24h
+  assert.equal((await place("08031119998")).status, 200, "awaiting, COD and older-than-24h rows do not count");
+  await mk({ createdFromIp: ip, createdAt: hours(23.5) });
+  const res = await place("08031119997");
+  assert.equal(res.status, 429, "the fifth failure inside 24h stops the next Pay now");
+  const body = await res.json() as { error: string; retryAfterSeconds: number };
+  assert.equal(body.error, "PAYMENT_RATE_LIMITED");
+  assert.ok(body.retryAfterSeconds > 0 && body.retryAfterSeconds <= 3600, `wait is until the oldest of five (the 4h one... or 23.5h one) leaves: ${body.retryAfterSeconds}`);
+  assert.equal(Number(res.headers.get("retry-after")), body.retryAfterSeconds, "Retry-After matches");
+  const calls = fake.calls.initialize;
+  assert.equal((await place("08031119997")).status, 429);
+  assert.equal(fake.calls.initialize, calls, "Paystack is never called while limited");
+  // Another address AND another phone is a different person.
+  const other = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify({
+    idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Someone Else", phone: "08037776666", whatsapp: "08037776666", address: "2 Other Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" }) });
+  assert.equal(other.status, 200);
+  // The same phone in +234 form, from another address, is the same person.
+  await mk({ createdFromIp: "10.250.1.1", phone: "08035550000", phoneNorm: normalizePhone("08035550000"), createdAt: hours(1) });
+  for (let i = 0; i < 4; i++) await mk({ createdFromIp: `10.250.2.${i}`, phone: "+2348035550000", phoneNorm: normalizePhone("08035550000"), createdAt: hours(2 + i) });
+  const viaPhone = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify({
+    idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Edge Case", phone: "+2348035550000", whatsapp: "+2348035550000", address: "9 New Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" }) });
+  assert.equal(viaPhone.status, 429, "the same number in +234 form is counted together");
+});
+
 test("DECLINE returns to the SAME order page with the typed details kept; the customer can place the order again and pay", async () => {
   const s = await openSession();
   await fillAndSubmit(s);
@@ -447,6 +554,7 @@ test("DECLINE returns to the SAME order page with the typed details kept; the cu
   await s.page.click("#decline");
   await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
   assert.ok(!/thank-you/.test(s.page.url()), `a cancel never lands on the thank-you page: ${s.page.url()}`);
+  await shot(s.page, "cancel-returned");
   assert.equal(await s.page.inputValue("[name=customerName]"), "Ada Obi");
   assert.equal(await s.page.inputValue("[name=phone]"), s.phone);
   assert.equal(await s.page.inputValue("[name=whatsapp]"), s.phone);
@@ -467,6 +575,10 @@ test("DECLINE returns to the SAME order page with the typed details kept; the cu
   await s.page.click("button[type=submit]");
   await toCheckout(s);
   assert.equal(fake.calls.initialize, 2, "a second Paystack session");
+  const same = await ordersOf(s);
+  assert.equal(same.length, 1, "the SAME details are the SAME order: no second order was created");
+  assert.equal((await attemptsFor(same[0].id)).length, 2, "...with a second payment attempt");
+  assert.ok((await auditFor(same[0].id)).some((r) => r.eventType === "retry_checkout_created"), "...recorded in the trail");
   await s.page.click("#pay");
   await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
   assert.equal(await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("skincare_order_draft:")).length), 0, "the draft is cleared once paid");

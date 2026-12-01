@@ -7,6 +7,7 @@ import { paymentRulesRepo } from "../data/paymentRulesRepo";
 import { deliveryService } from "./deliveryService";
 import { discountService } from "./discountService";
 import { paymentService } from "./paymentService";
+import { recordPaymentEvent } from "./paymentAudit";
 import { codPolicyService, CodNotAvailableError } from "./codPolicyService";
 import type { OrderInput } from "../validation/orderSchema";
 import { normalizePhone } from "../shared/normalizePhone";
@@ -179,6 +180,17 @@ export const orderService = {
           logError("payment_checkout_failed", e, { reference: existing.reference });
           throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
         }
+      }
+      // The same order sent again after its payment was cancelled or declined (same key = same details): the SAME order is resumed
+      // with a NEW payment attempt and reference, exactly as the thank-you page's retry does. Never a second order.
+      if (existing.paymentMethod === "pay_now" && existing.status === "failed") {
+        try {
+          checkoutUrl = await paymentService.createRetryCheckout(db, env, existing);
+        } catch (e) {
+          logError("payment_checkout_failed", e, { reference: existing.reference });
+          throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
+        }
+        if (checkoutUrl) await recordPaymentEvent(db, { orderId: existing.id, provider: "paystack", eventType: "retry_checkout_created", outcome: "ok", detail: { source: "same_order_replayed" } });
       }
       return { order: existing, checkoutUrl };
     }

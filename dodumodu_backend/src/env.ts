@@ -110,6 +110,8 @@ export type Env = {
   PAYSTACK_EXPECTED_DOMAIN?: "test" | "live";
   /** The one email sent to Paystack for orders that have none (the order form no longer asks). Defaults to payment@dodumo.com. */
   PAYSTACK_DEFAULT_EMAIL?: string;
+  /** Cancelled/declined Pay now payments in 24h (per address or phone) before a wait applies. Default 5. */
+  FAILED_PAYMENT_LIMIT?: string;
   PAYSTACK_CALLBACK_URL?: string;
   PAYSTACK_ALLOW_LEGACY_SIGNATURE?: string;
   /**
