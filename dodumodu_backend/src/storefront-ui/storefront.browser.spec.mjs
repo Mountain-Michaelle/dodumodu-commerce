@@ -478,6 +478,7 @@ test("an unchosen payment method shows its message like the other fields: red op
   const f = page.locator('[data-field="paymentMethod"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.getAttribute("data-invalid"), "true");
+  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running")); // the borders ease over 0.15 s; read them once they have settled
   const radioBorder = await page.locator(".radio-option").first().evaluate((e) => getComputedStyle(e).borderColor);
   const nameBorder = await page.locator('[name="customerName"]').evaluate((e) => getComputedStyle(e).borderColor);
   assert.equal(radioBorder, nameBorder, "the options are marked in the same red as an invalid input");
