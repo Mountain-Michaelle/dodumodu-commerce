@@ -37,6 +37,8 @@ const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f))!;
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f))!;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+const SHOTS = process.env.SHOTS_DIR; // optional: save screenshots of the modal states for a person to look at
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, name + ".png") }); };
 const db = openTestDb();
 const tag = "pfe" + randomBytes(4).toString("hex");
 const FAKE_SECRET_KEY = "sk_test_" + randomBytes(20).toString("hex");
@@ -456,6 +458,7 @@ test("FIVE failed payments in 24h from one phone: no new Pay now checkout, the m
   await fillAndSubmit(s);
   await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
   const text = await s.page.innerText("#retry-banner");
+  await shot(s.page, "limit-countdown");
   assert.match(text, /Too many unfinished payments\. Try again in 1\d:\d\d:\d\d\./, `a countdown to the oldest of the five leaving the window (19h left): ${text}`);
   assert.equal(await s.page.locator("#manual-retry-button").isDisabled(), true, "Try again is off while waiting: " + await s.page.evaluate(() => document.getElementById("retry-banner")!.outerHTML.slice(0, 700)));
   assert.equal(fake.calls.initialize, before, "Paystack was never called");
@@ -471,6 +474,7 @@ test("FIVE failed payments in 24h from one phone: no new Pay now checkout, the m
   const m = await s.page.evaluate(() => { const b = document.getElementById("retry-banner")!.getBoundingClientRect(), x = document.getElementById("retry-close")!.getBoundingClientRect(); return { bottom: b.bottom, mid: x.top + x.height / 2, vh: innerHeight, w: x.width }; });
   assert.ok(Math.abs(m.mid - (m.bottom + m.vh) / 2) < 3, `close button is centred in the gap below the modal: ${JSON.stringify(m)}`);
   await s.page.click("#retry-close");
+  await shot(s.page, "limit-closed");
   assert.equal(await s.page.locator("#retry-banner").getAttribute("data-visible"), "false", "the X closes it");
   assert.equal(await s.page.inputValue("[name=customerName]"), "Ada Obi", "details are still there");
   // Another phone and address is not held up by it (a different person).
@@ -550,6 +554,7 @@ test("DECLINE returns to the SAME order page with the typed details kept; the cu
   await s.page.click("#decline");
   await s.page.waitForSelector("#retry-banner[data-visible=true]", { timeout: 15_000 });
   assert.ok(!/thank-you/.test(s.page.url()), `a cancel never lands on the thank-you page: ${s.page.url()}`);
+  await shot(s.page, "cancel-returned");
   assert.equal(await s.page.inputValue("[name=customerName]"), "Ada Obi");
   assert.equal(await s.page.inputValue("[name=phone]"), s.phone);
   assert.equal(await s.page.inputValue("[name=whatsapp]"), s.phone);

@@ -470,7 +470,7 @@ export function initProductPage({ slug, productId }) {
   });
 
   manualRetryButton.addEventListener("click", async () => {
-    if (!lastAttemptPayload) return void (retryBanner.dataset.visible = "false"); // back from a payment that was not completed: just close
+    if (!lastAttemptPayload) return void retryClose.click(); // back from a payment that was not completed: just close
     manualRetryButton.disabled = true;
     retryBanner.dataset.visible = "false";
     submitButton.disabled = true;
@@ -630,7 +630,7 @@ export function initProductPage({ slug, productId }) {
     tick = setInterval(show, 1000);
     (manualRetryButton.disabled ? retryClose : manualRetryButton).focus();
   }
-  retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; });
+  retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; form.scrollIntoView({ block: "center" }); });
 
   optional("page-data", startPageData);
 } catch (e) { report("init", e, !owned); }
