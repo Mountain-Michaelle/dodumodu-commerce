@@ -448,11 +448,12 @@ test("FIVE failed payments in 24h from one phone: no new Pay now checkout, the m
   const phoneNorm = normalizePhone(s.phone);
   for (let i = 0; i < 5; i++) {
     const t = crypto.randomUUID().replaceAll("-", "");
-    await db.insert(orders).values({
+    const [seeded] = await db.insert(orders).values({
       productId, idempotencyKey: "rl-" + t, customerName: "Ada Obi", phone: s.phone, phoneNorm, whatsapp: s.phone, address: "12 Allen Avenue, Ikeja", state: "Lagos",
       deliveryFeeType: "free", deliveryDate: "tomorrow", paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN",
       reference: "ddmd-" + t.slice(0, 15), status: "failed", createdAt: new Date(Date.now() - (i + 1) * 3_600_000),
-    });
+    }).returning();
+    await db.insert(paymentAttempts).values({ orderId: seeded.id, provider: "paystack", reference: "pa-" + t.slice(0, 20), idempotencyKey: "pa-" + t, amountKobo: 100000, currency: "NGN", status: "failed", checkoutUrl: "https://checkout.paystack.com/x" });
   }
   const before = fake.calls.initialize;
   await fillAndSubmit(s);
@@ -512,9 +513,10 @@ test("CHANGED details after a cancel are a NEW order, and it is labelled as a pr
 
 test("failed-payment limit, edge cases: by ADDRESS too, +234 phone format, window edge, only Pay now, 429 shape, a different person is free", async () => {
   const ip = nextIp();
-  const mk = async (over: Record<string, unknown>) => { const t = crypto.randomUUID().replaceAll("-", ""); await db.insert(orders).values({
+  const mk = async (over: Record<string, unknown>) => { const t = crypto.randomUUID().replaceAll("-", ""); const [seeded] = await db.insert(orders).values({
     productId, idempotencyKey: "rl-" + t, customerName: "Edge Case", phone: "08031112222", whatsapp: "08031112222", address: "1 Edge Road", state: "Lagos", deliveryFeeType: "free", deliveryDate: "tomorrow",
-    paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN", reference: "ddmd-" + t.slice(0, 15), status: "failed", ...over } as never); };
+    paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN", reference: "ddmd-" + t.slice(0, 15), status: "failed", ...over } as never).returning();
+    await db.insert(paymentAttempts).values({ orderId: seeded.id, provider: "paystack", reference: "pa-" + t.slice(0, 20), idempotencyKey: "pa-" + t, amountKobo: 100000, currency: "NGN", status: "failed", checkoutUrl: "https://checkout.paystack.com/x" }); };
   const place = (phone: string, extra: Record<string, unknown> = {}) => fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify({
     idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Edge Case", phone, whatsapp: phone, address: "1 Edge Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now", ...extra }) });
   const hours = (h: number) => new Date(Date.now() - h * 3_600_000);
@@ -545,6 +547,12 @@ test("failed-payment limit, edge cases: by ADDRESS too, +234 phone format, windo
   const viaPhone = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": nextIp() }, body: JSON.stringify({
     idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Edge Case", phone: "+2348035550000", whatsapp: "+2348035550000", address: "9 New Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" }) });
   assert.equal(viaPhone.status, 429, "the same number in +234 form is counted together");
+  // Failures on OUR side (Paystack not set up, down, refusing initialize) never reached the customer: six of them from one address and phone do not limit anyone.
+  const ours = nextIp();
+  for (let i = 0; i < 6; i++) { const t = crypto.randomUUID().replaceAll("-", ""); await db.insert(orders).values({ productId, idempotencyKey: "ours-" + t, customerName: "Mike Test", phone: "08039990000", phoneNorm: normalizePhone("08039990000"), whatsapp: "08039990000", address: "1 Test Road", state: "Lagos", deliveryFeeType: "free", deliveryDate: "tomorrow", paymentMethod: "pay_now", unitPrice: 1000, subtotal: 1000, amount: 1000, currency: "NGN", reference: "ddmd-" + t.slice(0, 15), status: "failed", createdFromIp: ours } as never); }
+  const mine = await fetch(`${siteBase}/create-order`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ours }, body: JSON.stringify({
+    idempotencyKey: crypto.randomUUID(), productId, quantity: 1, customerName: "Mike Test", phone: "08039990000", whatsapp: "08039990000", address: "1 Test Road", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now" }) });
+  assert.equal(mine.status, 200, "failures on our side are never held against the customer");
 });
 
 test("DECLINE returns to the SAME order page with the typed details kept; the customer can place the order again and pay", async () => {

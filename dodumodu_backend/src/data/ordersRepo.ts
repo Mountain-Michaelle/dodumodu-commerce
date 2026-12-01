@@ -158,7 +158,7 @@ export const ordersRepo = {
     return row ?? null;
   },
 
-  /** When this address or phone last had a Pay now payment cancelled/declined (newest first, at most `limit`, last 24h). */
+  /** When this address or phone last had a Pay now payment cancelled/declined AFTER reaching Paystack's page (newest first, at most `limit`, last 24h). */
   async recentFailedPayments(db: Db, q: { ip: string | null; phoneNorm: string | null; limit: number }): Promise<Date[]> {
     const who: SQL[] = [];
     if (q.ip) who.push(eq(orders.createdFromIp, q.ip));
@@ -166,6 +166,9 @@ export const ordersRepo = {
     if (who.length === 0) return [];
     const rows = await db.select({ at: orders.createdAt }).from(orders).where(and(
       eq(orders.status, "failed"), eq(orders.paymentMethod, "pay_now"), sql`${orders.deletedAt} IS NULL`,
+      // Only payments the customer actually reached Paystack's page for (a checkout link was made). A failure on OUR side - Paystack not set up,
+      // Paystack down, a refused initialize - never reached the customer's hands and is never counted against them.
+      sql`EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id = ${orders.id} AND a.checkout_url IS NOT NULL)`,
       sql`${orders.createdAt} >= now() - interval '24 hours'`, or(...who),
     )).orderBy(desc(orders.createdAt)).limit(q.limit);
     return rows.map((r) => r.at);
