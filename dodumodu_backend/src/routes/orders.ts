@@ -446,7 +446,7 @@ async function afterOrder(a: {
 async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: string[]) {
   const numbers = [normalizePhone(input.phone), normalizePhone(input.whatsapp)].filter((n): n is string => Boolean(n));
   const candidates = await ordersRepo.duplicateCandidates(db, {
-    productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000),
+    productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000), ip: order.createdFromIp,
     numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp])],
     nameLower: input.customerName.trim().toLowerCase(), addressLower: input.address.trim().toLowerCase(),
   });
@@ -454,5 +454,10 @@ async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: s
     { productId: order.productId, phone: input.phone, whatsapp: input.whatsapp, customerName: input.customerName, address: input.address, createdAt: order.createdAt },
     candidates.map((c) => ({ id: c.id, reference: c.reference, productId: c.productId, phone: c.phone, whatsapp: c.whatsapp, customerName: c.customerName, address: c.address, status: c.status, createdAt: c.createdAt })),
   );
-  return { flags: refs.length ? [...flags, "probable_duplicate"] : flags, duplicateRefs: refs };
+  // Every order, any payment method: another recent order from the same address (taken from the same query, so no extra database call). Shared networks are common: a label for a person, never a refusal.
+  const sameIp = order.createdFromIp ? candidates.filter((c) => c.createdFromIp === order.createdFromIp).length : 0;
+  const out = [...flags];
+  if (refs.length) out.push("probable_duplicate");
+  if (sameIp > 0) out.push("same_ip_repeat");
+  return { flags: out, duplicateRefs: refs };
 }

@@ -6,6 +6,8 @@ import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
 import { evaluate, recordOutcome } from "../abuse/guardService";
 import { admit } from "../abuse/admission";
+import { abuseConfigFrom } from "../abuse/config";
+import { failedPaymentLimit, failedPaymentWaitSeconds } from "../abuse/failedPayments";
 import * as spamRepo from "../abuse/spamRepo";
 import { normalizePhone } from "../shared/normalizePhone";
 import { runInBackground } from "../shared/background";
@@ -137,6 +139,11 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
       phone: (body!.phone as string).trim(), nameLower: (body!.customerName as string).trim().toLowerCase(), seconds: SAME_ORDER_WINDOW_SECONDS,
     }))
     : null;
+  // Pay now only: how many of this address's / phone's payments were cancelled or declined in the last 24 hours. Sent with the other
+  // reads (no extra wait); it fails open. Pay on delivery never starts a payment, so it never asks.
+  const failLimit = failedPaymentLimit(c.env.FAILED_PAYMENT_LIMIT);
+  const failedRead = body?.paymentMethod === "pay_now" && (ip || phoneNorm) && !abuseConfigFrom(c.env as unknown as Record<string, string | undefined>).ipAllowlist.includes(ip ?? "")
+    ? settle(ordersRepo.recentFailedPayments(db, { ip, phoneNorm, limit: failLimit })) : null;
   const flagRead = phoneNorm ? settle(spamRepo.findActive(db, phoneNorm)) : null;
   // The product the order is for is read now, with the guard's own lookups, so the route does not start that read after them.
   // The route uses it only when its id matches the validated body; otherwise it reads for itself.
@@ -214,6 +221,21 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
       error: "ORDER_NOT_ACCEPTED",
       message: "We are unable to accept this order at the moment. If you believe this is a mistake, please contact us and we will help.",
     }, 403);
+  }
+
+  // Too many cancelled/declined Pay now payments: no new checkout (and so no call to Paystack) until the oldest one is 24 hours old.
+  // Not a block on the person: Pay on delivery, and the same order after the wait, are untouched. Fails open.
+  if (failedRead) {
+    const outcome = await failedRead;
+    if (outcome.ok) {
+      const wait = failedPaymentWaitSeconds(outcome.value, new Date(), failLimit);
+      if (wait > 0) {
+        c.header("Retry-After", String(wait));
+        return c.json({ error: "PAYMENT_RATE_LIMITED", message: "Too many payments did not complete.", retryAfterSeconds: wait }, 429);
+      }
+    } else {
+      console.error(JSON.stringify({ event: "failed_payment_lookup_failed", detail: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) }));
+    }
   }
 
   // Observation only. The verdict is logged; nothing acts on it (nothing below reads it, and the burst rules read `orders`,

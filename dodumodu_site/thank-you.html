@@ -264,6 +264,7 @@
               var result = await response.json();
               if (result.paymentStatus === "success") {
                 try { localStorage.removeItem("skincare_order_draft:" + order.slug); } catch (_) { /* nothing to clear */ }
+                try { sessionStorage.removeItem("skincare_order_idempotency_key"); } catch (_) { /* nothing to clear */ } // paid: the next order is a new one
                 messageEl.textContent = "Your payment is confirmed. Your order is secured and is being processed.";
                 statusEl.textContent = "Payment successful.";
                 paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
