@@ -157,12 +157,21 @@ assert.equal(qtyNote.dataset.tone, "info", "the notice reuses the message design
 assert.equal(codHint.textContent, "", "the payment hint does not repeat the bulk sentence");
 console.log("PASS: COD withdrawn at quantity 5 and the selection corrected to pay now");
 
-// Back under the ceiling: the notice goes, and a Pay now the form picked stays selected (never moved under the customer); COD is open again.
+// Back under the ceiling: the notice goes and, because the CUSTOMER never chose Pay now (the form did), nothing is selected: the choice is handed back.
 setQuantity(1);
 assert.equal(qtyNote.textContent, "", "the quantity notice clears");
 assert.equal(codRadio.disabled, false, "COD is open again");
-assert.equal(payNowRadio.checked, true, "Pay now stays selected");
-console.log("PASS: notice clears and Pay now stays selected when COD returns");
+assert.equal(payNowRadio.checked, false, "a Pay now the form picked is handed back");
+assert.equal(codRadio.checked || payNowRadio.checked, false, "nothing is pre-selected: the customer chooses");
+console.log("PASS: notice clears and the form's own Pay now pick is handed back when COD returns");
+
+// A Pay now the customer CHOSE themselves stays chosen, whatever the quantity does.
+payNowRadio.click();
+setQuantity(5);
+setQuantity(1);
+assert.equal(payNowRadio.checked, true, "the customer's own choice is never taken away");
+console.log("PASS: a Pay now the customer chose stays chosen");
+payNowRadio.checked = false;
 
 // A state outside the list, back under the ceiling: refused for the state, not
 // the quantity, and the message names the state the customer actually chose.
