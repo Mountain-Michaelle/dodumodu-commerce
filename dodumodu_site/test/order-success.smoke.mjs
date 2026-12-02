@@ -239,7 +239,10 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   const message = doc.getElementById("confirm-message").textContent;
   assert.match(message, /pay[- ]on[- ]delivery/i, "the message says what kind of order this is");
   assert.ok(message.length > 60, `the message actually explains the order: ${message}`);
-  assert.match(doc.getElementById("confirm-status").textContent, /call you/i, "it says the team will call");
+  const codPill = doc.getElementById("confirm-status");
+  assert.equal(codPill.textContent, "Order received", "the state is a short pill, not a sentence");
+  assert.equal(codPill.getAttribute("data-tone"), "ok");
+  assert.match(doc.querySelector(".confirm-next").textContent, /call or WhatsApp you/i, "it says the team will call");
   assert.match(doc.body.textContent, /What happens next/i, "there is a 'what happens next' section");
 
   // The reassurance the business asked for: someone is going to get in touch.
@@ -297,16 +300,22 @@ async function bootPayNowThankYou(paymentStatus) {
 {
   const dom = await bootPayNowThankYou("pending");
   const doc = dom.window.document;
-  assert.match(doc.getElementById("confirm-status").textContent, /pending confirmation/i);
-  assert.doesNotMatch(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
+  const pill = doc.getElementById("confirm-status");
+  assert.equal(pill.textContent, "Confirming payment");
+  assert.equal(pill.getAttribute("data-tone"), "pending", "still under confirmation is the purple tone");
+  assert.ok(pill.textContent.trim().split(/\s+/).length <= 2, "the state is at most two words");
+  assert.doesNotMatch(doc.getElementById("confirm-message").textContent + pill.textContent, /payment is confirmed|payment successful/i);
   dom.window.close();
   console.log("PASS: Pay Now remains explicitly pending until the backend confirms payment");
 }
 {
   const dom = await bootPayNowThankYou("success");
   const doc = dom.window.document;
-  assert.match(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
-  assert.match(doc.getElementById("confirm-message").textContent, /being processed/i);
+  const pill = doc.getElementById("confirm-status");
+  assert.equal(pill.textContent, "Payment successful");
+  assert.equal(pill.getAttribute("data-tone"), "ok", "a paid order is the green tone");
+  assert.doesNotMatch(doc.getElementById("confirm-message").textContent, /payment is confirmed/i, "the old redundant line is gone");
+  assert.match(doc.getElementById("confirm-message").textContent, /order is secured and is being processed/i);
   assert.match(doc.getElementById("next-payment").textContent, /contact you to confirm delivery/i);
   dom.window.close();
   console.log("PASS: Pay Now success is shown only from the backend status projection");
@@ -315,6 +324,7 @@ async function bootPayNowThankYou(paymentStatus) {
   const dom = await bootPayNowThankYou("failed");
   const doc = dom.window.document;
   assert.match(doc.getElementById("confirm-message").textContent, /could not confirm a successful payment/i);
+  assert.equal(doc.getElementById("confirm-status").getAttribute("data-tone"), "bad");
   assert.equal(doc.getElementById("retry-payment").hidden, false, "a terminal failed attempt exposes safe retry");
   dom.window.close();
   console.log("PASS: failed Pay Now exposes retry without creating another order");

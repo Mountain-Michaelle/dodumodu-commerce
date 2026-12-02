@@ -326,7 +326,7 @@ test("HAPPY PATH: Pay now -> hosted checkout -> pay -> back on the site, order i
 
   await s.page.click("#pay");
   await s.page.waitForURL("**/thank-you.html**", { timeout: 10_000 });
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   console.log(`  [timing] tap Pay (on Paystack) -> "payment confirmed" shown: ${Date.now() - s.log.t.atCheckout} ms`);
 
   const [order] = await ordersOf(s);
@@ -368,7 +368,7 @@ test("NO WEBHOOK: the browser callback alone settles the order, via server verif
   await fillAndSubmit(s);
   await toCheckout(s);
   await s.page.click("#pay");
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   const [order] = await ordersOf(s).then((r) => r.slice(-1));
   assert.equal(order.status, "paid");
   assert.equal(fake.calls.webhooksSent, 0);
@@ -432,7 +432,7 @@ test("DUPLICATE WEBHOOK: delivered twice, applied once", async () => {
   await fillAndSubmit(s);
   await toCheckout(s);
   await s.page.click("#pay");
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   await settleBackground();
   const order = (await ordersOf(s)).slice(-1)[0];
   const [attempt] = await attemptsFor(order.id);
@@ -588,7 +588,7 @@ test("DECLINE returns to the SAME order page with the typed details kept; the cu
   assert.equal((await attemptsFor(same[0].id)).length, 2, "...with a second payment attempt");
   assert.ok((await auditFor(same[0].id)).some((r) => r.eventType === "retry_checkout_created"), "...recorded in the trail");
   await s.page.click("#pay");
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   assert.equal(await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("skincare_order_draft:")).length), 0, "the draft is cleared once paid");
   await s.ctx.close();
 });
@@ -635,7 +635,7 @@ test("PAYSTACK DOWN (HTTP 500): the order is SAVED, the customer lands on the st
   assert.equal(all[0].reference, att.reference);
   assert.equal(fake.calls.initialize, 2, "initialized again only after Paystack confirmed it had never created the session");
   await s.page.click("#pay");
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   assert.equal((await ordersOf(s))[0].status, "paid");
   await s.ctx.close();
 });
@@ -727,7 +727,7 @@ test("SECRETS: the fake secret key never reaches the browser, pages or responses
   await fillAndSubmit(s);
   await toCheckout(s);
   await s.page.click("#pay");
-  await s.page.waitForFunction(() => /Your payment is confirmed/.test(document.body.innerText), null, { timeout: 15_000 });
+  await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   for (const body of seen) { assert.ok(!body.includes(FAKE_SECRET_KEY) && !body.includes(FAKE_WEBHOOK_SECRET)); }
   assert.ok(fake.calls.badAuth === 0, "every provider call carried the configured key");
   await s.ctx.close();

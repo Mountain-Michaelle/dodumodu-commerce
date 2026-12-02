@@ -34,13 +34,15 @@ Test the migration chain against a non-production database before production. Th
 - `PAYMENT_DEFAULT_PROVIDER=paystack`
 - `PAYMENT_ENABLED_PROVIDERS=paystack`
 - `PAYSTACK_SECRET_KEY` (secret)
-- `PAYSTACK_WEBHOOK_SECRET` (secret beginning `whsec_`)
-- `PAYSTACK_EXPECTED_DOMAIN=test` for sandbox
-- `PAYSTACK_CALLBACK_URL` pointing to the API's `/paystack/callback`
+- `PAYSTACK_WEBHOOK_SECRET` (secret): only if the Paystack dashboard shows a separate "Webhook signing secret" (it begins `whsec_`). Most accounts do not: the dashboard then has only the secret key, Paystack signs webhooks with it, and the right setting is `PAYSTACK_ALLOW_LEGACY_SIGNATURE=true` with this one left unset
+- `PAYSTACK_EXPECTED_DOMAIN=test` for sandbox, `live` for real money. It must match the key, or every verify is refused
+- `PAYSTACK_CALLBACK_URL` = `https://<your-worker>/paystack/callback`. Without it the customer is left on Paystack's own page after paying
 - `RECONCILE_CRON_SECRET` (secret used by the payment-job endpoint)
 - Existing `DATABASE_URL` and required Worker configuration
 
 Configure the Paystack dashboard webhook to `/paystack-webhook`. Set `RECONCILE_CRON_SECRET` as a Worker secret. The Cloudflare Cron Trigger runs the bounded job every five minutes; the protected endpoint remains available for controlled manual invocation.
+
+The three plain variables above live in `wrangler.toml` `[vars]`, not only in the dashboard: a deploy replaces dashboard-only variables with that file.
 
 Never put provider secrets in `wrangler.toml`, the storefront, or committed environment files. Use sandbox credentials for integration tests. Live enablement requires the merchant account to meet Paystack's eligibility and verification requirements.
 
