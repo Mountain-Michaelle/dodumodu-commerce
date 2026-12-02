@@ -26,7 +26,18 @@
      provides the breathing room, and the confirmation stays on the first screen. */
   .confirm-page{max-width:480px;margin:0 auto;padding:28px 20px 72px;text-align:center}
   .confirm-icon{width:56px;height:56px;color:#2f7d4f;margin:0 auto 16px}
-  .confirm-status{font-size:0.9rem;color:#6b5f59;margin-top:10px}
+  /* The payment state is a pill, not a sentence: it sits directly under the heading so it is the first thing read, and it keeps one
+     shape whatever the state. Light tinted fill + dark text of the same hue (all pairs are above 7:1, WCAG AAA); the dot repeats the
+     state for anyone who cannot rely on colour. Empty = not shown, so no state yet means no stray pill. */
+  .confirm-status{display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;padding:7px 16px;border-radius:999px;font-size:.92rem;font-weight:700;line-height:1.2;background:#ece6fb;color:#44228f}
+  .confirm-status:empty{display:none}
+  .confirm-status::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:currentColor}
+  .confirm-status[data-tone=ok]{background:#dcf3e3;color:#0e4f2a}
+  .confirm-status[data-tone=bad]{background:#fde8e6;color:#8a1a12}
+  @media (prefers-reduced-motion:no-preference){
+    .confirm-status[data-tone=pending]::before{animation:status-pulse 1.3s ease-in-out infinite}
+    @keyframes status-pulse{50%{opacity:.25}}
+  }
   .retry-payment{display:inline-block;margin:12px auto 0;padding:11px 18px;border:0;border-radius:8px;background:#084d02;color:#fff;font:inherit;font-weight:600;cursor:pointer}
   .retry-payment[hidden]{display:none}
   .order-summary{text-align:left;margin-top:24px}
@@ -105,8 +116,8 @@
   <a class="brand-bar" href="/" aria-label="DODUMODU home"><svg class="dm dm-hero dm-run dm-once" viewBox="1 -16 2142 504" width="240" height="60" aria-hidden="true" focusable="false"><g transform="translate(750 441)"><g class="dm-b"><use href="#dm-b" x="-750" y="-441"/></g></g><g transform="translate(456 346)"><use class="dm-r" href="#dm-o"/></g><g transform="translate(1670 346)"><use class="dm-r" href="#dm-o"/></g><g class="dm-s" fill="none" stroke="url(#dm-f)" stroke-width="14" stroke-linecap="round"><g transform="translate(1710.5 207.5)"><path d="M0 0h390"/></g><g transform="translate(1805.5 262)"><path d="M0 0h200"/></g><g transform="translate(1812.5 324.5)"><path d="M0 0h320"/></g><g transform="translate(1812.5 390.5)"><path d="M0 0h250"/></g><g transform="translate(1784.5 456.5)"><path d="M0 0h140"/></g></g></svg></a>
   <svg class="confirm-icon" aria-hidden="true"><use href="#icon-check"></use></svg>
   <h1>We've received your order</h1>
+  <p class="confirm-status" id="confirm-status" role="status" aria-live="polite" data-tone="pending"></p>
   <p id="confirm-message">Hang tight while we confirm the details.</p>
-  <p class="confirm-status" id="confirm-status"></p>
   <button class="retry-payment" id="retry-payment" type="button" hidden>Try payment again</button>
   <div id="order-summary" class="order-summary price-breakdown"></div>
 
@@ -166,24 +177,31 @@
     var paymentReference = callbackReference || order.reference || "";
     if (!raw && !paymentReference) return;
 
+    // The state pill: a tone (ok / pending / bad) and at most two words. Longer explanations belong in the paragraph below it.
+    function setStatus(tone, text) {
+      statusEl.setAttribute("data-tone", tone);
+      statusEl.textContent = text;
+    }
+
     // Each branch says what actually happens next, and roughly how long it takes.
     // A bare "we received it" leaves the customer unsure whether the order went
     // through, what they are waiting for, and whether they owe anything else.
     var isCodOrder = order.paymentMethod === "cod" || (!order.paymentMethod && order.status === "confirmed_cod");
     if (isCodOrder) {
       messageEl.textContent = "Your pay-on-delivery order is in. There is nothing more to pay online \u2014 our rider settles with you when your order arrives.";
-      statusEl.textContent = "We will call you shortly to agree a delivery time.";
+      setStatus("ok", "Order received");
       paymentNoteEl.textContent = "Nothing more to pay online: you pay the rider in cash on delivery.";
     } else if (callbackReference) {
       messageEl.textContent = "Your payment is being confirmed securely.";
-      statusEl.textContent = "Checking the payment status with our server…";
+      setStatus("pending", "Confirming payment");
       paymentNoteEl.textContent = "Please keep this page open briefly. We will show the confirmed result here.";
     } else if (order.checkoutUrl) {
-      messageEl.textContent = "One more step — complete your payment to finish the order.";
-      statusEl.innerHTML = '<a class="pay-link" href="' + esc(order.checkoutUrl) + '">Continue to payment</a>';
+      messageEl.innerHTML = 'One more step \u2014 complete your payment to finish the order.<br><a class="pay-link" href="' + esc(order.checkoutUrl) + '">Continue to payment</a>';
+      setStatus("pending", "Awaiting payment");
       paymentNoteEl.textContent = "Pay online to secure your order, or message us if you would rather sort it out another way.";
     } else {
       messageEl.textContent = "Your order is saved. We are confirming the payment now \u2014 this normally takes under a minute.";
+      setStatus("pending", "Confirming payment");
       paymentNoteEl.textContent = "We will message you on the number you gave us as soon as the payment is confirmed.";
     }
 
@@ -247,7 +265,8 @@
               }
               window.location.assign(retryResult.checkoutUrl);
             } catch (error) {
-              statusEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
+              setStatus("bad", "Not completed");
+              messageEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
               retryButton.disabled = false;
               retryButton.textContent = "Try payment again";
             }
@@ -265,8 +284,8 @@
               if (result.paymentStatus === "success") {
                 try { localStorage.removeItem("skincare_order_draft:" + order.slug); } catch (_) { /* nothing to clear */ }
                 try { sessionStorage.removeItem("skincare_order_idempotency_key"); } catch (_) { /* nothing to clear */ } // paid: the next order is a new one
-                messageEl.textContent = "Your payment is confirmed. Your order is secured and is being processed.";
-                statusEl.textContent = "Payment successful.";
+                messageEl.textContent = "Your order is secured and is being processed.";
+                setStatus("ok", "Payment successful");
                 paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
                 return;
               }
@@ -279,12 +298,12 @@
                   return;
                 }
                 messageEl.textContent = "We could not confirm a successful payment for this order.";
-                statusEl.textContent = "Payment not completed.";
+                setStatus("bad", "Not completed");
                 paymentNoteEl.textContent = "You can try a new secure payment session. Your order and previous attempt remain recorded.";
                 showRetry();
                 return;
               }
-              statusEl.textContent = "Payment is still pending confirmation…";
+              setStatus("pending", "Confirming payment");
             }
           } catch (_) {
             // A temporary network failure must not be presented as a failed payment.
@@ -292,11 +311,11 @@
           if (attempt < 7) await new Promise(function (resolve) { setTimeout(resolve, 2000); });
         }
         messageEl.textContent = "Your order is saved, but payment has not been confirmed yet.";
-        statusEl.textContent = "Payment is still pending verification. Please do not treat this order as paid.";
+        setStatus("pending", "Still confirming");
         // The checkout may simply never have been issued (the payment provider errored while the order was placed). The same button asks
         // the server to resume this order's payment; it answers "still being verified" when that is not safe yet.
         showRetry();
-        paymentNoteEl.textContent = "If this message remains, contact our team with your order reference. You can retry once the previous attempt is confirmed as unsuccessful.";
+        paymentNoteEl.textContent = "Please do not treat this order as paid yet. If this message remains, contact our team with your order reference. You can retry once the previous attempt is confirmed as unsuccessful.";
       })();
     }
   })();

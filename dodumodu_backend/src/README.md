@@ -91,12 +91,14 @@ enforces it.
 ENVIRONMENT = "production"                                   # also fails Turnstile closed
 PAYMENT_DEFAULT_PROVIDER = "paystack"
 PAYMENT_ENABLED_PROVIDERS = "paystack"
-PAYSTACK_EXPECTED_DOMAIN = "live"
+PAYSTACK_EXPECTED_DOMAIN = "test"                            # "live" together with the sk_live_ key
+PAYSTACK_ALLOW_LEGACY_SIGNATURE = "true"                     # webhook signed with the secret key (no whsec_ field in the dashboard)
+PAYSTACK_CALLBACK_URL = "https://<your-worker>/paystack/callback"
 ALLOWED_ORIGINS = "https://yourdomain.com,https://yourproject.pages.dev"
 ```
 
 `wrangler secret put`: `DATABASE_URL`, `PAYSTACK_SECRET_KEY`,
-`PAYSTACK_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`,
+`TURNSTILE_SECRET_KEY`,
 `RECONCILE_CRON_SECRET`.
 
 ## cron-job.org

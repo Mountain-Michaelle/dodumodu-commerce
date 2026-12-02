@@ -8,6 +8,7 @@ import {
   copyToClipboard, listScaffold,
 } from "../ui.js";
 import { markAsSpam, revertSpamFlag } from "./spam.js";
+import { paymentSection } from "./paymentPanel.js";
 import { orderBadges, orderEvidenceSection, duplicateSummary, checkOutcome, reasonChip } from "./evidence.js";
 
 // Orders placed with packages carry what was chosen (orders.package_items). These two helpers are the only
@@ -915,37 +916,8 @@ export function ordersView({ shell, identity }) {
             : el("span", { class: "muted", text: "Not delivered" })],
         ]),
 
-        el("h3", { class: "detail-heading", text: "Payment attempts" }),
-        (Array.isArray(data.paymentAttempts) ? data.paymentAttempts : []).length === 0
-          ? el("p", { class: "muted", text: "No recorded payment attempts. Historical OPay payments may predate the attempt ledger." })
-          : (data.paymentAttempts || []).map((attempt) => el("div", { class: "detail-block" },
-            definitionList([
-              ["Provider", attempt.provider],
-              ["Attempt status", attempt.status],
-              ["Payment reference", el("code", { class: "reference", text: attempt.reference })],
-              ["Amount", `${attempt.amountKobo} ${attempt.currency} minor units`],
-              ["Provider transaction", attempt.providerTransactionId ? el("code", { class: "reference", text: attempt.providerTransactionId }) : el("span", { class: "muted", text: "Not returned" })],
-              ["Provider reference", attempt.providerReference ? el("code", { class: "reference", text: attempt.providerReference }) : el("span", { class: "muted", text: "Not returned" })],
-              ["Access code", attempt.accessCode ? el("code", { class: "reference", text: attempt.accessCode }) : el("span", { class: "muted", text: "Not returned" })],
-              ["Idempotency key", el("code", { class: "reference", text: attempt.idempotencyKey || "—" })],
-              ["Created", attempt.createdAt ? formatDateTime(attempt.createdAt) : "—"],
-              ["Provider environment", attempt.providerDomain || el("span", { class: "muted", text: "Not available" })],
-              ["Last verified", attempt.lastVerifiedAt ? formatDateTime(attempt.lastVerifiedAt) : el("span", { class: "muted", text: "Not verified" })],
-              ["Failure code", attempt.failureCode || el("span", { class: "muted", text: "None" })],
-            ]))),
-
-        el("h3", { class: "detail-heading", text: "Payment timeline (newest first)" }),
-        (Array.isArray(data.paymentAudit) ? data.paymentAudit : []).length === 0
-          ? el("p", { class: "muted", text: "No payment events recorded." })
-          : (data.paymentAudit || []).map((event) => el("div", { class: "detail-block" },
-            definitionList([
-              ["Event", event.eventType],
-              ["Provider", event.provider],
-              ["Outcome", event.outcome],
-              ["Attempt", event.paymentAttemptId ? `#${event.paymentAttemptId}` : el("span", { class: "muted", text: "Order-level" })],
-              ["Recorded", event.createdAt ? formatDateTime(event.createdAt) : "—"],
-              ["Details", JSON.stringify(event.detail || {})],
-            ]))),
+        // The payment state in words, the references an audit needs, and the attempts and timeline behind them (views/paymentPanel.js).
+        ...paymentSection(order, data.paymentAttempts, data.paymentAudit),
         // The spam panel sits ABOVE the history, and only when a flag is active: an
         // unflagged order shows no section at all rather than an empty one.
         // Evidence first: whether this is a returning customer or a possible duplicate

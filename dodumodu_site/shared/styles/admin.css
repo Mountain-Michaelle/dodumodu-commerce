@@ -1309,3 +1309,14 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .order-package-name { min-width: 0; overflow-wrap: anywhere; }
 .order-package-price { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
 .order-item-line { overflow-wrap: anywhere; }
+
+/* Order modal, payment part (views/paymentPanel.js) */
+.payment-summary { display: flex; flex-direction: column; gap: .5rem; }
+.payment-state-text { margin: 0; max-width: 62ch; font-size: .8125rem; line-height: 1.5; }
+.payment-ref { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.payment-ref .reference { font-size: .8125rem; color: var(--text); overflow-wrap: anywhere; user-select: all; }
+.payment-attempt-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.payment-raw { margin-top: .5rem; }
+.payment-raw summary { cursor: pointer; font-size: .75rem; }
+.payment-raw pre { margin: .375rem 0 0; padding: .5rem; max-height: 12rem; overflow: auto; font-size: .75rem; background: var(--surface-alt); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge-neutral { background: var(--surface-alt); color: var(--text-muted); }
