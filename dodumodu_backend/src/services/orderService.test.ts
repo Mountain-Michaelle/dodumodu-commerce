@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import type { OrderInput } from "../validation/orderSchema";
-import { orderService, ProductNotFoundError, InvalidQuantityError, PackageNotFoundError, PriceChangedError, PaymentUnavailableError, PaymentMethodMismatchError } from "./orderService";
+import { orderService, ProductNotFoundError, InvalidQuantityError, PackageNotFoundError, PaymentUnavailableError, PaymentMethodMismatchError } from "./orderService";
 import { CodNotAvailableError } from "./codPolicyService";
 import { ordersRepo } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
@@ -318,37 +318,13 @@ test("packages: the pay-on-delivery ceiling counts ITEMS, so 2 trios (6 bottles)
   assert.equal(last().quantity, 3);
 });
 
-test("price guard: the total the customer was shown must equal the server's, or the order is refused untouched", async () => {
+test("the price is always the server's: an order is never refused over the price a page showed (a cached page may still send its old total)", async () => {
   withPackages();
-  await place("duo", 2, { expectedAmount: 3780000 });
-  assert.equal(last().amount, 3780000, "5,400,000 less 30% = 3,780,000: matches, so the order is placed");
+  await place("duo", 2, { expectedAmount: 1 } as never);
+  assert.equal(last().amount, 3780000, "priced from the live product row, whatever the page claimed");
   inserted = [];
-  for (const shown of [3780001, 3779999, 0, 5400000]) {
-    await assert.rejects(() => place("duo", 2, { expectedAmount: shown }), (e: unknown) => e instanceof PriceChangedError && e.currentAmount === 3780000, String(shown));
-  }
-  assert.equal(inserted.length, 0, "nothing written");
-  await place("duo", 2); // a client that does not send it (older page) is priced normally
+  await place("duo", 2);
   assert.equal(last().amount, 3780000);
-});
-
-test("price guard: a mismatch is refused BEFORE any payment checkout is created", async () => {
-  withPackages();
-  let checkouts = 0;
-  const original = paymentService.createCheckout;
-  paymentService.createCheckout = async () => { checkouts += 1; return "https://pay.example/x"; };
-  try {
-    await assert.rejects(() => place("duo", 1, { expectedAmount: 1 }), PriceChangedError);
-    assert.equal(checkouts, 0, "no checkout session for an order that was refused");
-    await place("duo", 1, { expectedAmount: 1957500 });
-    assert.equal(checkouts, 1);
-  } finally { paymentService.createCheckout = original; }
-});
-
-test("price guard: also protects a product without packages", async () => {
-  stubRepos();
-  await assert.rejects(() => orderService.createOrder(db, env, order({ quantity: 2, expectedAmount: 1 })), PriceChangedError);
-  await orderService.createOrder(db, env, order({ quantity: 2, expectedAmount: 2700000 }));
-  assert.equal(last().amount, 2700000);
 });
 
 test("packages: a product WITHOUT packages cannot be ordered by package id, and still prices unit x quantity with its tiers", async () => {

@@ -7,7 +7,7 @@ import { pgDriver, closePools } from "../dbDrivers/pg";
 import { discountTiers, orders, orderStatusHistory, products } from "../schema";
 import { discountTiersRepo } from "../data/discountTiersRepo";
 import { ordersRepo } from "../data/ordersRepo";
-import { orderService, PackageNotFoundError, PriceChangedError } from "./orderService";
+import { orderService, PackageNotFoundError } from "./orderService";
 import { productService } from "./productService";
 import type { Env } from "../env";
 import type { OrderInput } from "../validation/orderSchema";
@@ -126,18 +126,6 @@ test("packages and per-product tiers against a real database", { skip }, async (
       got.push(placed.discountBps ?? -1);
     }
     assert.deepEqual(got, [1000, 3000, 2709, 0, 2750]);
-  });
-
-  await t.test("a stale price is refused and writes no row: the customer is never charged a total they were not shown", async () => {
-    const shown = 2700000 - Math.round(2700000 * 2750 / 10000); // what the page printed for 1 duo
-    const before = (await db.select({ n: orders.id }).from(orders).where(eq(orders.productId, other.id))).length;
-    await orderService.createOrder(db, env, order(other.id, { packageId: "duo", quantity: 1, expectedAmount: shown }));
-    // an admin raises the price after the page was built
-    await db.update(products).set({ packageOptions: PACKAGES.map((p) => (p.id === "duo" ? { ...p, price: 3000000 } : p)) as never }).where(eq(products.id, other.id));
-    await assert.rejects(() => orderService.createOrder(db, env, order(other.id, { packageId: "duo", quantity: 1, expectedAmount: shown })), PriceChangedError);
-    const after = (await db.select({ n: orders.id }).from(orders).where(eq(orders.productId, other.id))).length;
-    assert.equal(after, before + 1, "only the first order exists");
-    await db.update(products).set({ packageOptions: PACKAGES as never }).where(eq(products.id, other.id));
   });
 
   await t.test("a later price change never touches an order already placed", async () => {

@@ -4,7 +4,7 @@ import {
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
-import { bundleQuantity, computePackageBreakdown, computePriceBreakdown } from "./pricing.js";
+import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
@@ -124,15 +124,7 @@ export function initProductPage({ slug, productId }) {
     return pkg ? bundleQuantity(pkg) * pricing.quantity : pricing.quantity;
   };
 
-  // The total on screen, computed by the same functions that paint it. It is sent with the order ONLY so the server can
-  // refuse (not trust) an order whose price changed after this page was built; the server prices everything itself.
-  const currentAmount = () => {
-    const pkg = hasPackages() ? chosenPackage() : null;
-    return pkg
-      ? computePackageBreakdown({ ...pkg, price: pkg.price ?? pricing.product.price }, pricing.quantity).amount
-      : computePriceBreakdown(pricing.product.price, pricing.quantity, pricing.discountTiers).amount;
-  };
-  const collectPayload = () => ({ ...collectOrderPayload(form, productId), expectedAmount: currentAmount() });
+  const collectPayload = () => collectOrderPayload(form, productId);
 
   function rerenderPricing() {
     const pkg = hasPackages() ? chosenPackage() : null;
