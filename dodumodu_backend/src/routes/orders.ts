@@ -4,10 +4,11 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { orderGuard, type OrderGuardVars, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
-import { orderSchema } from "../validation/orderSchema";
+import { orderCreateSchema } from "../validation/orderSchema";
 import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
+import { discountTiersRepo } from "../data/discountTiersRepo";
 import { CodNotAvailableError } from "../services/codPolicyService";
 import { sendInBackground, sendOrderBackup, sendOrderFailureAlert } from "../services/orderBackupMailer";
 import { swallow, logError } from "../shared/logger";
@@ -17,7 +18,7 @@ import type { Db } from "../db";
 import type { OrderInput } from "../validation/orderSchema";
 import { resolveOrderApi, isOrderPath, checkOrderOrigin, LEGACY_ORDER_PATH } from "../config/orderApi";
 
-export const ordersRoute = new Hono<{ Bindings: Env; Variables: { parsedBody: unknown; prefetchedOrder?: OrderRow | null } }>();
+export const ordersRoute = new Hono<{ Bindings: Env; Variables: { parsedBody: unknown; prefetchedOrder?: OrderRow | null; productPrefetch?: Promise<Awaited<ReturnType<typeof productsRepo.findById>> | null> } }>();
 
 // Exported for tests only: the fail-closed rules here are security-relevant, so
 // they need to be provable without a real Cloudflare round trip. The schema above
@@ -135,7 +136,7 @@ async function orderAddressGate(c: Context<{ Bindings: Env; Variables: OrderGuar
 
 const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars }>) => {
   const body = c.get("parsedBody");
-  const parsed = orderSchema.safeParse(body);
+  const parsed = orderCreateSchema.safeParse(body);
   if (!parsed.success) {
     // A malformed body is an INPUT QUALITY problem, not proof of abuse. It is
     // recorded so the shadow report can show how much traffic fails to parse, and
@@ -165,12 +166,18 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   const reqMeta = { ip: remoteIp || null, deviceId: c.get("deviceId") ?? null, clientKind: c.get("clientKind") ?? null, browser: c.get("browser") ?? null };
   // Two independent reads (the product, and the spam-hold decision) go out together instead of one after the other. The hold
   // decision's outcome, including a thrown domain error, is kept as a value and handled below exactly where it always was.
-  const productRead = productsRepo.findById(db, parsed.data.productId).catch(() => null);
+  // The guard already started this read with its own lookups; it is used only when it is for this very product id.
+  const productRead = (c.get("productPrefetch") ?? Promise.resolve(null))
+    .then((p) => (p && p.id === parsed.data.productId ? p : productsRepo.findById(db, parsed.data.productId)))
+    .catch(() => null);
   const holdRead = isReplay ? null : decideHold(db, c.env, parsed.data, reqMeta).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
   const product = await productRead;
+  // The discount tiers (a product without packages) are read while the hold decision is still in flight, not after it.
+  const tiersRead = product && product.active && !(Array.isArray(product.packageOptions) && product.packageOptions.length > 0) && !isReplay
+    ? discountTiersRepo.findActive(db, product.id).catch(() => null) : undefined;
   const checkEnabled = product?.botCheckEnabled !== false;
   const token = parsed.data.turnstileToken;
 
@@ -213,6 +220,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
         return c.json({
           orderId: HELD_ORDER_ID_BASE + hold.held.id,
           reference: hold.held.reference,
+          paymentMethod: parsed.data.paymentMethod,
           status: "confirmed_cod",
           flaggedLate: view.flaggedLate, packageId: view.packageId, packageItems: view.packageItems, quantity: view.quantity, unitPrice: view.unitPrice,
           subtotal: view.subtotal, discountPercent: view.discountPercent, discountBps: view.discountBps, discountAmount: view.discountAmount, amount: view.amount,
@@ -237,8 +245,11 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     const { order, checkoutUrl } = await orderService.createOrder(db, c.env, parsed.data, {
       // The row the guard already found, so a replay does not repeat the lookup.
       prefetched: c.get("prefetchedOrder") ?? null,
+      // The guard already found no order under this key; createOrder does not ask again (the unique constraint still decides a race).
+      idempotencyKeyUnused: c.get("idempotencyKeyUnused") === true,
       // The product record read a moment ago FOR THIS REQUEST (never one cached from another order): it is not read twice.
       product: product ?? undefined,
+      tiersRead,
       // The same header the abuse layer keyed on, so the two cannot disagree about
       // which address an order came from.
       ip: remoteIp || null,
@@ -270,6 +281,10 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     return c.json({
       orderId: order.id,
       reference: order.reference,
+      customerEmail: order.customerEmail,
+      // Echoed to the browser that just sent it: with no email on file, this (with the reference) is how "Try payment again" proves the order is theirs.
+      phone: order.phone,
+      paymentMethod: order.paymentMethod,
       status: order.status,
       flaggedLate: order.flaggedLate,
       packageId: order.packageId,
@@ -310,8 +325,34 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
       }, 400);
     }
     if (err instanceof PaymentUnavailableError) {
-      // Pay Now can't proceed (OPay not configured, or provider down).
-      // Return 400 so the client shows a real message instead of a 500.
+      // Payment initialization can fail AFTER orderService has committed the order.
+      // Recover that row by idempotency key and return it as an accepted order so the
+      // browser keeps the same reference and the thank-you page can show pending/failed
+      // status from the backend, with the existing-order retry path when eligible.
+      const saved = await ordersRepo.findByIdempotencyKey(db, parsed.data.idempotencyKey).catch(() => null);
+      if (saved && saved.paymentMethod === "pay_now") {
+        created = true;
+        noteOrderOutcomeInBackground(c, "created", { status: saved.status, id: saved.id });
+        return c.json({
+          orderId: saved.id,
+          reference: saved.reference,
+          customerEmail: saved.customerEmail,
+          phone: saved.phone,
+          paymentMethod: saved.paymentMethod,
+          status: saved.status,
+          flaggedLate: saved.flaggedLate,
+          packageId: saved.packageId,
+          packageItems: saved.packageItems ?? null,
+          quantity: saved.quantity,
+          unitPrice: saved.unitPrice,
+          subtotal: saved.subtotal,
+          discountPercent: saved.discountPercent,
+          discountAmount: saved.discountAmount,
+          amount: saved.amount,
+          checkoutUrl: null,
+          paymentInitializationPending: true,
+        });
+      }
       failed("payment_unavailable");
       return c.json({ error: err.message }, 400);
     }
@@ -405,7 +446,7 @@ async function afterOrder(a: {
 async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: string[]) {
   const numbers = [normalizePhone(input.phone), normalizePhone(input.whatsapp)].filter((n): n is string => Boolean(n));
   const candidates = await ordersRepo.duplicateCandidates(db, {
-    productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000),
+    productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000), ip: order.createdFromIp,
     numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp])],
     nameLower: input.customerName.trim().toLowerCase(), addressLower: input.address.trim().toLowerCase(),
   });
@@ -413,5 +454,10 @@ async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: s
     { productId: order.productId, phone: input.phone, whatsapp: input.whatsapp, customerName: input.customerName, address: input.address, createdAt: order.createdAt },
     candidates.map((c) => ({ id: c.id, reference: c.reference, productId: c.productId, phone: c.phone, whatsapp: c.whatsapp, customerName: c.customerName, address: c.address, status: c.status, createdAt: c.createdAt })),
   );
-  return { flags: refs.length ? [...flags, "probable_duplicate"] : flags, duplicateRefs: refs };
+  // Every order, any payment method: another recent order from the same address (taken from the same query, so no extra database call). Shared networks are common: a label for a person, never a refusal.
+  const sameIp = order.createdFromIp ? candidates.filter((c) => c.createdFromIp === order.createdFromIp).length : 0;
+  const out = [...flags];
+  if (refs.length) out.push("probable_duplicate");
+  if (sameIp > 0) out.push("same_ip_repeat");
+  return { flags: out, duplicateRefs: refs };
 }

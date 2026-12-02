@@ -3,8 +3,11 @@ import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
+import { productsRepo } from "../data/productsRepo";
 import { evaluate, recordOutcome } from "../abuse/guardService";
 import { admit } from "../abuse/admission";
+import { abuseConfigFrom } from "../abuse/config";
+import { failedPaymentLimit, failedPaymentWaitSeconds } from "../abuse/failedPayments";
 import * as spamRepo from "../abuse/spamRepo";
 import { normalizePhone } from "../shared/normalizePhone";
 import { runInBackground } from "../shared/background";
@@ -43,6 +46,10 @@ function readIp(c: Context<{ Bindings: Env; Variables: Vars }>): string | null {
 export type OrderGuardVars = {
   parsedBody: unknown;
   prefetchedOrder?: OrderRow | null;
+  /** The product read started by the guard (null when it found none or failed). The route uses it only if the id matches. */
+  productPrefetch?: Promise<Awaited<ReturnType<typeof productsRepo.findById>> | null>;
+  /** True when the guard looked the idempotency key up for this request and found no order. */
+  idempotencyKeyUnused?: boolean;
   /** The verified address, or null. */
   clientIp?: string | null;
   /** The client-declared device token, or null. NOT a fingerprint. */
@@ -132,13 +139,30 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
       phone: (body!.phone as string).trim(), nameLower: (body!.customerName as string).trim().toLowerCase(), seconds: SAME_ORDER_WINDOW_SECONDS,
     }))
     : null;
+  // Pay now only: how many of this address's / phone's payments were cancelled or declined in the last 24 hours. Sent with the other
+  // reads (no extra wait); it fails open. Pay on delivery never starts a payment, so it never asks.
+  const failLimit = failedPaymentLimit(c.env.FAILED_PAYMENT_LIMIT);
+  const failedRead = body?.paymentMethod === "pay_now" && (ip || phoneNorm) && !abuseConfigFrom(c.env as unknown as Record<string, string | undefined>).ipAllowlist.includes(ip ?? "")
+    ? settle(ordersRepo.recentFailedPayments(db, { ip, phoneNorm, limit: failLimit })) : null;
   const flagRead = phoneNorm ? settle(spamRepo.findActive(db, phoneNorm)) : null;
+  // The product the order is for is read now, with the guard's own lookups, so the route does not start that read after them.
+  // The route uses it only when its id matches the validated body; otherwise it reads for itself.
+  if (body && typeof body.productId === "number" && Number.isInteger(body.productId)) {
+    c.set("productPrefetch", productsRepo.findById(db, body.productId).catch(() => null));
+  }
+  // The admission check (an index lookup for an active block) does not depend on anything above, so it is in flight with them
+  // instead of after them. Its answer is still read in the same place and order as before: a replay and a manual flag outrank it.
+  const admissionRead = settle(admit(db, c.env, { ip, deviceId }, (event) => {
+    // Everything here is server-side only. None of this text reaches the customer.
+    console.warn(JSON.stringify(event));
+  }, (work) => runInBackground(c, work, "abuse_burst_observation_failed")));
 
   let replay = false;
   if (idempotencyKey && idempotencyKey.length > 0) {
     try {
       const existing = await ordersRepo.findByIdempotencyKey(db, idempotencyKey);
       replay = existing !== null;
+      if (!replay) c.set("idempotencyKeyUnused", true);
       if (replay) {
         // Hand the row to the route so createOrder does not repeat the lookup.
         // One authority, one lookup: the route still falls back to querying itself
@@ -199,6 +223,21 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     }, 403);
   }
 
+  // Too many cancelled/declined Pay now payments: no new checkout (and so no call to Paystack) until the oldest one is 24 hours old.
+  // Not a block on the person: Pay on delivery, and the same order after the wait, are untouched. Fails open.
+  if (failedRead) {
+    const outcome = await failedRead;
+    if (outcome.ok) {
+      const wait = failedPaymentWaitSeconds(outcome.value, new Date(), failLimit);
+      if (wait > 0) {
+        c.header("Retry-After", String(wait));
+        return c.json({ error: "PAYMENT_RATE_LIMITED", message: "Too many payments did not complete.", retryAfterSeconds: wait }, 429);
+      }
+    } else {
+      console.error(JSON.stringify({ event: "failed_payment_lookup_failed", detail: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) }));
+    }
+  }
+
   // Observation only. The verdict is logged; nothing acts on it (nothing below reads it, and the burst rules read `orders`,
   // not these counters). So it runs in the background and the customer's order does not wait for three counter writes.
   // evaluate() never throws and fails open on its own; anything that still escapes is logged.
@@ -217,12 +256,9 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
   //
   // With RL_AUTO_BLOCK=shadow this logs what it would have done and refuses nobody.
   // It is inert until the switch is set to "on", which is a deliberate act.
-  const admission = await admit(db, c.env, { ip, deviceId }, (event) => {
-    // Everything here is server-side only. None of this text reaches the customer:
-    // the refusal body below is fixed copy, so a rule name, a device token or the
-    // word "spam" can never leak into the browser.
-    console.warn(JSON.stringify(event));
-  }, (work) => runInBackground(c, work, "abuse_burst_observation_failed"));
+  const admissionOutcome = await admissionRead;
+  if (!admissionOutcome.ok) throw admissionOutcome.error; // admit() fails open itself and does not throw; this keeps the old behaviour if it ever does
+  const admission = admissionOutcome.value;
   if (!admission.allowed) {
     // Retry-After is the authoritative machine-readable form; the body repeats it so
     // a fetch() caller can show it without parsing headers.

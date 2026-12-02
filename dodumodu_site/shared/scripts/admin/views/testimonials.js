@@ -1,4 +1,4 @@
-import { el, mount } from "../dom.js";
+import { el, mount, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminPagination, adminField, fieldset, saveBar, readForm, applyFieldErrors,
@@ -51,7 +51,7 @@ export function testimonialsView({ shell, identity }) {
         rowKey: (row) => row.id,
         onRowClick: (row) => openForm(row),
         columns: [
-          { label: "Title", render: ({ row }) => el("span", { class: "strong", text: row.title }) },
+          { label: "Title", render: ({ row }) => clipped(row.title, { class: "strong" }) },
           { label: "Kind", render: ({ row }) => statusBadge(row.kind === "whatsapp" ? "unprocessed" : "active", row.kind === "whatsapp" ? "Screenshot" : "Review") },
           { label: "Product", render: ({ row }) => (row.productId
             ? el("span", { text: (products.find((p) => p.id === row.productId) || {}).name || `#${row.productId}` })

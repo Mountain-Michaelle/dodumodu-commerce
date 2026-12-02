@@ -76,7 +76,9 @@ test("quiet first send, then the token send under a NEW key from the same addres
   const b2 = await second.json() as { orderId: number };
   assert.equal(b2.orderId, b1.orderId, "the same order is returned");
   assert.equal(await count(phone), 1, "no second row");
-  const [o] = (await db.select().from(orders).where(eq(orders.id, b1.orderId)));
+  // The upgrade is finished after the answer (background), so wait for it instead of reading at once.
+  let [o] = (await db.select().from(orders).where(eq(orders.id, b1.orderId)));
+  for (let i = 0; i < 40 && o.botCheck !== "verified"; i++) { await new Promise((r) => setTimeout(r, 50)); [o] = await db.select().from(orders).where(eq(orders.id, b1.orderId)); }
   assert.equal(o.createdFromIp, ip, "the exact address is stored with the order");
   assert.equal(o.botCheck, "verified", "the token send upgraded the same order");
 });

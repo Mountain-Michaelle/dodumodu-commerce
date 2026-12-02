@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const vars = (toml.split("[vars]")[1] ?? "").split(/\n\[/)[0];
 const live = vars.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-const SECRET = /^(OPAY_(SECRET_KEY|WEBHOOK_SECRET|PUBLIC_KEY|MERCHANT_ID)|DEPLOY_TRIGGER_SECRET|GITHUB_DEPLOY_TOKEN|RECONCILE_CRON_SECRET|TURNSTILE_SECRET_KEY|RESEND_API_KEY|DATABASE_URL|ANALYTICS_IP_HMAC_SECRET)\s*=/;
+const SECRET = /^(PAYSTACK_(SECRET_KEY|WEBHOOK_SECRET)|DEPLOY_TRIGGER_SECRET|GITHUB_DEPLOY_TOKEN|RECONCILE_CRON_SECRET|TURNSTILE_SECRET_KEY|RESEND_API_KEY|DATABASE_URL|ANALYTICS_IP_HMAC_SECRET)\s*=/;
 const problems = [];
 for (const l of live) {
   const name = l.split("=")[0].trim();

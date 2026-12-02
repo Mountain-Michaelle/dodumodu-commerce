@@ -109,6 +109,7 @@
 <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity"><span aria-hidden="true">+</span></button>
 </div>
 </div>
+<p id="cod-qty-note" role="status" aria-live="polite"></p>
 <div class="field-error"></div>
 </div>
 <div id="price-breakdown" class="price-breakdown" aria-live="polite"></div>
@@ -139,14 +140,7 @@
 <label for="state">State</label>
 <select id="state" name="state" required>
 <option value="">Select your state</option>
-<option>Lagos</option>
-<option>Ogun</option>
-<option>Enugu</option>
-<option>Abuja</option>
-<option>Rivers</option>
-<option>Kano</option>
-<option>Oyo</option>
-<option>Other</option>
+{{STATE_OPTIONS}}
 </select>
 <div class="field-error"></div>
 </div>
@@ -170,7 +164,7 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <legend>Payment method</legend>
 <div class="radio-group">
 <label class="radio-option" data-pay-option="pay_now">
-<input type="radio" name="paymentMethod" value="pay_now" checked> Pay now (card/transfer)
+<input type="radio" name="paymentMethod" value="pay_now"> Pay now (card/transfer)
 </label>
 <label class="radio-option" data-pay-option="cod">
 <input type="radio" name="paymentMethod" value="cod"> Pay on delivery
@@ -191,9 +185,10 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>
 <button type="submit" class="submit-button">Place order</button>
 <div class="form-status" role="status" aria-live="polite" aria-atomic="true"></div>
-<div id="retry-banner" class="retry-banner" role="status">
-<span>Your details are kept. Tap Try again to send your order; it will not be placed twice.</span>
+<div id="retry-banner" class="retry-banner" role="alertdialog" aria-modal="true" aria-label="Try again">
+<span>That did not go through. Your details are kept and you will not be charged twice. Tap Try again.</span>
 <button type="button" id="manual-retry-button" class="manual-retry-button">Try again</button>
+<button type="button" id="retry-close" class="retry-close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
 </div>
 </form>
 </section>

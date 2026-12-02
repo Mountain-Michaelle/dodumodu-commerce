@@ -102,8 +102,18 @@ export type Env = {
   MAX_ORDER_QUANTITY: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
-  /** OPay API root, e.g. the sandbox or production host. */
-  OPAY_BASE_URL: string;
+  /** Provider selected for new checkout attempts. */
+  PAYMENT_DEFAULT_PROVIDER?: string;
+  PAYMENT_ENABLED_PROVIDERS?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  PAYSTACK_WEBHOOK_SECRET?: string;
+  PAYSTACK_EXPECTED_DOMAIN?: "test" | "live";
+  /** The one email sent to Paystack for orders that have none (the order form no longer asks). Defaults to payment@dodumo.com. */
+  PAYSTACK_DEFAULT_EMAIL?: string;
+  /** Cancelled/declined Pay now payments in 24h (per address or phone) before a wait applies. Default 5. */
+  FAILED_PAYMENT_LIMIT?: string;
+  PAYSTACK_CALLBACK_URL?: string;
+  PAYSTACK_ALLOW_LEGACY_SIGNATURE?: string;
   /**
    * Optional comma-separated operator allowlist. Empty means "anyone Cloudflare
    * Access vouched for", which is correct while Access admits only the owner.
@@ -143,10 +153,6 @@ export type Env = {
 
   // secrets (wrangler secret put / .env)
   DATABASE_URL: string;
-  OPAY_PUBLIC_KEY: string;
-  OPAY_SECRET_KEY: string;
-  OPAY_MERCHANT_ID: string;
-  OPAY_WEBHOOK_SECRET: string;
   TURNSTILE_SECRET_KEY: string;
   /** The PUBLIC Turnstile site key. Applied to every storefront page at request time (see services/turnstileInjection.ts). */
   TURNSTILE_SITE_KEY?: string;

@@ -95,7 +95,9 @@ test("admin console: sections are containers per user, and Orders has a working 
   await c.page.waitForTimeout(1500);
   const made = await q<{ created_by: string; customer_name: string }>(db, sql`SELECT created_by, customer_name FROM orders WHERE product_id = ${productId}`);
   assert.equal(made.length, 1); assert.equal(made[0].created_by, admin.email); assert.equal(made[0].customer_name, "Browser Customer");
-  assert.match(await c.page.evaluate(() => document.body.innerText), /Browser Customer/, "the new order is listed after the modal closes");
+  // The orders list cuts customer names at 12 characters; the whole name stays on hover.
+  assert.match(await c.page.evaluate(() => document.body.innerText), /Browser Cust…/, "the new order is listed after the modal closes (name cut at 12 characters)");
+  assert.equal(await c.page.locator('td span[title="Browser Customer"]').count(), 1, "the whole name is on hover");
   assert.deepEqual(c.errs, []);
   await c.browser.close();
 });

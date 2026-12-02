@@ -90,6 +90,7 @@ ok("phone + whatsapp wrapped in one row", rowFields.some((f) => f.join(",") === 
 ok("state + delivery date wrapped in one row", rowFields.some((f) => f.join(",") === "state,deliveryDate"), JSON.stringify(rowFields[1] || []));
 ok("name, address, quantity, notes stay single full-width fields", !rowFields.flat().includes("customerName") && !rowFields.flat().includes("address") && !rowFields.flat().includes("quantity"));
 ok("wrapping did not move the late-warning out of the form", html.indexOf('id="late-warning"') > 0 && html.indexOf('id="late-warning"') < html.indexOf("</form>"));
+ok("the order form asks for no email (Paystack gets a configured default)", !/customerEmail/.test(html));
 ok("wrapping did not break the [data-field] contract count", (html.match(/data-field="/g) || []).length === 10, `${(html.match(/data-field="/g) || []).length} fields`);
 
 /* Nesting safety: a mis-closed row wrapper would silently break the layout. */
@@ -422,10 +423,10 @@ globalThis.document = {
 };
 
 const { decideCod, codHint, parsePaymentRules, normalizeState } = await import("../shared/scripts/codRules.js");
-const RULES = { codStates: ["Lagos", "Ogun", "Enugu", "Abuja"], codBulkThreshold: 5 };
+const RULES = { codStates: ["Lagos", "Ogun", "Enugu", "Abuja"], codBulkThreshold: 6 }; // pay on delivery for 1-5 items, 6+ pay now
 
-ok("COD: an eligible state under the ceiling is allowed", decideCod("Lagos", 4, RULES).allowed === true);
-ok("COD: eligible state at the ceiling is refused for bulk", decideCod("Lagos", 5, RULES).reason === "bulk");
+ok("COD: an eligible state under the ceiling is allowed", decideCod("Lagos", 5, RULES).allowed === true);
+ok("COD: eligible state at the ceiling is refused for bulk", decideCod("Lagos", 6, RULES).reason === "bulk");
 ok("COD: a state outside the list is refused for state, not quantity", decideCod("Kano", 1, RULES).reason === "state");
 ok("COD: an out-of-list state outranks a bulk quantity", decideCod("Kano", 12, RULES).reason === "state");
 ok("COD: 'Other' and an unanswered state are both refused",
@@ -441,8 +442,8 @@ ok("COD: a threshold of 0 (missing rules row) closes COD everywhere",
 ok("COD: a garbage payload degrades to closed, never wide open",
   parsePaymentRules({ codStates: "Lagos", codBulkThreshold: "abc" }).codBulkThreshold === 0
   && parsePaymentRules(undefined) === null);
-ok("COD: the hint never quotes a different ceiling than the refusal",
-  codHint("Lagos", 1, RULES).includes("4") && decideCod("Lagos", 9, RULES).message.includes("up to 4"));
+ok("COD: an offer needs no hint sentence; a refusal names the ceiling",
+  codHint("Lagos", 1, RULES) === "" && decideCod("Lagos", 9, RULES).message.includes("up to 5") && codHint("Lagos", 9, RULES).includes("up to 5"));
 ok("COD: the state refusal names the state the customer actually picked",
   decideCod("Kano", 1, RULES).message.includes("Kano"));
 
@@ -457,9 +458,9 @@ ok("server and browser both compute the ceiling as threshold - 1",
   policySource.includes("rules.codBulkThreshold - 1") && browserSource.includes("rules.codBulkThreshold - 1"));
 for (const fragment of [
   "Pay on delivery isn't available in",
-  "choose \"Pay now\" and we'll dispatch today",
+  "Please pay online: quick, secure, ships today.",
   "Pay on delivery covers up to",
-  "for bulk orders",
+  "Larger orders pay online: quick, secure, ships right away.",
 ]) {
   ok(`server and browser share the wording "${fragment.slice(0, 34)}..."`,
     policySource.includes(fragment) && browserSource.includes(fragment));
@@ -589,8 +590,8 @@ ok("orders: one idempotency key per order, chosen before the wait and reused by 
 ok("page data: a published page reads its embedded data and only falls back to the API when it is absent",
   /getElementById\("page-data"\)/.test(orchestrateSource) && /readEmbeddedPageData\(\)/.test(orchestrateSource)
     && !/const pageDataRequest = getPageData/.test(orchestrateSource));
-ok("validation: a refused submit scrolls to and focuses the first invalid field (client, COD gate and server-named fields)",
-  /function focusFirstInvalid/.test(orchestrateSource) && (orchestrateSource.match(/focusFirstInvalid\(\)/g) || []).length >= 4
+ok("validation: a refused submit scrolls to and focuses the first invalid field (client and server-named fields)",
+  /function focusFirstInvalid/.test(orchestrateSource) && (orchestrateSource.match(/focusFirstInvalid\(\)/g) || []).length >= 3
     && /\.field\[data-invalid="true"\]/.test(orchestrateSource) && /prefers-reduced-motion/.test(orchestrateSource));
 ok("keys: crypto.randomUUID has a fallback for older Android WebViews",
   /getRandomValues/.test(orchestrateSource));
@@ -623,8 +624,8 @@ ok("perf: the preload declares the same srcset, so no image is downloaded twice"
    behavioural counterpart is test/order-success.smoke.mjs; these are the cheap
    ones that run without a build. */
 const successBlock = orchestrateSource.slice(orchestrateSource.indexOf("function finishOrder"));
-ok("order-success: the form is reset before the page navigates, not after",
-  /restForm\(\);\s*[\s\S]*?window\.location\.href/.test(successBlock));
+ok("order-success: the form is reset before payment/thank-you navigation, not after",
+  /restForm\(\);\s*[\s\S]*?navigateAfterOrder\(/.test(successBlock));
 ok("order-success: the reset clears the draft, not just the inputs",
   /clearDraft\(slug\)/.test(successBlock));
 ok("order-success: loading is turned off, so the spinner cannot outlive the order",

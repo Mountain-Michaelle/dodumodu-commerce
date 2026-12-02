@@ -1,4 +1,4 @@
-import { el, mount, formatDateTime } from "../dom.js";
+import { el, mount, formatDateTime, clipped } from "../dom.js";
 import { v2api } from "../api.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount,
@@ -59,7 +59,7 @@ export function usersView({ shell, identity }) {
         caption: "Users", rows: users, rowKey: (r) => r.id,
         onRowClick: (row) => openDetail(row.id, load), empty: "No users match.",
         columns: [
-          { label: "User", render: ({ row }) => el("div", { class: "stack" }, el("span", { class: "strong", text: row.username }), el("span", { class: "muted", text: row.email })) },
+          { label: "User", render: ({ row }) => el("div", { class: "stack" }, clipped(row.username, { class: "strong" }), clipped(row.email, { class: "muted" })) },
           { label: "Role", render: ({ row }) => roleBadge(row.role) },
           { label: "Status", render: ({ row }) => statusBadge(row.isActive ? "active" : "inactive", row.isActive ? "Active" : "Inactive") },
           { label: "Privileges", className: "col-num", render: ({ row }) => String(row.permCount ?? 0) },

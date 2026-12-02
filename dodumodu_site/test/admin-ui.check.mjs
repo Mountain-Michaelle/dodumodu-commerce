@@ -60,6 +60,23 @@ const { el, mount } = await import("../shared/scripts/admin/dom.js");
 const { statusBadge, actionMenu, adminTable, resultCount } = await import("../shared/scripts/admin/ui.js");
 const { buildXlsx, crc32 } = await import("../shared/scripts/admin/xlsx.js");
 
+/* ---- long text in listings is cut at 30 characters, the full text stays on hover ---- */
+{
+  const { clip, clipped, CLIP_AT } = await import("../shared/scripts/admin/dom.js");
+  const long = "Vitamin C Brightening Serum Family Bundle Pack"; // 46
+  ok("the limit is 30", CLIP_AT === 30);
+  ok("30 characters is left alone, 31 is cut to 30 + an ellipsis", clip("a".repeat(30)) === "a".repeat(30) && clip("a".repeat(31)) === "a".repeat(30) + "…");
+  ok("with a limit of 12: 12 characters stay whole, 13 are cut to 12 + an ellipsis", clip("a".repeat(12), 12) === "a".repeat(12) && clip("a".repeat(13), 12) === "a".repeat(12) + "…");
+  ok("an emoji is one character, never split in half", clip("😀".repeat(31)) === "😀".repeat(30) + "…");
+  ok("empty and missing values are safe", clip(null) === "" && clip(undefined) === "" && clip(0) === "0");
+  const cut = clipped(long, { class: "strong" });
+  ok("a long value is truncated in the cell and whole in the hover title",
+    cut.textContent === clip(long) && cut.textContent.length === 31 && cut.title === long && cut.className === "strong");
+  ok("a short value gets no title", clipped("Glow").title === "" && clipped("Glow").textContent === "Glow");
+  ok("another tag and limit can be asked for", clipped(long, {}, 10, "code").tagName === "CODE" && clipped(long, {}, 10, "code").textContent === long.slice(0, 10) + "…");
+  ok("a hostile long value is still text, not markup", clipped('<img src=x onerror="1">'.repeat(3)).querySelector("img") === null);
+}
+
 /* ---- the security property ---- */
 
 // A name a customer can genuinely type into the checkout form.
@@ -116,7 +133,7 @@ ok("the shipped admin bundle contains no innerHTML with a template literal",
 const adminHtml = readFileSync(join(distDir, "admin/index.html"), "utf8");
 const adminCss = readFileSync(join(distDir, readdirSync(distDir).find((f) => /^admin\..*\.min\.css$/.test(f))), "utf8");
 for (const [label, haystack] of [["admin HTML", adminHtml], ["admin bundle", source], ["admin CSS", adminCss]]) {
-  for (const secret of ["DATABASE_URL", "OPAY_SECRET_KEY", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "RECONCILE_CRON_SECRET", "OPAY_PRIVATE"]) {
+  for (const secret of ["DATABASE_URL", "PAYSTACK_SECRET_KEY", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "RECONCILE_CRON_SECRET", "PAYSTACK_WEBHOOK_SECRET"]) {
     ok(`${label} does not contain ${secret}`, !haystack.includes(secret));
   }
 }
@@ -214,8 +231,8 @@ const PAGE = { page: 1, pageSize: 50, total: 1, totalPages: 1, hasNext: false, h
 const STUB = {
   "/admin/me": { email: "owner@example.com", permissions: ["orders:read", "orders:write", "orders:delete", "orders:payment-override", "categories:read", "categories:write", "products:read", "products:write", "media:read", "media:write", "settings:write"] },
   "/admin/orders": { orders: [
-    { id: 1, reference: "ddmd-a1b2c3d4e5f6071", createdAt: "2026-01-01T10:00:00Z", customerName: "Chioma", phone: "08012345678", whatsapp: "08012345678", address: "12 Allen Ave", state: "Lagos", productName: "Glow", productSlug: "glow", categoryName: "Skin", quantity: 1, unitPrice: 100, subtotal: 100, discountPercent: 0, discountAmount: 0, amount: 100, currency: "NGN", paymentMethod: "cod", status: "paid", deliveredAt: null, updatedAt: "2026-01-01T10:00:00Z", actions: ["deliver", "cancel", "mark-not-picking"] },
-    { id: 2, reference: "ddmd-e5f60718a1b2c3d", createdAt: "2026-01-02T09:30:00Z", customerName: "Adaeze", phone: "07098765432", whatsapp: "07098765432", address: "5 Ogudu Road", state: "Lagos", productName: "Serum", productSlug: "serum", categoryName: "Skin", quantity: 3, unitPrice: 100, subtotal: 300, discountPercent: 0, discountAmount: 0, amount: 300, currency: "NGN", paymentMethod: "transfer", status: "paid", deliveredAt: null, updatedAt: "2026-01-02T09:30:00Z", actions: ["deliver", "cancel", "mark-not-picking"] },
+    { id: 1, reference: "ddmd-a1b2c3d4e5f6071", createdAt: "2026-01-01T10:00:00Z", customerName: "Chioma", phone: "08012345678", createdFromIp: "102.89.12.34", whatsapp: "08012345678", address: "12 Allen Ave", state: "Lagos", productName: "Glow", productSlug: "glow", categoryName: "Skin", quantity: 1, unitPrice: 100, subtotal: 100, discountPercent: 0, discountAmount: 0, amount: 100, currency: "NGN", paymentMethod: "cod", status: "paid", deliveredAt: null, updatedAt: "2026-01-01T10:00:00Z", actions: ["deliver", "cancel", "mark-not-picking"] },
+    { id: 2, reference: "ddmd-e5f60718a1b2c3d", createdAt: "2026-01-02T09:30:00Z", customerName: "Adaeze", phone: "07098765432", whatsapp: "07098765432", address: "5 Ogudu Road, Ogudu GRA, Ikeja, Lagos State, Nigeria", state: "Lagos", productName: "Serum", productSlug: "serum", categoryName: "Skin", quantity: 3, unitPrice: 100, subtotal: 300, discountPercent: 0, discountAmount: 0, amount: 300, currency: "NGN", paymentMethod: "transfer", status: "paid", deliveredAt: null, updatedAt: "2026-01-02T09:30:00Z", actions: ["deliver", "cancel", "mark-not-picking"] },
   ], page: { ...PAGE, total: 2 },
     // The env flag rides the LIST response (the server reads it, no query), so
     // the toolbar switch exists from the first paint. The staff directory below
@@ -513,15 +530,30 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
       !detailBars.some((bar) => [...bar.querySelectorAll("button")]
         .some((button) => button.textContent.trim() === "Assign to…")));
 
+    /* ---- list cells: long text is cut at 30, the IP is shown ---- */
+    {
+      const longAddress = "5 Ogudu Road, Ogudu GRA, Ikeja, Lagos State, Nigeria";
+      const cut = [...main.querySelectorAll("tbody td span")].find((n) => n.title === longAddress);
+      ok("a long address is cut to 12 characters + an ellipsis with the full text on hover",
+        cut && cut.textContent === Array.from(longAddress).slice(0, 12).join("") + "…", `cell: ${cut && cut.textContent}`);
+      const cells = [...main.querySelectorAll("tbody td span")];
+      const longOnes = cells.filter((n) => n.title && n.title.length > 12 && n.textContent.endsWith("…"));
+      ok("every cut cell in the orders list is at most 12 characters + the ellipsis, with the whole text on hover",
+        longOnes.length >= 1 && longOnes.every((n) => Array.from(n.textContent).length === 13 && n.title.startsWith(n.textContent.slice(0, 12))));
+      ok("short values (a 12-character name) are left whole, with no hover title", !cells.some((n) => n.textContent === "Chioma…"));
+      ok("the order's IP address is shown in the list",
+        [...main.querySelectorAll("tbody td span.mono")].some((n) => n.textContent === "102.89.12.34"));
+    }
+
     /* ---- the filter bar keeps every filter the operator picks ---- */
     // The controls are built ONCE, so a pick used to spread the build-time
     // snapshot and drop the other filters from the request while the other
     // selects kept displaying them. Each change fires its own request, so the
     // LAST orders URL is the one that proves what was actually sent.
     const orderFilterSelects = [...main.querySelectorAll(".filters select")];
-    ok("the orders filter bar renders its three filters", orderFilterSelects.length === 3,
+    ok("the orders filter bar renders its four filters (incl. Pay Now state)", orderFilterSelects.length === 4,
       `found ${orderFilterSelects.length}`);
-    const [ordersStatusPick, , ordersPaymentPick] = orderFilterSelects;
+    const [ordersStatusPick, , ordersPaymentPick, ordersPayStatePick] = orderFilterSelects;
     ordersStatusPick.value = "delivered";
     ordersStatusPick.dispatchEvent(new page.window.Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -533,6 +565,13 @@ const page = new JSDOM("<!doctype html><html><body><div id='app'></div></body></
       filteredOrdersUrl.includes("status=delivered") && filteredOrdersUrl.includes("paymentMethod=cod"),
       `last orders request: ${filteredOrdersUrl}`);
     ok("the status select still shows the operator's choice", ordersStatusPick.value === "delivered");
+    ordersPayStatePick.value = "needs_review";
+    ordersPayStatePick.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const payStateUrl = requestedUrls.filter((url) => url.startsWith("/admin/orders?")).pop() || "";
+    ok("the Pay Now state filter is sent together with the other filters",
+      payStateUrl.includes("paymentState=needs_review") && payStateUrl.includes("status=delivered") && payStateUrl.includes("paymentMethod=cod"),
+      `last orders request: ${payStateUrl}`);
 
     /* ---- selection: a tick must SURVIVE its own re-render ---- */
     // The bug: render() began with state.selected.clear(), and a checkbox's

@@ -260,7 +260,8 @@ export function orderRoutes() {
     // matches however this particular order happened to be typed. A null identity shows no flag - it
     // never means "not flagged by accident".
     const phoneNorm = normalizePhone(order.phone);
-    const [history, assignments, spamFlag, item, abuse] = await Promise.all([
+    const [productLabel, history, assignments, spamFlag, item, abuse] = await Promise.all([
+      ordersRepo.productLabelFor(db, order.productId),
       ordersRepo.statusHistoryForOrder(db, order.id),
       // Assignment history: who this order has been assigned to, newest first, so the order modal can
       // show the current owner and the reversal control with its own trail - separate from status
@@ -284,7 +285,7 @@ export function orderRoutes() {
       orderEvidence.abuseObservationForIp(db, order.createdFromIp),
     ]);
     return c.json({
-      order: { ...order, actions: availableActions(order) },
+      order: { ...order, ...productLabel, actions: availableActions(order) },
       history,
       assignments: assignments.map((a) => ({
         id: a.id, assigneeEmail: a.assigneeEmail, actorEmail: a.actorEmail,

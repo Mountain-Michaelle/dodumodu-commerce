@@ -49,12 +49,18 @@ function inlineStyleHashes() {
   return [...probe.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].filter((m) => m[1].trim()).map((m) => `'sha256-${require("node:crypto").createHash("sha256").update(m[1]).digest("base64")}'`);
 }
 const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// Same page with Pay on Delivery offered in Lagos (the default snapshot publishes no COD states, i.e. COD off).
+const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// Pay on delivery for 1-5 items in Lagos only; 6 or more (or any other state) pays online.
+const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
+    else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
+    else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
@@ -69,7 +75,7 @@ after(async () => { await browser?.close(); server?.close(); });
 // frame-src must allow; solving posts nothing to the page (Turnstile hands the token to its callback).
 const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},render:function(el,c){window.__cf={cfg:c,renders:(window.__cf&&window.__cf.renders||0)+1};var f=document.createElement('iframe');f.src='${CF_ORIGIN}/frame';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.style.cssText='width:300px;height:65px;border:0';el.appendChild(f);window.__cf.run=function(){window.__cf.executes=(window.__cf.executes||0)+1;setTimeout(function(){c.callback('tok-'+Math.random())},${delay})};if(c.execution!=='execute')window.__cf.run();return 'w1'},execute:function(){window.__cf.run()},reset:function(){},remove:function(){var f=document.querySelector('#cf-turnstile iframe');if(f)f.remove()}};if(window.__turnstileLoaded)window.__turnstileLoaded();})();`;
 
-async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak } = {}) {
+async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak, path = "/serum-two" } = {}) {
   const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
   const page = await ctx.newPage();
   const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
@@ -91,17 +97,18 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
     : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
-  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 } : (orderBody || { error: "Busy" })) }); });
+  await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? (orderBody || { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 }) : (orderBody || { error: "Busy" })) }); });
+  await page.route("https://checkout.paystack.com/mock-session", (rt) => rt.fulfill({ contentType: "text/html", body: "<h1>PAYSTACK CHECKOUT</h1>" }));
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
   if (tweak) await tweak(page);
-  await page.goto(`${base}/serum-two`);
+  await page.goto(`${base}${path}`);
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   const violations = () => page.evaluate(() => window.__v);
   return { ctx, page, log, violations };
 }
 const fillForm = async (p, { keepKey = false } = {}) => { // keepKey: the order is the same one as before, so the choices are not "changed" (a changed radio starts a new order key by design)
-  await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
-  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.locator("[name=address]").blur(); /* leaving the address is what starts the check */ await p.selectOption("[name=state]", { index: 1 });
+  assert.equal(await p.locator("[name=customerEmail]").count(), 0, "the order form asks for no email"); await p.fill("[name=customerName]", "Ada Obi"); await p.fill("[name=phone]", "08012345678"); await p.fill("[name=whatsapp]", "08012345678");
+  await p.fill("[name=address]", "12 Allen Avenue, Ikeja"); await p.locator("[name=address]").blur(); /* first interaction starts the check */ await p.selectOption("[name=state]", { index: 1 });
   await p.evaluate((keep) => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); if (o) { d.value = o.value; if (!keep) d.dispatchEvent(new Event("change", { bubbles: true })); } const r = document.querySelector("[name=paymentMethod]"); if (r) { r.checked = true; if (!keep) r.dispatchEvent(new Event("change", { bubbles: true })); } const pk = document.querySelector("input[name=packageId]"); if (pk && !document.querySelector("input[name=packageId]:checked")) { pk.checked = true; if (!keep) pk.dispatchEvent(new Event("change", { bubbles: true })); } if (keep) document.querySelector("[name=customerName]").dispatchEvent(new Event("input", { bubbles: true })); }, keepKey); // a customer's choices fire change events; the check reacts to them
 };
 const ownErrors = (log) => log.console.filter((m) => /error|warning|pageerror/.test(m.type) && !/favicon/.test(m.text));
@@ -250,37 +257,55 @@ test("desktop viewport: the same page is violation-free and the sticky bar behav
   await ctx.close();
 });
 
-test("early tap: Place order holds for the check (up to 10 s), says so, then sends the order WITH the token", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 4000 });
+test("Pay Now: an early tap submits immediately without waiting for a still-running Turnstile challenge", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 4000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
+  const t0 = Date.now();
+  await page.click("button[type=submit]");
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
+  const took = Date.now() - t0;
+  assert.ok(took < 2500, `Pay Now was not blocked on Turnstile (${took} ms)`);
+  assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.equal(log.posts[0].turnstileToken, "", "a token that is not ready is not awaited");
+  assert.equal(log.orders.size, 1, "one order is recorded");
+  await ctx.close();
+});
+
+test("Pay on Delivery: an early tap still holds for the check (bounded), says so, then sends the order WITH the token", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 4000, path: "/serum-two-cod" });
+  await fillForm(page);
+  await page.selectOption("[name=state]", "Lagos"); // Pay on delivery is offered only in COD states
+  await page.check('[name="paymentMethod"][value="cod"]');
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
   await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing your details...", null, { timeout: 3000 });
-  assert.equal(await page.locator(".form-status").getAttribute("data-tone"), "loading");
   assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
   assert.equal(await page.locator("button[type=submit]").isDisabled(), false, "the human check never disables Place order while it is waited for");
   await page.waitForURL("**/thank-you.html", { timeout: 9000 });
   const took = Date.now() - t0;
   assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
+  assert.equal(log.posts[0].paymentMethod, "cod");
   assert.match(log.posts[0].turnstileToken, /^tok-/, "carrying the token");
   assert.equal(log.orders.size, 1);
   await ctx.close();
 });
 
-test("early tap, check slower than 10 s: the order is sent without a token at the bound, thanked on acceptance, and a late token sends nothing", async () => {
-  const { ctx, page, log } = await open({ cfDelay: 16000 });
+test("Pay Now: a challenge that finishes later never causes a second order submission", async () => {
+  const { ctx, page, log } = await open({ cfDelay: 16000, orderBody: { orderId: 1, reference: "R1", status: "awaiting_payment", amount: 1500000, checkoutUrl: "https://checkout.paystack.com/mock-session" } });
   await fillForm(page);
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').inputValue(), "pay_now");
   const t0 = Date.now();
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 14000 });
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 3000 });
   const took = Date.now() - t0;
-  assert.ok(took >= 9500 && took < 13500, `sent at the 10 s bound (${took} ms)`);
+  assert.ok(took < 2500, `Pay Now proceeded immediately (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
-  assert.equal(log.posts[0].turnstileToken, "", "without a token (the server classifies it)");
+  assert.equal(log.posts[0].turnstileToken, "", "no waiting for the challenge");
   assert.equal(log.orders.size, 1, "the server holds one order");
   await page.waitForTimeout(500);
-  assert.equal(log.posts.length, 1, "nothing else is ever sent");
+  assert.equal(log.posts.length, 1, "late token does not resubmit the order");
   await ctx.close();
 });
 
@@ -330,8 +355,10 @@ test("message tones look different from each other, empty messages take no space
   const empty = await page.evaluate(() => { const el = document.querySelector(".form-status"); el.textContent = ""; el.removeAttribute("data-tone"); return { h: el.getBoundingClientRect().height, bg: getComputedStyle(el).backgroundColor }; });
   assert.equal(empty.h, 0, "an empty message occupies no space");
   assert.equal(empty.bg, "rgba(0, 0, 0, 0)");
-  const retry = await page.evaluate(() => { const b = document.getElementById("retry-banner"); b.dataset.visible = "true"; return getComputedStyle(b).backgroundColor; });
-  assert.equal(retry, looks.warning.bg, "the retry banner shares the warning look");
+  const retry = await page.evaluate(() => { const b = document.getElementById("retry-banner"); b.dataset.visible = "true"; const c = getComputedStyle(b); return { color: c.color, border: c.borderTopColor, bg: c.backgroundColor }; });
+  assert.equal(retry.color, looks.warning.color, "the retry modal shares the warning text colour");
+  assert.equal(retry.border, looks.warning.border, "and its border");
+  assert.equal(retry.bg, "rgb(255, 251, 235)", "but is solid, so the form behind it never shows through");
   await ctx.close();
 });
 
@@ -363,5 +390,100 @@ test("reload with a saved draft: the check starts by itself (no phone or address
   // untouched since the reload: Cloudflare's script was requested and the widget drawn (staged: it runs once the rest of the form is chosen)
   await page.waitForFunction(() => document.querySelector("#cf-turnstile iframe"), null, { timeout: 8000 });
   assert.equal(log.posts.length, 0);
+  await ctx.close();
+});
+
+test("Payment choice: nothing is pre-selected, only Pay-on-delivery states are listed (plus Other), and a missing choice is asked for kindly", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-cod6" });
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').count(), 0, "the customer chooses how to pay");
+  assert.deepEqual(await page.$$eval("[name=state] option", (o) => o.map((x) => x.textContent)), ["Select your state", "Lagos", "Other (pay online)"]);
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=whatsapp]", "08012345678");
+  await page.fill("[name=address]", "12 Allen Avenue, Ikeja"); await page.selectOption("[name=state]", "Lagos");
+  await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.click("button[type=submit]");
+  await page.waitForFunction(() => document.querySelector('[data-field="paymentMethod"]')?.dataset.invalid === "true");
+  assert.equal(await page.locator('[data-field="paymentMethod"] .field-error').textContent(), "Please choose how you'd like to pay");
+  assert.equal(log.posts.length, 0, "nothing is sent until a method is chosen");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  assert.equal(await page.locator('[data-field="paymentMethod"]').getAttribute("data-invalid"), "false", "choosing clears the message");
+  await ctx.close();
+});
+
+test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') leave only Pay now, with a friendly note where the customer acts", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod6" });
+  const cod = page.locator('[name="paymentMethod"][value="cod"]');
+  const note = page.locator("#cod-qty-note");
+  await page.selectOption("[name=state]", "Lagos");
+  const qty = page.locator("[name=quantity]");
+  assert.ok(await qty.count() > 0, "the page has a quantity input");
+  for (const n of [1, 5]) {
+    await qty.fill(String(n)); await qty.dispatchEvent("input");
+    assert.equal(await cod.isDisabled(), false, `${n} item(s): Pay on delivery is offered`);
+    assert.equal(await page.locator('[name="paymentMethod"]:checked').count(), 0, `${n} item(s): the customer still chooses`);
+    assert.equal(await note.textContent(), "");
+  }
+  await cod.check();
+  await qty.fill("6"); await qty.dispatchEvent("input");
+  assert.equal(await cod.isDisabled(), true, "6 items: Pay on delivery is switched off even though it was selected");
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now", "and Pay now is the one option");
+  const text = await note.textContent();
+  assert.ok(/up to 5/.test(text) && /pay online/i.test(text), `friendly note: ${text}`);
+  assert.equal(await note.getAttribute("data-tone"), "info", "uses the existing message design, as information, not an error");
+  await qty.fill("5"); await qty.dispatchEvent("input");
+  assert.equal(await cod.isDisabled(), false, "back to 5: offered again");
+  assert.equal(await note.textContent(), "");
+  await page.selectOption("[name=state]", "Other");
+  assert.equal(await cod.isDisabled(), true, "'Other' pays online");
+  assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now");
+  await ctx.close();
+});
+
+test("Pay now saved but no payment page: the customer stays on the order page, sees a modal, and Try again re-sends the SAME key and opens the payment page", async () => {
+  const keys = [];
+  const { ctx, page, log } = await open({ tweak: (p) => p.route("**/create-order", (rt) => {
+    const b = JSON.parse(rt.request().postData()); keys.push(b.idempotencyKey);
+    const saved = { orderId: 1, reference: "R1", paymentMethod: "pay_now", status: "awaiting_payment", amount: 1500000 };
+    rt.fulfill({ contentType: "application/json", body: JSON.stringify(keys.length === 1 ? saved : { ...saved, checkoutUrl: "https://checkout.paystack.com/mock-session" }) });
+  }) });
+  await fillForm(page);
+  await page.click("button[type=submit]");
+  await page.waitForSelector("#retry-banner[data-visible=true]");
+  assert.ok(!page.url().includes("thank-you"), "not sent to the thank-you page");
+  const box = await page.locator("#retry-banner").boundingBox();
+  const vp = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height, `the modal sits inside the screen ${JSON.stringify(box)}`);
+  assert.equal(await page.locator("#retry-banner").evaluate((e) => getComputedStyle(e).position), "fixed");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "manual-retry-button", "Try again is focused (Enter works)");
+  assert.equal(await page.locator("#retry-banner").getAttribute("role"), "alertdialog");
+  assert.equal(await page.locator("button[type=submit]").isDisabled(), false);
+  await page.click("#manual-retry-button");
+  await page.waitForURL("https://checkout.paystack.com/mock-session", { timeout: 4000 });
+  assert.equal(keys.length, 2); assert.equal(keys[0], keys[1], "the same idempotency key: it can only ever be the same order");
+  await ctx.close();
+});
+
+test("a Pay on delivery order is a success: it still goes to the thank-you page", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod", orderBody: { orderId: 1, reference: "R1", paymentMethod: "cod", status: "confirmed_cod", amount: 1500000 } });
+  await fillForm(page);
+  await page.selectOption("[name=state]", "Lagos");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await ctx.close();
+});
+
+test("an unchosen payment method shows its message like the other fields: red option borders, the message right under them, no empty gap", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-cod6" });
+  await page.click("button[type=submit]");
+  const f = page.locator('[data-field="paymentMethod"]');
+  await f.scrollIntoViewIfNeeded();
+  assert.equal(await f.getAttribute("data-invalid"), "true");
+  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running")); // the borders ease over 0.15 s; read them once they have settled
+  const radioBorder = await page.locator(".radio-option").first().evaluate((e) => getComputedStyle(e).borderColor);
+  const nameBorder = await page.locator('[name="customerName"]').evaluate((e) => getComputedStyle(e).borderColor);
+  assert.equal(radioBorder, nameBorder, "the options are marked in the same red as an invalid input");
+  const gap = await page.evaluate(() => { const r = document.querySelector('[data-field="paymentMethod"] .radio-group').getBoundingClientRect(); const m = document.querySelector('[data-field="paymentMethod"] .field-error').getBoundingClientRect(); return m.top - r.bottom; });
+  assert.ok(gap < 30, `the message sits right under the options (gap ${gap}px)`);
+  assert.ok((await f.locator(".field-error").boundingBox()).height > 0 && (await f.locator(".field-error").textContent()).length > 0);
   await ctx.close();
 });

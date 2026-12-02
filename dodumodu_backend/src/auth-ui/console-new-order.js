@@ -79,23 +79,28 @@
       qty.style.display = has ? "none" : "";
     }
     product.addEventListener("change", syncPackages); syncPackages();
+    var paymentMethod = select("paymentMethod", o.paymentMethods);
+    var customerEmail = field("Email for online payment", input("customerEmail", "email", { autocomplete: "email", placeholder: "customer@example.com" }), "customerEmail");
+    function syncPaymentEmail() { customerEmail.style.display = paymentMethod.value === "pay_now" ? "" : "none"; }
+    paymentMethod.addEventListener("change", syncPaymentEmail); syncPaymentEmail();
     var f = {
       productId: field("Product", product, "productId"), packageId: packWrap,
       quantity: qty,
       customerName: field("Customer name", input("customerName"), "customerName"),
       phone: field("Phone", input("phone", "tel", { placeholder: "08012345678" }), "phone"),
       whatsapp: field("WhatsApp", input("whatsapp", "tel", { placeholder: "08012345678" }), "whatsapp"),
+      customerEmail: customerEmail,
       address: field("Delivery address", input("address"), "address"),
       state: field("State", select("state", o.states.map(function (s) { return { value: s, label: s }; }), "Choose a state"), "state"),
       deliveryDate: field("Delivery date", select("deliveryDate", o.deliveryDates), "deliveryDate"),
-      paymentMethod: field("Payment", select("paymentMethod", o.paymentMethods), "paymentMethod"),
+      paymentMethod: field("Payment", paymentMethod, "paymentMethod"),
       questionNotes: field("Notes (optional)", input("questionNotes"), "questionNotes"),
     };
     var form = h("form", { class: "form", novalidate: "novalidate" },
       h("fieldset", { class: "fieldset" }, h("legend", { class: "fieldset-legend", text: "Order" }),
         h("div", { class: "field-grid field-grid-2" }, f.productId, f.packageId, f.quantity, f.paymentMethod)),
       h("fieldset", { class: "fieldset" }, h("legend", { class: "fieldset-legend", text: "Customer" }),
-        h("div", { class: "field-grid field-grid-2" }, f.customerName, f.phone, f.whatsapp, f.state, f.deliveryDate, f.questionNotes)),
+        h("div", { class: "field-grid field-grid-2" }, f.customerName, f.phone, f.whatsapp, f.customerEmail, f.state, f.deliveryDate, f.questionNotes)),
       h("fieldset", { class: "fieldset" }, h("div", { class: "field-grid field-grid-1" }, f.address)));
     var status = h("span", { class: "save-status", role: "status" });
     var save = h("button", { class: "button button-primary", type: "submit", text: "Create order" });
@@ -110,6 +115,7 @@
         address: v.address, state: v.state, deliveryDate: v.deliveryDate, paymentMethod: v.paymentMethod,
       };
       if (v.packageId) payload.packageId = v.packageId;
+      if (v.customerEmail) payload.customerEmail = v.customerEmail;
       if (v.questionNotes) payload.questionNotes = v.questionNotes;
       if (key) payload.idempotencyKey = key;
       save.disabled = true; status.textContent = "Saving…";

@@ -109,7 +109,7 @@ function fillForm(doc, quantity) {
   setField(doc, "address", "12 Allen Avenue, Ikeja");
   setField(doc, "state", "Lagos");
   setField(doc, "deliveryDate", "tomorrow");
-  setField(doc, "paymentMethod", "cod");
+  doc.querySelector("input[name='paymentMethod'][value='cod']").click(); // nothing is pre-selected: the customer chooses
   if (quantity) setField(doc, "quantity", String(quantity));
 }
 
@@ -260,6 +260,64 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   );
   dom.window.close();
   console.log("PASS: thank-you offers a way back, explains next steps, and shows a lowercase reference");
+}
+
+
+/* ---------- 4. Pay Now confirmation is backend-authoritative --------------- */
+async function bootPayNowThankYou(paymentStatus) {
+  const html = readFileSync(new URL("../thank-you.html", import.meta.url), "utf8");
+  const order = {
+    reference: "ddmd-paynow-123456789",
+    customerEmail: "customer@example.com",
+    paymentMethod: "pay_now",
+    status: "awaiting_payment",
+    quantity: 1,
+    unitPrice: 1500000,
+    subtotal: 1500000,
+    discountPercent: 0,
+    discountAmount: 0,
+    amount: 1500000,
+  };
+  const dom = new JSDOM(html, {
+    url: "https://yoursite.com/thank-you.html?reference=ddmd-paynow-123456789",
+    runScripts: "dangerously",
+    virtualConsole: makeConsole(),
+    beforeParse(window) {
+      window.sessionStorage.setItem("skincare_last_order", JSON.stringify(order));
+      window.fetch = async () => ({
+        ok: true,
+        json: async () => ({ reference: order.reference, paymentStatus, orderStatus: "awaiting_payment" }),
+      });
+    },
+  });
+  await sleep(30);
+  return dom;
+}
+
+{
+  const dom = await bootPayNowThankYou("pending");
+  const doc = dom.window.document;
+  assert.match(doc.getElementById("confirm-status").textContent, /pending confirmation/i);
+  assert.doesNotMatch(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
+  dom.window.close();
+  console.log("PASS: Pay Now remains explicitly pending until the backend confirms payment");
+}
+{
+  const dom = await bootPayNowThankYou("success");
+  const doc = dom.window.document;
+  assert.match(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
+  assert.match(doc.getElementById("confirm-message").textContent, /being processed/i);
+  assert.match(doc.getElementById("next-payment").textContent, /contact you to confirm delivery/i);
+  dom.window.close();
+  console.log("PASS: Pay Now success is shown only from the backend status projection");
+}
+{
+  const dom = await bootPayNowThankYou("failed");
+  const doc = dom.window.document;
+  assert.match(doc.getElementById("confirm-message").textContent, /could not confirm a successful payment/i);
+  assert.equal(doc.getElementById("retry-payment").hidden, false, "a terminal failed attempt exposes safe retry");
+  dom.window.close();
+  console.log("PASS: failed Pay Now exposes retry without creating another order");
 }
 
 console.log("\nAll order-success + thank-you smoke tests passed.");

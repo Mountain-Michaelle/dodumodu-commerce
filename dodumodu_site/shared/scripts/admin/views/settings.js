@@ -162,9 +162,9 @@ export function paymentView({ shell }) {
       ] }),
       fieldset({ legend: "How much", fields: [
         adminField({
-          name: "codBulkThreshold", label: "COD covers up to", type: "number",
-          value: rules.codBulkThreshold ?? 1, min: 1, max: 20, step: 1,
-          hint: "Set 5 to let quantities 1–4 pay on delivery and force 5 or more to pay first. Set 1 to switch it off entirely.",
+          name: "codBulkThreshold", label: "Most items that can pay on delivery", type: "number",
+          value: Math.max(0, (rules.codBulkThreshold ?? 1) - 1), min: 0, max: 50, step: 1,
+          hint: "Set 5 to let orders of 1–5 items pay on delivery and make 6 or more pay now. Set 0 to switch it off entirely.",
         }),
       ] }),
       el("p", { class: "form-note" },
@@ -183,7 +183,7 @@ export function paymentView({ shell }) {
           try {
             const { paymentRules } = await api.put("/payment-rules", {
               codStates: [...seen.values()],
-              codBulkThreshold: Number(values.codBulkThreshold) || 1,
+              codBulkThreshold: Math.max(0, Math.floor(Number(values.codBulkThreshold) || 0)) + 1, // stored as the FIRST quantity that must pay now
             });
             toast(
               paymentRules.codStates.length

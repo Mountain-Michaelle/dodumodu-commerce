@@ -14,7 +14,7 @@ export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) 
   if (get("state").length < 2) errors.state = "Select your state";
   if (!get("deliveryDate")) errors.deliveryDate = "Choose a delivery date";
   if (requirePackage && !get("packageId")) errors.packageId = "Choose a package";
-  if (!get("paymentMethod")) errors.paymentMethod = "Choose a payment method";
+  if (!get("paymentMethod")) errors.paymentMethod = "Please choose how you'd like to pay";
 
   const quantity = parseInt(get("quantity"), 10);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxOrderQuantity) {

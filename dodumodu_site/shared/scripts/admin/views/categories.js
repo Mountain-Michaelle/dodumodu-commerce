@@ -1,4 +1,4 @@
-import { el, mount, formatDateTime, toWireTimestamp } from "../dom.js";
+import { el, mount, formatDateTime, toWireTimestamp, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, adminField,
@@ -74,8 +74,8 @@ export function categoriesView({ shell, identity }) {
               render({ categories: lastRows, page: lastPage });
             },
           }) },
-          { label: "Name", render: ({ row }) => el("span", { class: "strong", text: row.name }) },
-          { label: "Slug", render: ({ row }) => el("code", { class: "reference", text: row.slug }) },
+          { label: "Name", render: ({ row }) => clipped(row.name, { class: "strong" }) },
+          { label: "Slug", render: ({ row }) => clipped(row.slug, { class: "reference" }, 30, "code") },
           { label: "Products", className: "col-num", render: ({ row }) => String(row.productCount ?? 0) },
           { label: "Order", className: "col-num", render: ({ row }) => String(row.sortOrder ?? 0) },
           { label: "State", render: ({ row }) => statusBadge(row.isActive ? "active" : "inactive", row.isActive ? "Active" : "Hidden") },

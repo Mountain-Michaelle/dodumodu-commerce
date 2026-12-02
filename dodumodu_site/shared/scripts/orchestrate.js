@@ -5,7 +5,7 @@ import {
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { bundleQuantity, computePackageBreakdown, computePriceBreakdown } from "./pricing.js";
-import { parsePaymentRules, decideCod, codHint } from "./codRules.js";
+import { parsePaymentRules, decideCod } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
 import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
@@ -79,6 +79,8 @@ export function initProductPage({ slug, productId }) {
   const statusEl = form.querySelector(".form-status");
   const retryBanner = document.getElementById("retry-banner");
   const manualRetryButton = document.getElementById("manual-retry-button");
+  const [retryText, , retryClose] = retryBanner.children, retryDefault = retryText.textContent;
+  let tick, until = 0;
   const lateWarning = document.getElementById("late-warning");
   const deliverySelect = form.elements["deliveryDate"];
   const carouselContainer = document.getElementById("carousel");
@@ -90,12 +92,12 @@ export function initProductPage({ slug, productId }) {
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
+  const codQtyNote = document.getElementById("cod-qty-note");
   if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
-  // answers, in which case the form stays neutral — the HTML's checked
-  // "Pay now" is already the safe default, and orderService.ts is the only
-  // voice. An empty rule set from the server is NOT null: that is COD being
+  // answers, in which case the form stays neutral — the customer simply
+  // picks a method, and orderService.ts is the only voice. An empty rule set from the server is NOT null: that is COD being
   // switched off, and the option goes grey.
   let paymentRules = null;
 
@@ -284,26 +286,27 @@ export function initProductPage({ slug, productId }) {
    */
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
-    const decision = decideCod(chosenState, currentUnits(), paymentRules);
+    // No state chosen yet: only the quantity can rule COD out (the state rule waits for a state).
+    const decision = decideCod(chosenState || (paymentRules?.codStates[0] ?? ""), currentUnits(), paymentRules);
     const unavailable = decision.allowed === false;
+    const pay = form.elements["paymentMethod"];
 
-    for (const input of form.querySelectorAll('input[name="paymentMethod"]')) {
-      if (input.value !== "cod") continue;
-      input.disabled = unavailable;
-      input.closest(".radio-option")?.setAttribute("data-unavailable", unavailable ? "true" : "false");
+    const cod = form.querySelector('input[name="paymentMethod"][value="cod"]');
+    cod.disabled = unavailable;
+    cod.closest(".radio-option").setAttribute("data-unavailable", unavailable);
+
+    // Pay now is the only option left: choose it for the customer (never leave a disabled radio checked).
+    if (unavailable && pay.value !== "pay_now") {
+      if (pay.value) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
+      pay.value = "pay_now";
     }
 
-    // Never leave a disabled radio checked: that would submit a payment method
-    // the customer can no longer see as chosen.
-    if (unavailable && form.elements["paymentMethod"].value === "cod") {
-      form.elements["paymentMethod"].value = "pay_now";
-    }
+    // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
+    const bulk = unavailable && decision.reason === "bulk";
+    say(codQtyNote, bulk ? decision.message : "", "info");
+    say(codHintEl, !bulk && unavailable && chosenState ? decision.message : "", "info");
 
-    if (codHintEl) {
-      codHintEl.textContent = chosenState && paymentRules ? codHint(chosenState, currentUnits(), paymentRules) : "";
-    }
-
-    if (paymentField?.dataset.invalid === "true" && !unavailable) setFieldError(paymentField, "");
+    if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
   }
 
   stateSelect?.addEventListener("change", refreshPaymentOptions);
@@ -315,7 +318,9 @@ export function initProductPage({ slug, productId }) {
   // genuine user click fires `change` on a radio: the gate's programmatic
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
-    radio.addEventListener("change", clearIdempotencyKey);
+    radio.addEventListener("change", () => {
+      if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
+    });
   }
 
   // ---- Validation: take the customer to what needs fixing ------------------------
@@ -420,20 +425,8 @@ export function initProductPage({ slug, productId }) {
       return;
     }
 
-    // Re-run the COD gate at submit time. Only a courtesy — orderService.ts
-    // makes this exact decision again before it prices anything, so a customer
-    // on an old tab that never loaded the rules still gets refused server-side.
-    // `paymentRules` being null means "page-data never answered": stay silent
-    // and let the server be the only voice.
-    if (paymentRules && form.elements["paymentMethod"].value === "cod") {
-      const decision = decideCod(stateSelect?.value || "", currentUnits(), paymentRules);
-      if (!decision.allowed) {
-        setFieldError(paymentField, decision.message);
-        say(statusEl, decision.message, "warning");
-        focusFirstInvalid();
-        return;
-      }
-    }
+    // The COD gate is not re-run here: every quantity, package and state change already ran it (refreshPaymentOptions), which
+    // disables the option and picks Pay now, and orderService.ts decides again before pricing and answers with the same sentence.
 
     // NOT disabled yet: while the human check is still being waited for the button stays live (a second tap is ignored by `busy`).
     // It is disabled only once the order request itself is on its way.
@@ -441,20 +434,22 @@ export function initProductPage({ slug, productId }) {
     retryBanner.dataset.visible = "false";
     say(statusEl, "Placing your order...", "loading");
     busy = true;
+    clearTimeout(draftTimer); saveDraft(form, slug);
 
-    // ONE REQUEST. The order goes to the server with a fresh unused token if the optional human check has one. With none, the
-    // customer is held for at most 10 seconds for the check to finish (a customer who already has a token is never held); if it
-    // has not, the order is sent without one (the server stores a tokenless order as unconfirmed; nothing here decides that).
-    // Never an error and never a retry button for the check. The customer is taken to the thank-you page the moment the server
-    // accepts the order. Nothing is stored "quietly" first and nothing is ever sent a second time to attach a token that arrives
-    // later: a late token is dropped.
+    // Pay Now is conversion-sensitive: never hold checkout for a Turnstile challenge.
+    // Use a fresh token already available at click time, otherwise send immediately without one.
+    // Pay on Delivery retains its existing short anti-abuse interaction window. In both cases
+    // the order is sent only once; a token arriving after submission is never replayed.
     await attempt(async () => {
+      // The same details keep the same key (so Place order again after a cancel resumes the SAME order); any change is a new order.
+      const sig = [...new FormData(form)].filter((f) => !/^(turn|cf-)/.test(f[0])).join("|");
+      try { if (sessionStorage.getItem("dds") !== sig) { clearIdempotencyKey(); sessionStorage.setItem("dds", sig); } } catch { /* storage unavailable */ }
       const idempotencyKey = getOrCreateIdempotencyKey();
-      if (!freshToken() && canAwaitToken()) {
-        // The button is already in its loading state. The words only appear if the token is not instant, so a token that arrives
-        // at once (the common case) goes straight to the order with no flash of a waiting message.
+      const paymentMethod = form.elements["paymentMethod"].value;
+      if (paymentMethod !== "pay_now" && !freshToken() && canAwaitToken()) {
+        // The button is already in its loading state. Show the waiting hint only if the token is not immediate.
         const hint = setTimeout(() => say(statusEl, "Securing your details...", "loading"), 600);
-        // 10 s for the check; if Cloudflare shows its box, a fresh 10 s with a light countdown. Never an error, never a retry.
+        // COD keeps the bounded challenge window; Pay Now never waits for it.
         const waited = await waitForToken(10000, { onCountdown: (n) => { clearTimeout(hint); say(statusEl, `Please tick the box above within ${n}s`, "info"); } });
         clearTimeout(hint);
         if (checkSignal() === "failed_click") say(statusEl, "Stay calm, submitting your order...", "loading");
@@ -475,7 +470,7 @@ export function initProductPage({ slug, productId }) {
   });
 
   manualRetryButton.addEventListener("click", async () => {
-    if (!lastAttemptPayload) return;
+    if (!lastAttemptPayload) return void retryClose.click(); // back from a payment that was not completed: just close
     manualRetryButton.disabled = true;
     retryBanner.dataset.visible = "false";
     submitButton.disabled = true;
@@ -488,6 +483,11 @@ export function initProductPage({ slug, productId }) {
       return submitWithRetry(lastAttemptPayload, getOrCreateIdempotencyKey(), { statusEl, retryBanner, submitButton });
     });
   });
+
+  // Back from a payment that was not completed (cancelled or declined): the form is as it was left, and the modal says so.
+  try {
+    if (sessionStorage.getItem("dmr")) { sessionStorage.removeItem("dmr"); offerRetry(); }
+  } catch { /* storage unavailable: the form is still there */ }
 
   /**
    * Runs one submission (a tap on Place order, or on Retry) and guarantees the page is usable afterwards, whatever throws:
@@ -504,7 +504,7 @@ export function initProductPage({ slug, productId }) {
       say(statusEl, "Something went wrong. Your details are kept: tap Place order again.", "error");
     } finally {
       busy = false;
-      manualRetryButton.disabled = false;
+      manualRetryButton.disabled = Date.now() < until;
     }
   }
 
@@ -512,21 +512,20 @@ export function initProductPage({ slug, productId }) {
   form.dataset.enhanced = "true";
   owned = true;
 
-  const CONFIRMED = "Thanks! We have your order and will confirm on WhatsApp shortly.";
+  function navigateAfterOrder(result) {
+    window.location.href = result.checkoutUrl || "/thank-you.html";
+  }
 
-  /** The order is recorded and nothing more is needed: leave for the thank-you page. */
+  /** The order is already recorded; never send it again during response handling. */
   function finishOrder(result) {
     leaving = true;
-    clearIdempotencyKey();
-    // The order exists: the draft of the same details must not come back on the next visit and fill a second order.
+    if (!result.checkoutUrl) clearIdempotencyKey(); // going to pay: the key stays, so a cancel and the same details resume this order (cleared once paid)
     clearTimeout(draftTimer);
-    clearDraft(slug);
-    // Rest the page BEFORE leaving it (see restForm): the browser snapshots the document for the Back button.
+    if (!result.checkoutUrl) clearDraft(slug); // going to pay: what was typed stays until the payment is confirmed (a cancel comes back here)
     restForm();
-    // The thank-you page shows this verbatim - it is the server's breakdown, never recomputed in the browser.
-    try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e) { /* thank-you falls back */ }
-    disposeTurnstile(); // terminal: the order is accepted. Free the frame, drop the token, cancel every pending timer and callback
-    window.location.href = "/thank-you.html";
+    try { sessionStorage.setItem("skincare_last_order", JSON.stringify({ ...result, page: location.pathname, slug })); } catch (e) { /* callback reference remains sufficient */ }
+    disposeTurnstile();
+    navigateAfterOrder(result);
   }
 
   async function submitWithRetry(payload, idempotencyKey, ui) {
@@ -542,7 +541,7 @@ export function initProductPage({ slug, productId }) {
 
   /** Worth sending again: a dropped connection, a busy service, a plain rate limit. An intentional refusal (ORDER_NOT_ACCEPTED)
    *  and every validation or business-rule answer are final. */
-  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED");
+  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
 
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
@@ -552,6 +551,7 @@ export function initProductPage({ slug, productId }) {
         result = await createOrder(payload, idempotencyKey);
       } catch (err) {
         lastErr = err;
+        if (err.code === "PAYMENT_RATE_LIMITED") return say(ui.statusEl, ""), offerRetry(err.retryAfterSeconds);
         if (!isTransient(err)) {
           if (payload.turnstileToken || payload.checkSignal === "failed_click") resetTurnstile();
           // A final answer - retrying will not change it. The attempt is over, so the key goes too: the next submit is a new
@@ -585,6 +585,12 @@ export function initProductPage({ slug, productId }) {
         }
         continue;
       }
+      // A Pay now order that is saved but has no payment page yet: the thank-you page is for a finished (or being-verified) payment,
+      // so the customer stays here. Same key kept: Try again can only ever be the SAME order, and the server resumes its checkout.
+      if (result.paymentMethod === "pay_now" && !result.checkoutUrl) {
+        say(ui.statusEl, "");
+        return offerRetry();
+      }
       // The order IS recorded. Whatever the page does next must never send it again or leave the customer stuck: a failure in
       // the code below is not a failed order, so it is kept out of the retry loop above.
       try {
@@ -593,21 +599,38 @@ export function initProductPage({ slug, productId }) {
         report("response", err, true);
         leaving = true;
         getOrCreateIdempotencyKey(idempotencyKey); // a second tap, if it ever comes, is the SAME order
-        say(ui.statusEl, CONFIRMED, "success");
+        say(ui.statusEl, "Order saved.", "success");
         ui.submitButton.disabled = false;
         ui.submitButton.dataset.loading = "false";
         try { sessionStorage.setItem("skincare_last_order", JSON.stringify(result)); } catch (e2) { /* thank-you falls back */ }
-        window.location.href = "/thank-you.html";
+        navigateAfterOrder(result);
       }
       return;
     }
     // Out of automatic tries. The order may or may not have reached the server (the reply could be what was lost), which is why
     // the same key is kept: sending it again can only ever be the SAME order. The customer's input stays exactly as it is.
     say(ui.statusEl, lastErr?.status ? "Our service is busy right now." : "We could not reach the server.", "warning");
-    ui.retryBanner.dataset.visible = "true";
-    ui.submitButton.disabled = false;
-    ui.submitButton.dataset.loading = "false";
+    offerRetry();
   }
+
+  /** The "try again" modal: shown over the form, focused so Enter works, and the submit button is free again. */
+  function offerRetry(wait = 0) {
+    retryBanner.dataset.visible = "true";
+    submitButton.disabled = false;
+    submitButton.dataset.loading = "false";
+    clearInterval(tick);
+    until = Date.now() + wait * 1000;
+    const show = () => {
+      const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      manualRetryButton.disabled = s > 0;
+      retryText.textContent = s ? "Too many unfinished payments. Try again in " + new Date(s * 1000).toISOString().slice(11, 19) + "." : retryDefault;
+      if (!s) clearInterval(tick);
+    };
+    show();
+    tick = setInterval(show, 1000);
+    (manualRetryButton.disabled ? retryClose : manualRetryButton).focus();
+  }
+  retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; form.scrollIntoView({ block: "center" }); });
 
   optional("page-data", startPageData);
 } catch (e) { report("init", e, !owned); }

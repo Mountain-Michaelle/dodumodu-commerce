@@ -74,9 +74,9 @@ npm test
 
 ## Layer rule (don't break this)
 
-`routes/` → `services/` → `data/` (repos) or `external/` (OPay, R2). Nothing
+`routes/` → `services/` → `data/` (repos) or `external/` (R2). Nothing
 skips a layer. `db.ts` (with `dbDrivers/`) is the only place a DB connection is
-made; `opayClient.ts` is the only file that calls OPay; each `*Repo.ts` is the
+made; provider calls belong in registered adapters under `payments/`; each `*Repo.ts` is the
 only file that touches its table(s).
 
 Local-only code (`src/node.ts`, `src/node/**`, `dbDrivers/pg.ts`) must never be
@@ -89,12 +89,14 @@ enforces it.
 
 ```toml
 ENVIRONMENT = "production"                                   # also fails Turnstile closed
-OPAY_BASE_URL = "https://api.opaycheckout.com"
+PAYMENT_DEFAULT_PROVIDER = "paystack"
+PAYMENT_ENABLED_PROVIDERS = "paystack"
+PAYSTACK_EXPECTED_DOMAIN = "live"
 ALLOWED_ORIGINS = "https://yourdomain.com,https://yourproject.pages.dev"
 ```
 
-`wrangler secret put`: `DATABASE_URL`, `OPAY_PUBLIC_KEY`, `OPAY_SECRET_KEY`,
-`OPAY_MERCHANT_ID`, `OPAY_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`,
+`wrangler secret put`: `DATABASE_URL`, `PAYSTACK_SECRET_KEY`,
+`PAYSTACK_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`,
 `RECONCILE_CRON_SECRET`.
 
 ## cron-job.org
@@ -157,8 +159,8 @@ table (one row, `id = 1`):
 
 ## Before going to production
 
-- Confirm the exact OPay checkout-creation and webhook payload field names
-  against OPay's *current* docs — `opayClient.ts` has the shape but the field
+- Implement and contract-test each additional payment adapter against its current provider documentation before enabling it.
+made; provider calls belong in registered adapters under `payments/`; each `*Repo.ts` is the
   names are placeholders pending that check.
 - Wire the §5.11 alert (Slack webhook / email / WhatsApp) into the two `TODO`s
   in `routes/payments.ts`.

@@ -128,6 +128,7 @@ export const orders = pgTable("orders", {
   productId: integer("product_id").notNull().references(() => products.id),
   idempotencyKey: text("idempotency_key").notNull().unique(),
   customerName: text("customer_name").notNull(),
+  customerEmail: text("customer_email"),
   phone: text("phone").notNull(),
   // The canonical identity from the ONE shared normalizer (src/shared/normalizePhone.ts).
   // Written by the application on purpose: a GENERATED column would need a second,
@@ -216,6 +217,73 @@ export const orders = pgTable("orders", {
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// ---- provider-independent payment lifecycle (migration 0040) ----
+// Payment state is separate from fulfilment/order status. Existing order fields
+// remain for admin compatibility while the payment-attempt ledger is introduced.
+export const paymentAttempts = pgTable("payment_attempts", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().references(() => orders.id, { onDelete: "restrict" }),
+  provider: text("provider").notNull(),
+  reference: text("reference").notNull().unique(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  amountKobo: integer("amount_kobo").notNull(),
+  currency: text("currency").notNull(),
+  status: text("status").notNull(),
+  checkoutUrl: text("checkout_url"),
+  accessCode: text("access_code"),
+  providerReference: text("provider_reference"),
+  providerTransactionId: text("provider_transaction_id"),
+  providerDomain: text("provider_domain"),
+  initializationLeaseUntil: timestamp("initialization_lease_until", { withTimezone: true }),
+  lastVerifiedAt: timestamp("last_verified_at", { withTimezone: true }),
+  failureCode: text("failure_code"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  succeededAt: timestamp("succeeded_at", { withTimezone: true }),
+});
+
+export const paymentWebhookEvents = pgTable("payment_webhook_events", {
+  id: serial("id").primaryKey(),
+  provider: text("provider").notNull(),
+  eventId: text("event_id").notNull(),
+  eventType: text("event_type").notNull(),
+  paymentReference: text("payment_reference"),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  signatureVersion: text("signature_version").notNull(),
+  processingStatus: text("processing_status").notNull().default("pending"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  lastErrorCode: text("last_error_code"),
+});
+
+export const paymentAuditEvents = pgTable("payment_audit_events", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").references(() => orders.id, { onDelete: "restrict" }),
+  paymentAttemptId: integer("payment_attempt_id").references(() => paymentAttempts.id, { onDelete: "restrict" }),
+  provider: text("provider"),
+  eventType: text("event_type").notNull(),
+  outcome: text("outcome").notNull(),
+  detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const paymentOutbox = pgTable("payment_outbox", {
+  id: serial("id").primaryKey(),
+  eventKey: text("event_key").notNull().unique(),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  status: text("status").notNull().default("pending"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  lastErrorCode: text("last_error_code"),
 });
 
 // ---- staff directory for order assignment (migration 0018) ----
@@ -307,8 +375,8 @@ export const abuseObservations = pgTable("abuse_observations", {
 // A moderation state that is deliberately NOT an order status. An order can be
 // `awaiting_payment` while its phone carries an active flag, and flagging an
 // order never touches orders.status, any payment state, or any fulfilment state.
-// Folding "spam" into the status enum would force the OPay webhook, reconciliation
-// and the delivery transitions to learn a concept none of them has.
+// Folding "spam" into the status enum would couple moderation to payment
+// reconciliation and delivery transitions, which are separate concerns.
 //
 // Nothing here is automatic: a flag only exists because an authorized admin gave a
 // reason. Reverting fills in the revert columns rather than deleting, so "this was

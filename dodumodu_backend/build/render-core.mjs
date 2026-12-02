@@ -169,6 +169,15 @@ function howToSection(page) {
   const lis = items.map((s) => `<li><strong>${escapeHtml(String(s.title).replace(/:+$/, ''))}:</strong> ${escapeHtml(s.body)}</li>`).join('')
   return `<section class="section lazy-section" aria-labelledby="how-to-use-title"><h2 id="how-to-use-title">${escapeHtml(sectionTitle(page, 'howToUse', DEFAULT_SECTION_TITLES.howToUse))}</h2><ol class="steps-list">${lis}</ol></section>`
 }
+// The State list. Only states that can pay on delivery are offered, plus "Other" (which pays online). With no rules published (or
+// none that allow COD) the original list stays, so the form never ends up without states. Built here, once per publish: no script.
+const DEFAULT_STATES = ['Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo']
+function stateOptions(rules) {
+  const listed = Array.isArray(rules?.codStates) ? rules.codStates.filter((x) => typeof x === 'string' && x.trim()) : []
+  const names = listed.length ? listed.map((x) => x.trim()) : DEFAULT_STATES
+  return names.map((n) => `<option>${escapeHtml(n)}</option>`).join('\n') + `\n<option value="Other">${listed.length ? 'Other (pay online)' : 'Other'}</option>`
+}
+
 function faqSection(page) {
   const items = list(page.faq)
   if (!items.length) return ''
@@ -370,6 +379,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     MIDDLE_CTA: escapeHtml(sectionTitle(page, 'middleCta', DEFAULT_SECTION_TITLES.middleCta)),
     FINAL_CTA: escapeHtml(sectionTitle(page, 'finalCta', DEFAULT_SECTION_TITLES.finalCta)),
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
+    STATE_OPTIONS: stateOptions(snapshot.paymentRules),
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),

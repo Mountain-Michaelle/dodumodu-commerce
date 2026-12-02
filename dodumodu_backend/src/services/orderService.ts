@@ -7,6 +7,7 @@ import { paymentRulesRepo } from "../data/paymentRulesRepo";
 import { deliveryService } from "./deliveryService";
 import { discountService } from "./discountService";
 import { paymentService } from "./paymentService";
+import { recordPaymentEvent } from "./paymentAudit";
 import { codPolicyService, CodNotAvailableError } from "./codPolicyService";
 import type { OrderInput } from "../validation/orderSchema";
 import { normalizePhone } from "../shared/normalizePhone";
@@ -134,6 +135,8 @@ export const orderService = {
     // round trip, not a second source of truth.
     options: {
       prefetched?: OrderRow | null;
+      /** The guard already looked this idempotency key up for THIS request and found no order, so it is not looked up a second time. The unique constraint stays the authority for a concurrent twin. */
+      idempotencyKeyUnused?: boolean;
       /** The product record the caller read for THIS request, so it is not read a second time. Never a cached copy from another request. */
       product?: Awaited<ReturnType<typeof productsRepo.findById>>;
       ip?: string | null;
@@ -152,6 +155,8 @@ export const orderService = {
        * (admin console, scripts, tests), or with ASSIGNMENT_MODE_ENABLED on: everything runs inline exactly as before.
        */
       defer?: (work: () => Promise<void>) => void;
+      /** The discount-tier read, started earlier by the route while other reads were in flight (null: it found none or failed; read it here). */
+      tiersRead?: Promise<Awaited<ReturnType<typeof discountTiersRepo.findActive>> | null>;
     } = {},
   ): Promise<{ order: OrderRow; checkoutUrl?: string }> {
     // Fast path for an obvious retry. This is an optimization, NOT the protection —
@@ -160,7 +165,7 @@ export const orderService = {
     // the first successfully created order wins, full stop.
     const existing = options.prefetched !== undefined && options.prefetched !== null
       ? options.prefetched
-      : await ordersRepo.findByIdempotencyKey(db, input.idempotencyKey);
+      : options.idempotencyKeyUnused ? null : await ordersRepo.findByIdempotencyKey(db, input.idempotencyKey);
     if (existing) {
       if (existing.paymentMethod !== input.paymentMethod) {
         throw new PaymentMethodMismatchError(
@@ -170,11 +175,22 @@ export const orderService = {
       let checkoutUrl: string | undefined;
       if (existing.paymentMethod === "pay_now" && existing.status === "awaiting_payment") {
         try {
-          checkoutUrl = await paymentService.createCheckout(env, existing);
+          checkoutUrl = await paymentService.createCheckout(db, env, existing);
         } catch (e) {
           logError("payment_checkout_failed", e, { reference: existing.reference });
           throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
         }
+      }
+      // The same order sent again after its payment was cancelled or declined (same key = same details): the SAME order is resumed
+      // with a NEW payment attempt and reference, exactly as the thank-you page's retry does. Never a second order.
+      if (existing.paymentMethod === "pay_now" && existing.status === "failed") {
+        try {
+          checkoutUrl = await paymentService.createRetryCheckout(db, env, existing);
+        } catch (e) {
+          logError("payment_checkout_failed", e, { reference: existing.reference });
+          throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
+        }
+        if (checkoutUrl) await recordPaymentEvent(db, { orderId: existing.id, provider: "paystack", eventType: "retry_checkout_created", outcome: "ok", detail: { source: "same_order_replayed" } });
       }
       return { order: existing, checkoutUrl };
     }
@@ -197,7 +213,7 @@ export const orderService = {
     const [rules, tiers] = await Promise.all([
       input.paymentMethod === "cod" ? paymentRulesRepo.get(db) : null,
       // A package carries its own discount, so only a product WITHOUT packages needs the tier table (its own tiers, or the global ones).
-      selection.lines ? [] : discountTiersRepo.findActive(db, product.id),
+      selection.lines ? [] : ((options.tiersRead ? options.tiersRead : Promise.resolve(null)).then((t) => t ?? discountTiersRepo.findActive(db, product.id))),
     ]);
     if (input.paymentMethod === "cod" && rules) {
       const decision = codPolicyService.decideCod(input.state, selection.units, rules);
@@ -226,33 +242,17 @@ export const orderService = {
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
     const reference = generateReference();
 
-    // Checkout FIRST, then insert. The provider call can fail (unconfigured
-    // credentials, outage, bad response) and an order row written BEFORE that
-    // failure is a zombie: it holds its idempotency key hostage, so the
-    // customer's next attempt — even one for a different payment method —
-    // replays it instead of creating the order they now want. With the call
-    // first, a failure means NOTHING was written and a retry starts clean.
-    // The only window this opens — a checkout session registered at OPay a
-    // instant before the row exists — is covered by the webhook's
-    // order_not_found answer (OPay retries) and by reconcilePending (§5.9).
-    // Matches the schema default on orders.currency (schema.ts): the row does
-    // not exist yet, so the column default cannot supply it here.
+    // Persist the order before contacting the provider. The payment attempt is
+    // then reserved with an immutable provider/reference/amount/currency snapshot.
+    // Provider/network failures are resumed against this same order and reference.
     let checkoutUrl: string | undefined;
-    if (input.paymentMethod === "pay_now") {
-      try {
-        checkoutUrl = await paymentService.createCheckout(env, { reference, amount, currency: "NGN" });
-      } catch (e) {
-        logError("payment_checkout_failed", e, { reference });
-        throw new PaymentUnavailableError("Pay now is not available at the moment. Please choose Pay on delivery instead.");
-      }
-    }
-
     let order: OrderRow;
     try {
       order = await ordersRepo.insert(db, {
         productId: input.productId,
         idempotencyKey: input.idempotencyKey,
         customerName: input.customerName,
+        customerEmail: input.customerEmail ?? null,
         phone: input.phone,
         // The canonical identity, written HERE with the one shared normalizer so that
         // order history, suspect detection and the spam flag all key on the same
@@ -298,7 +298,17 @@ export const orderService = {
       // The DB's UNIQUE constraint on idempotency_key is the real authority.
       if (isUniqueViolation(err, "idempotency_key")) {
         const winner = await ordersRepo.findByIdempotencyKey(db, input.idempotencyKey);
-        if (winner) return { order: winner };
+        if (winner) {
+          if (winner.paymentMethod === "pay_now" && winner.status === "awaiting_payment") {
+            try {
+              checkoutUrl = await paymentService.createCheckout(db, env, winner);
+            } catch (error) {
+              logError("payment_checkout_resume_failed", error, { reference: winner.reference });
+              throw new PaymentUnavailableError("Pay now is not available at the moment. Please retry shortly.");
+            }
+          }
+          return { order: winner, checkoutUrl };
+        }
       }
       throw err;
     }
@@ -347,6 +357,19 @@ export const orderService = {
     // history row must come after the creation row: with it ON everything stays inline and in order, exactly as before.
     if (options.defer && env.ASSIGNMENT_MODE_ENABLED !== "true") options.defer(bookkeeping);
     else await bookkeeping();
+    if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
+      try {
+        checkoutUrl = await paymentService.createCheckout(db, env, order, {
+          fresh: true,
+          // The audit row is not part of the answer; on the public route it follows the response.
+          defer: options.defer ? (work) => options.defer!(async () => { await work(); }) : undefined,
+        });
+      } catch (error) {
+        logError("payment_checkout_failed", error, { reference: order.reference });
+        throw new PaymentUnavailableError("Your order is saved, but payment could not be initialized. Please retry shortly.");
+      }
+    }
+
     console.log(JSON.stringify({
       event: "order_created", reference: order.reference,
       quantity: order.quantity, discountPercent: order.discountPercent,

@@ -1,3 +1,4 @@
+import { desc, eq } from "drizzle-orm";
 // The v2 orders surface (spec §5.4). Mounted under ADMIN_BASE (/admin-v2), so
 // it is flag-gated and origin-guarded by the auth router that hosts it, and it
 // authenticates by SESSION COOKIE through guard() — never by the Cloudflare
@@ -41,6 +42,7 @@ import { knownStateNames, isKnownState, displayState } from "../../services/nige
 import * as orderEvidence from "../../abuse/orderEvidence";
 import * as spamRepo from "../../abuse/spamRepo";
 import { normalizePhone } from "../../shared/normalizePhone";
+import { paymentAttempts, paymentAuditEvents } from "../../schema";
 
 type AppEnv = { Bindings: AuthEnv };
 
@@ -361,7 +363,36 @@ orderV2Routes.get("/:id", async (c) => guarded(c, async () => {
   // Row-level scope (Phase 6): conceal an out-of-scope order as the same 404 a
   // missing one gets, so a mono operator cannot probe for other people's orders.
   if (!orderScope(sess).allows(order.assignedTo)) throw new AuthRejectError("order");
-  return c.json({ order });
+  const productLabel = await ordersRepo.productLabelFor(db, order.productId);
+  const attempts = await db.select({
+    id: paymentAttempts.id,
+    provider: paymentAttempts.provider,
+    reference: paymentAttempts.reference,
+    amountKobo: paymentAttempts.amountKobo,
+    currency: paymentAttempts.currency,
+    status: paymentAttempts.status,
+    providerTransactionId: paymentAttempts.providerTransactionId,
+    providerReference: paymentAttempts.providerReference,
+    accessCode: paymentAttempts.accessCode,
+    idempotencyKey: paymentAttempts.idempotencyKey,
+    providerDomain: paymentAttempts.providerDomain,
+    failureCode: paymentAttempts.failureCode,
+    lastVerifiedAt: paymentAttempts.lastVerifiedAt,
+    succeededAt: paymentAttempts.succeededAt,
+    createdAt: paymentAttempts.createdAt,
+    updatedAt: paymentAttempts.updatedAt,
+  }).from(paymentAttempts).where(eq(paymentAttempts.orderId, order.id)).orderBy(desc(paymentAttempts.createdAt));
+  const paymentAudit = await db.select({
+    id: paymentAuditEvents.id,
+    paymentAttemptId: paymentAuditEvents.paymentAttemptId,
+    provider: paymentAuditEvents.provider,
+    eventType: paymentAuditEvents.eventType,
+    outcome: paymentAuditEvents.outcome,
+    detail: paymentAuditEvents.detail,
+    createdAt: paymentAuditEvents.createdAt,
+  }).from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, order.id))
+    .orderBy(desc(paymentAuditEvents.createdAt)).limit(200);
+  return c.json({ order: { ...order, ...productLabel }, paymentAttempts: attempts, paymentAudit });
 }));
 
 // GET /admin-v2/orders/:id/status — the single status property.

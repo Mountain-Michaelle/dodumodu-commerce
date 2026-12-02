@@ -50,7 +50,7 @@ export function parsePaymentRules(raw) {
 
 function denied(reason, state, rules) {
   const message = reason === "state"
-    ? `Pay on delivery isn't available in ${state || "your area"} yet — choose "Pay now" and we'll dispatch today.`
+    ? `Pay on delivery isn't available in ${state || "your area"} yet. Please pay online: quick, secure, ships today.`
     : codBulkMessage(rules);
   return { allowed: false, reason, message };
 }
@@ -62,8 +62,8 @@ function denied(reason, state, rules) {
  */
 function codBulkMessage(rules) {
   const covered = rules.codBulkThreshold - 1;
-  if (covered < 1) return `Pay on delivery isn't available for this quantity — choose "Pay now" to complete your order.`;
-  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"} — choose "Pay now" for bulk orders.`;
+  if (covered < 1) return `Pay on delivery isn't available for this quantity. Please pay online.`;
+  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"}. Larger orders pay online: quick, secure, ships right away.`;
 }
 
 /** decideCod on the backend, minus the DB read. Check order matches it too. */
@@ -82,9 +82,5 @@ export function decideCod(state, quantity, rules) {
 export function codHint(state, quantity, rules) {
   if (!rules) return "";
   const decision = decideCod(state, quantity, rules);
-  if (decision.allowed) {
-    const covered = rules.codBulkThreshold - 1;
-    return `Pay on delivery is available in your area for up to ${covered} ${covered === 1 ? "item" : "items"}.`;
-  }
-  return decision.message;
+  return decision.allowed ? "" : decision.message; // only a refusal is worth saying; an offer needs no sentence
 }

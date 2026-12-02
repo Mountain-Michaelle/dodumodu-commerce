@@ -27,6 +27,8 @@
   .confirm-page{max-width:480px;margin:0 auto;padding:28px 20px 72px;text-align:center}
   .confirm-icon{width:56px;height:56px;color:#2f7d4f;margin:0 auto 16px}
   .confirm-status{font-size:0.9rem;color:#6b5f59;margin-top:10px}
+  .retry-payment{display:inline-block;margin:12px auto 0;padding:11px 18px;border:0;border-radius:8px;background:#084d02;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .retry-payment[hidden]{display:none}
   .order-summary{text-align:left;margin-top:24px}
   /* The reference is a code, not a price. Monospaced and lowercase so it is read
      one character at a time when it is read back to us over the phone, and so a
@@ -105,6 +107,7 @@
   <h1>We've received your order</h1>
   <p id="confirm-message">Hang tight while we confirm the details.</p>
   <p class="confirm-status" id="confirm-status"></p>
+  <button class="retry-payment" id="retry-payment" type="button" hidden>Try payment again</button>
   <div id="order-summary" class="order-summary price-breakdown"></div>
 
   <section class="confirm-next">
@@ -157,17 +160,24 @@
     var statusEl = document.getElementById("confirm-status");
     var summaryEl = document.getElementById("order-summary");
     var paymentNoteEl = document.getElementById("next-payment");
-    if (!raw) return;
-
-    var order = JSON.parse(raw);
+    var retryButton = document.getElementById("retry-payment");
+    var callbackReference = new URLSearchParams(window.location.search).get("reference") || "";
+    var order = raw ? JSON.parse(raw) : {};
+    var paymentReference = callbackReference || order.reference || "";
+    if (!raw && !paymentReference) return;
 
     // Each branch says what actually happens next, and roughly how long it takes.
     // A bare "we received it" leaves the customer unsure whether the order went
     // through, what they are waiting for, and whether they owe anything else.
-    if (order.status === "confirmed_cod") {
+    var isCodOrder = order.paymentMethod === "cod" || (!order.paymentMethod && order.status === "confirmed_cod");
+    if (isCodOrder) {
       messageEl.textContent = "Your pay-on-delivery order is in. There is nothing more to pay online \u2014 our rider settles with you when your order arrives.";
       statusEl.textContent = "We will call you shortly to agree a delivery time.";
       paymentNoteEl.textContent = "Nothing more to pay online: you pay the rider in cash on delivery.";
+    } else if (callbackReference) {
+      messageEl.textContent = "Your payment is being confirmed securely.";
+      statusEl.textContent = "Checking the payment status with our server…";
+      paymentNoteEl.textContent = "Please keep this page open briefly. We will show the confirmed result here.";
     } else if (order.checkoutUrl) {
       messageEl.textContent = "One more step — complete your payment to finish the order.";
       statusEl.innerHTML = '<a class="pay-link" href="' + esc(order.checkoutUrl) + '">Continue to payment</a>';
@@ -211,6 +221,83 @@
       }
       rows.push('<div class="price-breakdown-row" data-emphasis="true"><span>Total</span><span>' + formatNaira(order.amount) + "</span></div>");
       summaryEl.innerHTML = rows.join("");
+    }
+
+    // The browser displays only the backend's read-only payment projection.
+    // Redirect parameters and sessionStorage are never treated as proof of payment.
+    if (paymentReference && !isCodOrder) {
+      (async function pollPaymentStatus() {
+        var apiBase = window.API_BASE || window.location.origin;
+        function showRetry() {
+          if (!((order.phone || order.customerEmail) && order.reference) || !retryButton.hidden) return;
+          retryButton.hidden = false;
+          retryButton.addEventListener("click", async function () {
+            retryButton.disabled = true;
+            retryButton.textContent = "Preparing secure checkout…";
+            try {
+              var retryResponse = await fetch(apiBase + "/paystack/retry", {
+                method: "POST",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify(order.phone ? { reference: order.reference, phone: order.phone } : { reference: order.reference, email: order.customerEmail })
+              });
+              var retryResult = await retryResponse.json();
+              if (!retryResponse.ok || typeof retryResult.checkoutUrl !== "string") {
+                throw new Error(retryResult.error || "A new payment session is not available yet.");
+              }
+              window.location.assign(retryResult.checkoutUrl);
+            } catch (error) {
+              statusEl.textContent = error instanceof Error ? error.message : "Could not start a new payment.";
+              retryButton.disabled = false;
+              retryButton.textContent = "Try payment again";
+            }
+          });
+        }
+        for (var attempt = 0; attempt < 8; attempt += 1) {
+          try {
+            var response = await fetch(apiBase + "/payment-status/" + encodeURIComponent(paymentReference), {
+              method: "GET",
+              cache: "no-store",
+              headers: { "Accept": "application/json" }
+            });
+            if (response.ok) {
+              var result = await response.json();
+              if (result.paymentStatus === "success") {
+                try { localStorage.removeItem("skincare_order_draft:" + order.slug); } catch (_) { /* nothing to clear */ }
+                try { sessionStorage.removeItem("skincare_order_idempotency_key"); } catch (_) { /* nothing to clear */ } // paid: the next order is a new one
+                messageEl.textContent = "Your payment is confirmed. Your order is secured and is being processed.";
+                statusEl.textContent = "Payment successful.";
+                paymentNoteEl.textContent = "Our team will contact you to confirm delivery details.";
+                return;
+              }
+              if (result.paymentStatus === "failed") {
+                // Cancelled or declined: this page is for a finished or being-verified payment, so the customer goes back to the SAME order
+                // page, where their details were kept, and can change the package or the way they pay.
+                if (order.page && order.page.charAt(0) === "/" && order.page.charAt(1) !== "/") {
+                  try { sessionStorage.setItem("dmr", "1"); } catch (_) { /* the form is still there */ }
+                  window.location.replace(order.page);
+                  return;
+                }
+                messageEl.textContent = "We could not confirm a successful payment for this order.";
+                statusEl.textContent = "Payment not completed.";
+                paymentNoteEl.textContent = "You can try a new secure payment session. Your order and previous attempt remain recorded.";
+                showRetry();
+                return;
+              }
+              statusEl.textContent = "Payment is still pending confirmation…";
+            }
+          } catch (_) {
+            // A temporary network failure must not be presented as a failed payment.
+          }
+          if (attempt < 7) await new Promise(function (resolve) { setTimeout(resolve, 2000); });
+        }
+        messageEl.textContent = "Your order is saved, but payment has not been confirmed yet.";
+        statusEl.textContent = "Payment is still pending verification. Please do not treat this order as paid.";
+        // The checkout may simply never have been issued (the payment provider errored while the order was placed). The same button asks
+        // the server to resume this order's payment; it answers "still being verified" when that is not safe yet.
+        showRetry();
+        paymentNoteEl.textContent = "If this message remains, contact our team with your order reference. You can retry once the previous attempt is confirmed as unsuccessful.";
+      })();
     }
   })();
 </script>
