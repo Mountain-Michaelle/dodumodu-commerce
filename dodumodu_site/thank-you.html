@@ -40,7 +40,13 @@
   }
   .retry-payment{display:inline-block;margin:12px auto 0;padding:11px 18px;border:0;border-radius:8px;background:#084d02;color:#fff;font:inherit;font-weight:600;cursor:pointer}
   .retry-payment[hidden]{display:none}
-  .order-summary{text-align:left;margin-top:24px}
+  .order-summary{text-align:left;margin-top:5px}
+  /* The full product name, small, directly above the card: the card shortens long names so the price never gets pushed, and this is
+     where a customer who is unsure what they bought reads the whole thing. */
+  .order-product{display:block;margin:24px 0 0;padding:0;color:gray;font-size:10px;text-align:left;overflow-wrap:anywhere}
+  .order-product:empty{display:none}
+  .package-line-name{min-width:0;white-space:nowrap}
+  .package-line-amount{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
   /* The reference is a code, not a price. Monospaced and lowercase so it is read
      one character at a time when it is read back to us over the phone, and so a
      letter O can never be taken for a zero. The value is lowercased in markup
@@ -119,6 +125,7 @@
   <p class="confirm-status" id="confirm-status" role="status" aria-live="polite" data-tone="pending"></p>
   <p id="confirm-message">Hang tight while we confirm the details.</p>
   <button class="retry-payment" id="retry-payment" type="button" hidden>Try payment again</button>
+  <small class="order-product" id="order-product"></small>
   <div id="order-summary" class="order-summary price-breakdown"></div>
 
   <section class="confirm-next">
@@ -170,6 +177,13 @@
     var messageEl = document.getElementById("confirm-message");
     var statusEl = document.getElementById("confirm-status");
     var summaryEl = document.getElementById("order-summary");
+    var productEl = document.getElementById("order-product");
+    // How much of a product name the summary row keeps before the ellipsis. One number, so it can be tuned in one place.
+    var LABEL_MAX = 15;
+    function shortLabel(text) {
+      var t = String(text || "").trim();
+      return t.length > LABEL_MAX ? t.slice(0, LABEL_MAX).replace(/\s+$/, "") + "\u2026" : t;
+    }
     var paymentNoteEl = document.getElementById("next-payment");
     var retryButton = document.getElementById("retry-payment");
     var callbackReference = new URLSearchParams(window.location.search).get("reference") || "";
@@ -214,13 +228,19 @@
       ];
       // A package order lists what was bought, one line per package; any other order is unit price x quantity.
       if (Array.isArray(order.packageItems) && order.packageItems.length) {
+        // Long names are cut in the middle of the row: the start of the name, an ellipsis, then the multiplier and the price, so the
+        // quantity and the money are always whole whatever the screen. The full name is printed above the card (order-product).
+        var fullNames = [];
         order.packageItems.forEach(function (line) {
+          var times = line.count > 1 ? " \u00d7 " + esc(line.count) : "";
+          fullNames.push(String(line.label || "").trim() + (line.count > 1 ? "\u00a0\u00d7\u00a0" + line.count : ""));
           rows.push(
-            '<div class="price-breakdown-row"><span class="package-line-name">' + esc(line.label) +
-            (line.count > 1 ? " \u00d7 " + esc(line.count) : "") + '</span><span class="package-line-amount">' +
+            '<div class="price-breakdown-row"><span class="package-line-name">' + esc(shortLabel(line.label)) +
+            times + '</span><span class="package-line-amount">' +
             formatNaira(line.price * line.count) + "</span></div>"
           );
         });
+        productEl.textContent = fullNames.join(", ");
         rows.push('<div class="price-breakdown-row"><span>Items</span><span>' + esc(order.quantity) + "</span></div>");
       } else {
         rows.push(
