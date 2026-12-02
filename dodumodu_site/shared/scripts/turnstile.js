@@ -78,6 +78,7 @@ export function classifyTurnstileError(code) {
 
 let scriptState = "idle"; // idle -> loading -> ready | failed
 let scriptTries = 0;
+let scriptEl = null; // the api.js tag this module added (taken away again by releaseScript)
 let widgetId = null;
 let issuedAt = 0;
 let armed = false;
@@ -220,6 +221,22 @@ export function abandonCheck() {
   if (freshToken()) return;
   stopAll("abandon");
   gaveUp = "abandoned";
+  releaseScript();
+}
+
+/**
+ * After the check is abandoned (or the page is leaving): take Cloudflare's script and its global away too, AFTER the order request has
+ * started (idle time, never in front of it), so the page is as light as a new one. Nothing loads again by itself: arm() ignores an
+ * abandoned check. A later order that needs the check (resumeTurnstile, or a reset) starts a fresh cycle, bounded by MAX_SCRIPT_TRIES.
+ */
+function releaseScript() {
+  setTimeout(() => {
+    if (!disposed && gaveUp !== "abandoned") return; // a new cycle began in the meantime: leave it alone
+    if (scriptEl && scriptEl.remove) scriptEl.remove();
+    window.__turnstileLoaded = () => {};
+    delete window.turnstile;
+    scriptState = "idle";
+  }, 50);
 }
 
 /**
@@ -438,6 +455,7 @@ function loadScript() {
   const script = document.createElement("script");
   script.src = API_SRC;
   script.async = true;
+  scriptEl = script;
   script.onerror = () => {
     if (script.remove) script.remove();
     trace("script-failed", scriptTries);
@@ -451,7 +469,7 @@ function loadScript() {
 }
 
 function arm() {
-  if (disposed || !turnstileConfigured()) return;
+  if (disposed || stopped() || !turnstileConfigured()) return; // an abandoned check never loads again by itself
   if (scriptState === "idle" || (scriptState === "failed" && !scriptRetryTimer && scriptTries < MAX_SCRIPT_TRIES)) loadScript();
 }
 
@@ -477,6 +495,7 @@ export function armTurnstile(formEl, ready) {
     lastActivity = Date.now();
     const t = e && e.target;
     if (t && t.matches && t.matches("input,textarea,select")) lastField = t;
+    if (e.type === "change" && t && t.name === "paymentMethod" && t.value !== "pay_now" && gaveUp === "abandoned") gaveUp = null; // Pay on delivery after a Pay now order let the check go: it may start again
     if ((e.type === "focusin" || e.type === "change") && t && t.matches && t.matches("input,textarea,select")) {
       trace("first-selection");
       arm(); // the FIRST selection in the form starts the script request; arm() is a no-op from then on
@@ -518,4 +537,5 @@ export function resetTurnstile() {
 export function disposeTurnstile() {
   disposed = true;
   stopAll("dispose");
+  releaseScript();
 }
