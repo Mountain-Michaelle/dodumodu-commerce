@@ -438,6 +438,29 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') l
   await ctx.close();
 });
 
+test("Pay now lets the bot check go: its widget AND script are removed after the request, nothing loads again from Pay now, and choosing Pay on delivery starts it fresh", async () => {
+  const { ctx, page } = await open({ cfDelay: 16000, path: "/serum-two-cod", tweak: (p) => p.route("**/create-order", (rt) => rt.fulfill({ contentType: "application/json", body: JSON.stringify({ orderId: 1, reference: "R1", paymentMethod: "pay_now", status: "awaiting_payment", amount: 1500000 }) })) });
+  const cfScripts = () => page.evaluate(() => document.querySelectorAll('script[src*="challenges.cloudflare.com"]').length);
+  const cfFrames = () => page.evaluate(() => document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]').length);
+  await fillForm(page);
+  assert.equal(await cfScripts(), 1, "the check started when the form was used");
+  await page.selectOption("[name=state]", "Other").catch(() => {});
+  await page.check('[name="paymentMethod"][value="pay_now"]');
+  await page.click("button[type=submit]");
+  await page.waitForSelector("#retry-banner[data-visible=true]");
+  await page.waitForFunction(() => !document.querySelector('script[src*="challenges.cloudflare.com"]') && !window.turnstile, null, { timeout: 3000 });
+  assert.equal(await cfFrames(), 0, "no widget frame is left");
+  await page.click("#retry-close");
+  await page.fill("[name=address]", "13 Allen Avenue, Ikeja"); await page.focus("[name=customerName]");
+  await page.waitForTimeout(300);
+  assert.equal(await cfScripts(), 0, "Pay now never starts the check again, however the form is used");
+  await page.selectOption("[name=state]", "Lagos");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  await page.waitForFunction(() => document.querySelector('script[src*="challenges.cloudflare.com"]'), null, { timeout: 3000 });
+  assert.equal(await cfScripts(), 1, "choosing Pay on delivery starts a fresh check");
+  await ctx.close();
+});
+
 test("Pay now saved but no payment page: the customer stays on the order page, sees a modal, and Try again re-sends the SAME key and opens the payment page", async () => {
   const keys = [];
   const { ctx, page, log } = await open({ tweak: (p) => p.route("**/create-order", (rt) => {

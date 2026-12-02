@@ -465,7 +465,7 @@ export function initProductPage({ slug, productId }) {
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
       // Sent without a token and the order did not go through: the check was taken away (abandonCheck), so the next tap starts a fresh one
       // instead of finding it dead and recording a false "error". (A held token is left alone: it may still be valid for the next try.)
-      if (!payload.turnstileToken && !leaving) resetTurnstile();
+      if (!payload.turnstileToken && !leaving && paymentMethod !== "pay_now") resetTurnstile(); // Pay now never starts the check again
     });
   });
 
