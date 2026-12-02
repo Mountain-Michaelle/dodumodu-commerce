@@ -284,6 +284,7 @@ export function initProductPage({ slug, productId }) {
    * customer wondering whether they missed a checkbox, and the reason is the
    * thing that converts them to "Pay now".
    */
+  let autoPicked = false; // Pay now was chosen by the form (COD became unavailable), not by the customer
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
     // No state chosen yet: only the quantity can rule COD out (the state rule waits for a state).
@@ -299,6 +300,12 @@ export function initProductPage({ slug, productId }) {
     if (unavailable && pay.value !== "pay_now") {
       if (pay.value) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
       pay.value = "pay_now";
+      autoPicked = true;
+    } else if (!unavailable && autoPicked) {
+      // Both options are back and the customer never chose Pay now themselves: hand the choice back (nothing selected).
+      autoPicked = false;
+      form.querySelector('input[name="paymentMethod"][value="pay_now"]').checked = false;
+      clearIdempotencyKey();
     }
 
     // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
@@ -319,6 +326,7 @@ export function initProductPage({ slug, productId }) {
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
     radio.addEventListener("change", () => {
+      autoPicked = false; // the customer chose: it stays chosen
       if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
     });
   }
