@@ -48,6 +48,7 @@
   letter-spacing: 0.01em;
   padding: 0;
 }
+.field legend { padding: 10px; }
 
 .field input,
 .field select,
@@ -133,10 +134,10 @@
 
 .radio-option input[type="radio"] {
   accent-color: var(--color-primary);
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  flex: 0 0 18px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  flex: 0 0 22px;
   margin: 0;
   padding: 0;
 }
@@ -276,11 +277,17 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 .radio-option:has(.radio-copy){align-items:flex-start}
 .radio-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .radio-copy small{font-size:.78rem;line-height:1.4}
+.field .radio-option{padding:12px 14px}
+.radio-copy strong{font-size:18px;color:#6a6969;line-height:1.25}
 .delivery-note{margin:0;font-size:.8rem;color:var(--color-primary-dark);font-weight:600}
-.delivery-note:empty,.order-review[hidden]{display:none}
-.order-review{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg)}
+.delivery-note:empty{display:none}
+/* The review grows down from nothing (grid row 0fr to 1fr) once the form is valid, so nothing below it jumps. The -7px cancels the form's row gap while closed. */
+.order-review{display:grid;grid-template-rows:0fr;margin-top:-7px;opacity:0;visibility:hidden;transition:.4s cubic-bezier(.22,1,.36,1)}
+.order-review[data-open]{grid-template-rows:1fr;margin-top:0;opacity:1;visibility:visible}
+.order-review-clip{min-height:0;overflow:hidden}
+.order-review-box{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg)}
 .order-review h3{margin:0 0 var(--space-2);font-size:.95rem}
 .order-review-list{display:grid;grid-template-columns:auto 1fr;gap:4px var(--space-4);margin:0;font-size:.85rem}
 .order-review-list dd{margin:0;text-align:right;overflow-wrap:anywhere}
-.order-review-list [data-tone=discount]{color:var(--color-success)}
-.order-review-list [data-tone=total]{font-weight:700;color:var(--color-primary-dark)}
+.order-review-list .review-discount{color:var(--color-success)}
+@media (prefers-reduced-motion:reduce){.order-review{transition:none}}
