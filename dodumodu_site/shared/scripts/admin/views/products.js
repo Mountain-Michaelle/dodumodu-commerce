@@ -1,6 +1,6 @@
 import { el, mount, clear, formatNaira, formatDateTime, toWireTimestamp, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
-import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
+import { openPageContentEditor } from "./pageContent.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, adminField,
   fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge, toast,
@@ -631,83 +631,7 @@ export function productsView({ shell, identity, onNavigate }) {
   /* ---- page content: draft, and the publish that makes it live ---- */
 
   function openPageContent(product) {
-    const body = el("div", { class: "table-state" },
-      el("div", { class: "spinner", "aria-hidden": "true" }),
-      el("p", { class: "muted", text: "Loading page content…" }));
-    const modal = openModal({ title: `Page content — ${product.name}`, render: () => body });
-
-    api.get(`/products/${product.id}/page`).then(({ page }) => {
-      const content = page || {};
-      const form = el("form", { class: "form", onsubmit: (e) => e.preventDefault() },
-        el("p", { class: "form-note" },
-          "This is a DRAFT. Nothing here reaches a customer until you publish, and publishing captures an immutable snapshot rather than changing what is on screen."),
-        fieldset({ legend: "Section headings", columns: 2, fields: SECTION_TITLE_KEYS.map((key) => {
-          const sectionLabels = {
-            benefits: "Benefits section heading",
-            testimonials: "Customer reviews heading",
-            whatsapp: "WhatsApp screenshots heading",
-            howToUse: "How to use section heading",
-            faq: "FAQ section heading",
-            middleCta: "Middle call-to-action heading",
-            order: "Order form heading",
-            finalCta: "Final call-to-action heading",
-          };
-          const saved = content.sectionTitles || {};
-          return adminField({
-            name: key,
-            label: sectionLabels[key],
-            value: saved[key] !== undefined && saved[key] !== null ? String(saved[key]) : DEFAULT_SECTION_TITLES[key],
-          });
-        }) }),
-        fieldset({ legend: "Copy", fields: [
-          adminField({ name: "ratingValue", label: "Rating", value: content.ratingValue || "" }),
-          adminField({ name: "ratingCount", label: "Review count", value: content.ratingCount || "" }),
-        ] }),
-        fieldset({ legend: "Copy", fields: [
-          // The server sanitises this to a short allowlist of inline tags, so
-          // formatting survives and everything else is dropped. The hint says so,
-          // because "my <div> disappeared" otherwise looks like a bug.
-          adminField({
-            name: "summaryHtml", label: "Summary", type: "textarea", rows: 5,
-            value: content.summaryHtml || "",
-            hint: "Basic formatting only: bold, italic and line breaks are kept. Other tags are removed on the server.",
-          }),
-          adminField({ name: "ctaText", label: "Button text", value: content.ctaText || "" }),
-          adminField({ name: "heroAlt", label: "Hero image alt text", value: content.heroAlt || "", hint: "Read aloud by screen readers when the image fails." }),
-          adminField({ name: "deliveryBadge", label: "Delivery badge", value: content.deliveryBadge || "" }),
-        ] }),
-        saveBar({
-          saveLabel: "Save draft",
-          onCancel: () => modal.close(),
-          onSave: async () => {
-            const values = readForm(form);
-            const sectionTitles = {};
-            for (const key of SECTION_TITLE_KEYS) sectionTitles[key] = values[key];
-            try {
-              await api.put(`/products/${product.id}/page`, {
-                summaryHtml: values.summaryHtml,
-                sectionTitles,
-                ratingValue: values.ratingValue,
-                ratingCount: values.ratingCount,
-                ctaText: values.ctaText,
-                heroAlt: values.heroAlt,
-                deliveryBadge: values.deliveryBadge,
-              });
-              toast("Draft saved. It is live once you publish.", "success", 5000);
-              modal.close();
-            } catch (err) {
-              if (err instanceof ApiError && err.isValidation && err.fields) {
-                applyFieldErrors(form, err.fields);
-                return;
-              }
-              toastError(err);
-            }
-          },
-        }));
-      mount(body, form);
-    }).catch((err) => mount(body, errorState(err, () => modal.close())));
-
-    return modal;
+    return openPageContentEditor(product);
   }
 
   /**

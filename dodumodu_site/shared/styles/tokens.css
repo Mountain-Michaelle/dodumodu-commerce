@@ -11,6 +11,7 @@
   --color-radio: #7f9a1a; /* active package radio: a green-leaning orange, 3:1+ on white */
   --color-error: #c0392b;
   --color-border: #ece1db;
+  --color-cta-panel: rgba(255, 255, 255, 0.78);
 
   --font-body: system-ui, sans-serif;
 

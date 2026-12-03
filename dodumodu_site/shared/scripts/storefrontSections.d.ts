@@ -1,0 +1,10 @@
+export declare const ORDERABLE_SECTION_IDS: readonly string[];
+export declare const SECTION_IDS: readonly string[];
+export declare const SECTION_LABELS: Record<string, string>;
+export declare const CTA_ALIGNMENTS: readonly ["left", "center", "right", "justify"];
+export declare const CTA_BACKGROUNDS: readonly ["none", "subtle"];
+export declare const DEFAULT_STOREFRONT: Record<string, any>;
+export declare const DEFAULT_TRUST_BADGES: Array<{ icon: string; text: string }>;
+export declare function normalizeStorefront(raw: unknown): Record<string, any>;
+export declare function mergeStorefront(existing: unknown, patch: unknown): Record<string, unknown>;
+export declare function isSafeFooterHref(href: unknown): boolean;

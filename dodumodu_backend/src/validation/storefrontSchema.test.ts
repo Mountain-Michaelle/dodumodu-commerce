@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { productPageUpsertSchema } from "./adminSchema";
+import { patchLeaves } from "../data/productPagesRepo";
+
+test("a partial storefront save is accepted and leaves unsent groups absent", () => {
+  const parsed = productPageUpsertSchema.parse({ storefront: { middleCta: { alignment: "justify", description: "One\r\nTwo" } } });
+  assert.equal(parsed.storefront?.middleCta?.alignment, "justify");
+  assert.equal(parsed.storefront?.middleCta?.description, "One\nTwo");
+  assert.equal(parsed.storefront?.footer, undefined);
+});
+
+test("section ids, alignment and background are closed sets", () => {
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { sections: { hero: { enabled: false } } } }).success, false);
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { finalCta: { alignment: "middle" } } }).success, false);
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { finalCta: { background: "red" } } }).success, false);
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { sections: { faq: { order: -1 } } } }).success, false);
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { css: "body{}" } }).success, false);
+});
+
+test("footer links reject unsafe destinations and are capped at ten", () => {
+  for (const href of ["javascript:alert(1)", "data:text/html,x", "http://x.com", "//evil.com"]) {
+    assert.equal(productPageUpsertSchema.safeParse({ storefront: { footer: { links: [{ label: "x", href }] } } }).success, false, href);
+  }
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { footer: { links: [{ label: "Call", href: "tel:+2348000000000" }] } } }).success, true);
+  const many = Array.from({ length: 11 }, () => ({ label: "x", href: "/" }));
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { footer: { links: many } } }).success, false);
+});
+
+test("CTA copy is bounded", () => {
+  assert.equal(productPageUpsertSchema.safeParse({ storefront: { middleCta: { description: "a".repeat(3001) } } }).success, false);
+});
+
+test("a save patches only the submitted keys; arrays replace wholesale", () => {
+  assert.deepEqual(patchLeaves({ footer: { links: [{ label: "a", href: "/" }] }, sections: { faq: { enabled: false } } }), [
+    { path: ["footer", "links"], value: [{ label: "a", href: "/" }] },
+    { path: ["sections", "faq", "enabled"], value: false },
+  ]);
+  assert.deepEqual(patchLeaves({}), []);
+});

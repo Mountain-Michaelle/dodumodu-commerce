@@ -82,6 +82,7 @@ export const publishService = {
         deliveryBadge: page.deliveryBadge,
         ctaText: page.ctaText,
         heroAlt: page.heroAlt,
+        storefront: page.storefront,
       },
       // Renditions travel with the key: the build writes the srcset from these
       // bytes and never has to ask an image pipeline what happens to exist.

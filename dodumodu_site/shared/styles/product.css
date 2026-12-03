@@ -238,6 +238,8 @@ details.faq-item p { margin: 10px 0 0; font-size: 0.85rem; color: var(--color-te
   margin: 0 0 12px;
   flex-wrap: wrap;
 }
+.footer-links:empty { display: none; }
+.footer-copyright { max-width: 68ch; margin: 0 auto; overflow-wrap: anywhere; }
 
 /* The bot check (Cloudflare Turnstile) is created only after the customer first interacts with the form, and sits directly
    ABOVE the Place order button so it cannot be missed. It runs invisibly (appearance: interaction-only); Cloudflare shows the
@@ -273,6 +275,7 @@ body { overflow-anchor: none; }
 @media (min-width: 768px) {
   .page { max-width: 960px; padding: 0 24px 64px; }
   .product-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; align-items: start; }
+  .product-layout--single { grid-template-columns: minmax(0, 1fr); max-width: 640px; margin-inline: auto; }
   #carousel { max-width: 100%; }
   .product-summary { padding: 0; }
   .benefits-grid { grid-template-columns: repeat(2, 1fr); }

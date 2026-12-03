@@ -35,22 +35,22 @@
 </head>
 <body data-slug="{{BODY_DATA_SLUG}}" data-product-id="{{BODY_DATA_PRODUCT_ID}}">
 {{SVG_SPRITE}}
-<a href="#order-form" class="skip-link">Skip to order form</a>
-<header class="site-header" role="banner" data-stick data-stick-show="100" data-stick-hide="#order-form" data-stick-hide-px="50">
+{{SKIP_LINK}}
+<header class="site-header" role="banner"{{HEADER_STICK_ATTRS}}>
 <a href="/" class="site-logo"><svg class="dm" viewBox="1 -16 2142 504" width="136" height="32" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
 <nav class="site-nav" aria-label="Main Navigation">
-<a class="nav-cta" href="#order-form">Order Now &darr;</a>
+{{NAV_CTA}}
 </nav>
 </header>
 <div class="page">
 <nav aria-label="Breadcrumb">
 <ol class="breadcrumbs" itemscope itemtype="https://schema.org/BreadcrumbList">
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-<a itemprop="item" href="/"><span itemprop="name">Home</span></a>
+<a itemprop="item" href="/"><span itemprop="name">{{HOME_TEXT}}</span></a>
 <meta itemprop="position" content="1">
 </li>
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-<a itemprop="item" href="/#products"><span itemprop="name">Serums</span></a>
+<a itemprop="item" href="/#products"><span itemprop="name">{{CATEGORY_TEXT}}</span></a>
 <meta itemprop="position" content="2">
 </li>
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem" aria-current="page">
@@ -60,48 +60,50 @@
 </ol>
 </nav>
 <main id="main-content">
+<!--main-sections:start-->
+<!--intro:start-->
 <div class="product-layout">
+<!--section:gallery:start-->
 <section class="hero" aria-label="Product Images">
 <div id="carousel"{{CAROUSEL_ATTRS}}>
 {{HERO_HTML}}
 </div>
 </section>
+<!--section:gallery:end-->
+<!--section:summary:start-->
 <section class="section product-summary section--summary" aria-labelledby="product-title">
-<div class="rating-badge" role="img" aria-label="Rated {{RATING_VALUE}} out of 5 stars from {{RATING_COUNT}} reviews"><span class="rating-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span> <strong>{{RATING_VALUE}}/5</strong> ({{RATING_COUNT}}+ verified reviews)</div>
+<!--summary:rating:start--><div class="rating-badge" role="img" aria-label="Rated {{RATING_VALUE}} out of 5 stars from {{RATING_COUNT}} reviews"><span class="rating-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span> <strong>{{RATING_VALUE}}/5</strong> ({{RATING_COUNT}}+ verified reviews)</div><!--summary:rating:end-->
 <h1 id="product-title">{{PRODUCT_NAME}}</h1>
-<div class="price-row">
+<!--summary:delivery:start--><div class="price-row">
 <span class="badge"><svg class="icon" aria-hidden="true"><use href="#icon-truck"></use></svg> {{DELIVERY_BADGE}}</span>
-</div>
-<a class="cta-btn cta-summary" href="#order-form">Order Now &middot; Pay on Delivery</a>{{SUMMARY_BLOCK}}
-{{TRUST_ROW}}
+</div><!--summary:delivery:end-->
+{{SUMMARY_BUTTON}}<!--summary:copy:start-->{{SUMMARY_BLOCK}}<!--summary:copy:end-->
+<!--summary:trust:start-->{{TRUST_ROW}}<!--summary:trust:end-->
 </section>
+<!--section:summary:end-->
 </div>
-{{BENEFITS_SECTION}}
-<div class="stick-sentinel" data-stick-sentinel aria-hidden="true"></div>
-{{TESTIMONIALS_SECTION}}
-<section class="section cta-band" aria-labelledby="cta-mid-title">
-<h2 id="cta-mid-title">{{MIDDLE_CTA}}</h2>
-<p class="cta-line">Free delivery in Lagos &amp; Ogun. Pay on delivery in Lagos, Ogun, Enugu &amp; Abuja.</p>
-<div class="cta-stack"><a class="cta-btn" href="#order-form">Order Now</a></div>
-<p class="cta-note">Open and check your package before you pay.</p>
-</section>
-{{WHATSAPP_SECTION}}
-{{HOW_TO_SECTION}}
+<!--intro:end-->
+<!--section:benefits:start-->{{BENEFITS_SECTION}}<!--section:benefits:end-->
+<!--section:testimonials:start-->{{TESTIMONIALS_SECTION}}<!--section:testimonials:end-->
+<!--section:middleCta:start-->{{MIDDLE_CTA_SECTION}}<!--section:middleCta:end-->
+<!--section:whatsapp:start-->{{WHATSAPP_SECTION}}<!--section:whatsapp:end-->
+<!--section:howToUse:start-->{{HOW_TO_SECTION}}<!--section:howToUse:end-->
+<!--section:order:start-->
 <section class="section" id="order-section" aria-labelledby="order-title">
 <div class="order-head">
 <h2 id="order-title">{{CTA_TEXT}}</h2>
-<p>{{ORDER_INTRO}}</p>
+{{ORDER_INTRO}}
 </div>
 <form id="order-form" class="order-form" novalidate aria-label="Checkout Form">
 <div class="field field--hidden" id="package-field" data-field="packageId">
 <fieldset>
-<legend id="package-legend">Choose a package</legend>
+<legend id="package-legend">{{LABEL_PACKAGE}}</legend>
 <div id="package-list" class="package-list" role="radiogroup" aria-labelledby="package-legend"></div>
 </fieldset>
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="quantity">
-<label for="quantity-input">Choose quantity</label>
+<label for="quantity-input">{{LABEL_QUANTITY}}</label>
 <div class="quantity-row">
 <div class="quantity-stepper" id="quantity-stepper">
 <button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Decrease quantity"><span aria-hidden="true">&minus;</span></button>
@@ -114,30 +116,30 @@
 </div>
 <div id="price-breakdown" class="price-breakdown" aria-live="polite"></div>
 <div class="field" data-field="customerName">
-<label for="customerName">Full name</label>
+<label for="customerName">{{LABEL_CUSTOMER_NAME}}</label>
 <input id="customerName" name="customerName" type="text" autocomplete="name" required placeholder="e.g. Chioma Adeyemi">
 <div class="field-error"></div>
 </div>
 <div class="field-row">
 <div class="field" data-field="phone">
-<label for="phone">Phone number</label>
+<label for="phone">{{LABEL_PHONE}}</label>
 <input id="phone" name="phone" type="tel" autocomplete="tel" required placeholder="08012345678">
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="whatsapp">
-<label for="whatsapp">WhatsApp number <span class="optional-tag">(optional)</span></label>
+<label for="whatsapp">{{LABEL_WHATSAPP}} <span class="optional-tag">(optional)</span></label>
 <input id="whatsapp" name="whatsapp" type="tel" autocomplete="off" placeholder="08012345678">
 <div class="field-error"></div>
 </div>
 </div>
 <div class="field" data-field="address">
-<label for="address">Delivery address</label>
+<label for="address">{{LABEL_ADDRESS}}</label>
 <textarea id="address" name="address" rows="2" required placeholder="House/Street number, landmark, area"></textarea>
 <div class="field-error"></div>
 </div>
 <div class="field-row">
 <div class="field" data-field="state">
-<label for="state">State</label>
+<label for="state">{{LABEL_STATE}}</label>
 <select id="state" name="state" required>
 <option value="">Select your state</option>
 {{STATE_OPTIONS}}
@@ -146,7 +148,7 @@
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="deliveryDate">
-<label for="deliveryDate">Delivery Day</label>
+<label for="deliveryDate">{{LABEL_DELIVERY_DATE}}</label>
 <select id="deliveryDate" name="deliveryDate" required data-needs-timezone-filter="true">
 <option value="" selected>Choose a delivery day</option>
 <option value="today">Today</option>
@@ -162,7 +164,7 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 </div>
 <div class="field" data-field="paymentMethod">
 <fieldset>
-<legend>Payment method</legend>
+<legend>{{LABEL_PAYMENT_METHOD}}</legend>
 <div class="radio-group">
 <label class="radio-option" data-pay-option="pay_now">
 <input type="radio" name="paymentMethod" value="pay_now"><span class="radio-copy"><strong>Pay Now</strong><small>Secure online payment. Your order is confirmed only after we verify the payment.</small></span>
@@ -176,7 +178,7 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="questionNotes">
-<label for="questionNotes">Anything we should know? (optional)</label>
+<label for="questionNotes">{{LABEL_QUESTION_NOTES}}</label>
 <textarea id="questionNotes" name="questionNotes" rows="2" placeholder="e.g. Call my sister when you get to the gate"></textarea>
 </div>
 <div class="visually-hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
@@ -185,10 +187,10 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <h3 id="order-review-title">Review your order</h3>
 <dl id="order-review-list" class="order-review-list"></dl>
 </section>
-<p class="submit-note">Choosing Pay on delivery? You pay only after you open and check your package.</p>
+{{ORDER_SUBMIT_NOTE}}
 <div class="cf-turnstile" id="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}"></div>
 <p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>
-<button type="submit" class="submit-button">Place order</button>
+<button type="submit" class="submit-button">{{LABEL_SUBMIT}}</button>
 <div class="form-status" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="retry-banner" class="retry-banner" role="alertdialog" aria-modal="true" aria-label="Try again">
 <span>That did not go through. Your details are kept and you will not be charged twice. Tap Try again.</span>
@@ -197,25 +199,21 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 </div>
 </form>
 </section>
-{{FAQ_SECTION}}
-<section class="section cta-band" aria-labelledby="cta-end-title">
-<h2 id="cta-end-title">{{FINAL_CTA}}</h2>
-<p class="cta-line">Free delivery in Lagos &amp; Ogun, and you pay on delivery in Lagos, Ogun, Enugu &amp; Abuja.</p>
-<div class="cta-stack"><a class="cta-btn" href="#order-form">Order Now &uarr;</a></div>
-<p class="cta-note">Questions? Call Customer Support from the footer below.</p>
-</section>
+<!--section:order:end-->
+<!--section:faq:start-->{{FAQ_SECTION}}<!--section:faq:end-->
+<!--section:finalCta:start-->{{FINAL_CTA_SECTION}}<!--section:finalCta:end-->
+<!--main-sections:end-->
 </main>
+<!--footer-position-->
+<!--section:footer:start-->
 <footer class="site-footer" role="contentinfo">
 <div class="footer-brand-row">
 <a href="/" class="footer-brand"><svg class="dm dm-foot" viewBox="1 -16 2142 504" width="120" height="28" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
 </div>
-<ul class="footer-links">
-<li><a href="/">Home</a></li>
-<li><a href="#order-form">Order</a></li>
-<li><a href="tel:+2348000000000">Customer Support</a></li>
-</ul>
-<p>&copy; 2026 DODUMODU Skincare. All rights reserved. Pay on delivery in Lagos, Ogun, Enugu & Abuja.</p>
+<ul class="footer-links">{{FOOTER_LINKS}}</ul>
+{{FOOTER_COPY}}
 </footer>
+<!--section:footer:end-->
 </div>
 {{INLINE_SCRIPTS}}
 <script src="/{{APP_JS_PATH}}" defer></script>

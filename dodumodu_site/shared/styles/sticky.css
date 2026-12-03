@@ -38,6 +38,12 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 .cta-band h2{margin:0 0 var(--space-2)}
 .cta-line{margin:0 0 var(--space-4);color:var(--color-text-muted);font-size:.92rem}
 .cta-note{margin:var(--space-3) 0 0;font-size:.8rem;color:var(--color-text-muted)}
+/* Admin-managed CTA copy: readable measure, safe wrapping, a closed set of alignments and one optional panel. */
+.cta-copy{max-width:62ch;margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
+.cta-copy+.cta-copy{margin-top:calc(-1 * var(--space-2))}
+.cta-copy--left{text-align:left}.cta-copy--center{text-align:center}.cta-copy--right{text-align:right}.cta-copy--justify{text-align:justify;hyphens:auto}
+.cta-copy--panel{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-cta-panel);color:var(--color-text);box-shadow:var(--shadow-card)}
+.order-intro{margin:0;overflow-wrap:anywhere}.order-intro+.order-intro{margin-top:var(--space-2)}
 .cta-stack{display:grid;gap:var(--space-3);max-width:420px;margin:0 auto}
 .submit-note{margin:0 0 var(--space-3);font-size:.82rem;color:var(--color-text-muted);text-align:center}
 @media (min-width:768px){.cta-summary{max-width:360px}}
