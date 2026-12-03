@@ -398,24 +398,23 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
 }
 console.log("PASS  generations: stale token/error/expiry/interaction callbacks ignored; terminal disposal cancels retries and late onload; reset still allows a new cycle");
 
-// ---- 9. Diagnostics are off for customers and bounded/safe with #tsdebug --------------------------------------------------------
+// ---- 9. Diagnostics are private: nothing on window, nothing on the page, nothing from a URL switch; bounded and token-free -----------
 {
   delete window.__tsLog;
-  const t = await page("trace-off", () => true);
-  t.phone(); window.__turnstileLoaded(); await wait(30);
-  assert.equal(window.__tsLog, undefined, "no trail is kept for a normal customer");
-  location.hash = "#tsdebug";
-  const u = await page("trace-on", () => true);
+  location.hash = "#tsdebug"; // the old switch: it must now do NOTHING
+  const u = await page("trace-private", () => true);
   u.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("SECRET-TOKEN-VALUE"); await wait(30);
-  const events = window.__tsLog.map((r) => r[1]);
-  for (const e of ["first-selection", "script-request", "script-loaded", "render", "token"]) assert.ok(events.includes(e), `trace has ${e}`);
-  assert.ok(!JSON.stringify(window.__tsLog).includes("SECRET-TOKEN-VALUE"), "a token is never written to the trail");
+  assert.equal(window.__tsLog, undefined, "no trail is published on window, even with #tsdebug in the address");
+  const tail = u.mod.traceTail();
   for (let i = 0; i < 100; i++) u.mod.trace("x", i);
-  assert.ok(window.__tsLog.length <= 60, "bounded");
+  const after = u.mod.traceTail();
+  assert.ok(after.split("; ").length <= 8, "the tail handed to a report is short");
+  assert.ok(!(tail + after).includes("SECRET-TOKEN-VALUE"), "a token is never written to the trail");
+  assert.ok(/token/.test(tail), "events are still kept privately, for error reports");
   location.hash = "";
 }
-console.log("PASS  diagnostics: off for customers, bounded and free of tokens with #tsdebug");
+console.log("PASS  diagnostics: private (not on window or the page), bounded, token-free; #tsdebug does nothing");
 // ---- 9. The render waits for an idle slot (requestIdleCallback, 500 ms timeout; a 500 ms timer without it) -----------------------
 {
   const t = await page("idle", () => true);

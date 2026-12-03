@@ -10,7 +10,8 @@ import { deliveryChoices } from "./deliveryOptions.js";
 import { deliveryNote } from "./deliveryNote.js";
 import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
+import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstile.js";
+import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
@@ -50,13 +51,13 @@ function getOrCreateIdempotencyKey(known) {
   return key;
 }
 
-// One line per failing stage, never more: a broken page must not flood a customer's console. Only the error's name and message
-// (our own code's, never the form's contents or the order) are written.
+// A failing stage is reported ONCE, silently, to the server (errorReport.js). Nothing is written to the customer's console or page:
+// a visitor must learn nothing about how the page works from a failure.
 const reported = new Set();
 function report(stage, err, critical) {
   if (reported.has(stage)) return;
   reported.add(stage);
-  console.warn(`[storefront] ${critical ? "critical" : "optional"} ${stage}: ${err && err.message}`.slice(0, 120));
+  reportClientError("stage", err, { stage, critical });
 }
 
 function clearIdempotencyKey() {
@@ -66,6 +67,7 @@ function clearIdempotencyKey() {
 
 export function initProductPage({ slug, productId }) {
   let owned = false;
+  installErrorReporter(traceTail); // first, so a failure anywhere below can be reported (silently)
   try{
   const form = document.getElementById("order-form");
   if (!form) return;
@@ -177,6 +179,7 @@ export function initProductPage({ slug, productId }) {
     }
   } catch (e) { /* malformed attribute: keep the static first photo */ }
 
+  /** @returns {import("./pageData").PageData | null} */
   function readEmbeddedPageData() {
     try {
       const el = document.getElementById("page-data");
@@ -185,6 +188,7 @@ export function initProductPage({ slug, productId }) {
     } catch (e) { return null; }
   }
 
+  /** @param {import("./pageData").PageData} data */
   function applyPageData(data) {
     pricing.product = data.product;
     pricing.packageOptions = data.product.packageOptions || [];
@@ -296,6 +300,7 @@ export function initProductPage({ slug, productId }) {
 
     const cod = form.querySelector('input[name="paymentMethod"][value="cod"]');
     cod.disabled = unavailable;
+    // @ts-ignore -- a boolean becomes "true"/"false", which is what the CSS attribute selector matches
     cod.closest(".radio-option").setAttribute("data-unavailable", unavailable);
 
     // Pay now is the only option left: choose it for the customer (never leave a disabled radio checked).
@@ -472,6 +477,7 @@ export function initProductPage({ slug, productId }) {
     // the order is sent only once; a token arriving after submission is never replayed.
     await attempt(async () => {
       // The same details keep the same key (so Place order again after a cancel resumes the SAME order); any change is a new order.
+      // @ts-ignore -- the form here is the order form element looked up by id
       const sig = [...new FormData(form)].filter((f) => !/^(turn|cf-)/.test(f[0])).join("|");
       try { if (sessionStorage.getItem("dds") !== sig) { clearIdempotencyKey(); sessionStorage.setItem("dds", sig); } } catch { /* storage unavailable */ }
       const idempotencyKey = getOrCreateIdempotencyKey();
