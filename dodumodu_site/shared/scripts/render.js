@@ -4,6 +4,7 @@
 import {
   computePriceBreakdown, computePackageBreakdown, packageTiers, resolvePackageBps, discountAmountFor, formatBps, formatNaira, getNextTierNudge, resolveDiscountTier,
 } from "./pricing.js";
+import { deliveryLabel } from "./deliveryOptions.js";
 import { srcsetFor, imageUrl, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS, intrinsicWidthFor } from "./imageUrls.js";
 
 /**
@@ -186,8 +187,7 @@ export function renderTestimonials(container, testimonials) {
 }
 
 export function renderDeliveryOptions(selectEl, options) {
-  const labels = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "Day after tomorrow" };
-  selectEl.innerHTML = options.map((opt) => `<option value="${opt}">${labels[opt]}</option>`).join("");
+  selectEl.innerHTML = options.map((opt) => `<option value="${opt}">${deliveryLabel(opt)}</option>`).join("");
 }
 
 // ---- Package list -----------------------------------------------------------

@@ -111,7 +111,8 @@ test("manual order: every required field is validated, with the field named", as
   const r = await call("POST", "/admin-v2/orders", admin.cookie, { productId });
   assert.equal(r.status, 400);
   const fields = (await json(r)).fields;
-  for (const f of ["quantity", "customerName", "phone", "whatsapp", "address", "state", "deliveryDate", "paymentMethod"]) assert.ok(fields[f], `${f} is required`);
+  for (const f of ["quantity", "customerName", "phone", "address", "state", "deliveryDate", "paymentMethod"]) assert.ok(fields[f], `${f} is required`);
+  assert.equal(fields.whatsapp, undefined, "WhatsApp is optional: a missing one is not an error");
   const state = await call("POST", "/admin-v2/orders", admin.cookie, order({ state: "Atlantis" }));
   assert.equal(state.status, 400); assert.ok((await json(state)).fields.state, "a state that is not on the list is refused");
   const qty = await call("POST", "/admin-v2/orders", admin.cookie, order({ quantity: 0 }));

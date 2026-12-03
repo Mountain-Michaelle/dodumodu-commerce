@@ -20,7 +20,7 @@ const CLOSED_STATUSES = new Set(["delivered", "cancelled"]);
 export interface NewOrderFacts {
   productId: number;
   phone: string;
-  whatsapp: string;
+  whatsapp?: string | null;
   customerName: string;
   address: string;
   createdAt: Date;
@@ -31,7 +31,7 @@ export interface CandidateOrder {
   reference: string;
   productId: number;
   phone: string;
-  whatsapp: string;
+  whatsapp?: string | null;
   customerName: string;
   address: string;
   status: string;
@@ -42,10 +42,10 @@ export type DuplicateReason = "same_number_within_minutes" | "same_number_and_na
 export interface DuplicateRef { id: number; reference: string; reason: DuplicateReason; minutesApart: number }
 
 const words = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const numbersOf = (phone: string, whatsapp: string): Set<string> => {
+const numbersOf = (phone: string, whatsapp?: string | null): Set<string> => {
   const out = new Set<string>();
   for (const raw of [phone, whatsapp]) {
-    const n = normalizePhone(raw);
+    const n = raw ? normalizePhone(raw) : null;
     if (n) out.add(n);
   }
   return out;

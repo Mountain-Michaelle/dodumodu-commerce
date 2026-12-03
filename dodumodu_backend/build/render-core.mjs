@@ -11,6 +11,7 @@
 // would not also request (the browser then reuses the already-downloaded first photo).
 import { imageUrl, srcsetFor, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS } from '../../dodumodu_site/shared/scripts/imageUrls.js'
 import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/sectionTitles.js'
+import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 
 
 // ---- HTML text escaping (for element content) ----
@@ -169,13 +170,12 @@ function howToSection(page) {
   const lis = items.map((s) => `<li><strong>${escapeHtml(String(s.title).replace(/:+$/, ''))}:</strong> ${escapeHtml(s.body)}</li>`).join('')
   return `<section class="section lazy-section" aria-labelledby="how-to-use-title"><h2 id="how-to-use-title">${escapeHtml(sectionTitle(page, 'howToUse', DEFAULT_SECTION_TITLES.howToUse))}</h2><ol class="steps-list">${lis}</ol></section>`
 }
-// The State list. Only states that can pay on delivery are offered, plus "Other" (which pays online). With no rules published (or
-// none that allow COD) the original list stays, so the form never ends up without states. Built here, once per publish: no script.
-const DEFAULT_STATES = ['Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo']
-function stateOptions(rules) {
-  const listed = Array.isArray(rules?.codStates) ? rules.codStates.filter((x) => typeof x === 'string' && x.trim()) : []
-  const names = listed.length ? listed.map((x) => x.trim()) : DEFAULT_STATES
-  return names.map((n) => `<option>${escapeHtml(n)}</option>`).join('\n') + `\n<option value="Other">${listed.length ? 'Other (pay online)' : 'Other'}</option>`
+// The State list: all 36 states and the FCT, so a customer anywhere in Nigeria can order and the order keeps their real state. Which of
+// them may pay on delivery is NOT decided here: the backend's rules (codPolicyService) travel in the page data, the form greys out the
+// option for a state that is not on them, and the order route re-checks. Every state can pay online. Built once per publish: no script.
+// "Other" is no longer offered, but the backend still accepts it from a page cached before this change.
+function stateOptions() {
+  return NIGERIA_STATES.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`).join('\n')
 }
 
 function faqSection(page) {
@@ -199,6 +199,8 @@ function pageDataScript(snapshot) {
     discountTiers: list(snapshot.discountTiers),
     maxOrderQuantity: snapshot.maxOrderQuantity,
     paymentRules: snapshot.paymentRules ?? null,
+    // Which states get free delivery: the server's own list (deliveryService), so the form's delivery note never carries a rule of its own.
+    freeDeliveryStates: Array.isArray(snapshot.freeDeliveryStates) ? snapshot.freeDeliveryStates : [],
     deliveryOptions: ['today', 'tomorrow', 'next_tomorrow'],
     images: list(snapshot.images).map((i) => ({ r2Key: i.r2Key, altText: i.altText ?? '' })),
     testimonials: list(snapshot.testimonials).map((t) => ({ r2Key: t.r2Key ?? null, title: t.title ?? '', description: t.description ?? '', kind: t.kind === 'whatsapp' ? 'whatsapp' : 'review' })),
@@ -375,11 +377,11 @@ export function renderProductWith(template, snapshot, opts = {}) {
     HOW_TO_SECTION: howToSection(page),
     FAQ_SECTION: faqSection(page),
     CTA_TEXT: escapeHtml(sectionTitle(page, 'order', DEFAULT_SECTION_TITLES.order)),
-    ORDER_INTRO: escapeHtml('Fill the short form below. Pay cash or transfer when your package arrives.'),
+    ORDER_INTRO: escapeHtml('Complete the form below with your delivery details, review your order and choose how you would like to pay.'),
     MIDDLE_CTA: escapeHtml(sectionTitle(page, 'middleCta', DEFAULT_SECTION_TITLES.middleCta)),
     FINAL_CTA: escapeHtml(sectionTitle(page, 'finalCta', DEFAULT_SECTION_TITLES.finalCta)),
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
-    STATE_OPTIONS: stateOptions(snapshot.paymentRules),
+    STATE_OPTIONS: stateOptions(),
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),

@@ -815,7 +815,7 @@ export function ordersView({ shell, identity }) {
     { header: "Date", value: (row) => formatDateTime(row.createdAt) },
     { header: "Name", value: (row) => row.customerName },
     { header: "Phone", value: (row) => row.phone },
-    { header: "WhatsApp", value: (row) => row.whatsapp || row.phone || "" },
+    { header: "WhatsApp", value: (row) => row.whatsapp || "" },
     { header: "Product / Qty", value: (row) => {
       const items = packageItemsOf(row);
       return items
@@ -880,7 +880,7 @@ export function ordersView({ shell, identity }) {
         definitionList([
           ["Customer", order.customerName],
           ["Phone", el("span", { class: "mono", text: order.phone })],
-          ["WhatsApp", el("span", { class: "mono", text: order.whatsapp })],
+          ["WhatsApp", order.whatsapp ? el("span", { class: "mono", text: order.whatsapp }) : el("span", { class: "muted", text: "Not given" })],
           ["IP address", order.createdFromIp
             ? el("span", { class: "mono strong", text: order.createdFromIp })
             : el("span", { class: "muted", text: "Not recorded" })],
@@ -976,7 +976,7 @@ export function ordersView({ shell, identity }) {
         fieldset({ legend: "Customer", fields: [
           adminField({ name: "customerName", label: "Name", value: order.customerName }),
           adminField({ name: "phone", label: "Phone", value: order.phone }),
-          adminField({ name: "whatsapp", label: "WhatsApp", value: order.whatsapp }),
+          adminField({ name: "whatsapp", label: "WhatsApp (optional)", value: order.whatsapp ?? "" }),
         ] }),
         fieldset({ legend: "Delivery address", fields: [
           adminField({ name: "address", label: "Address", value: order.address, type: "textarea" }),

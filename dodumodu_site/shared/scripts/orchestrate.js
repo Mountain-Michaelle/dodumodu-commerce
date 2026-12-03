@@ -7,6 +7,8 @@ import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
+import { deliveryNote } from "./deliveryNote.js";
+import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
 import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
@@ -93,6 +95,9 @@ export function initProductPage({ slug, productId }) {
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
   const codQtyNote = document.getElementById("cod-qty-note");
+  const deliveryNoteEl = document.getElementById("delivery-note");
+  const reviewSection = document.getElementById("order-review");
+  const reviewList = document.getElementById("order-review-list");
   if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
@@ -100,6 +105,9 @@ export function initProductPage({ slug, productId }) {
   // picks a method, and orderService.ts is the only voice. An empty rule set from the server is NOT null: that is COD being
   // switched off, and the option goes grey.
   let paymentRules = null;
+  // The backend's list of free-delivery states, as the page data carries it; null when the page has none (then no delivery claim is made).
+  let freeDeliveryStates = null;
+  let lastBreakdown = null; // the price card's own numbers, reused by the order review so nothing is priced twice
 
   let lastAttemptPayload = null;
 
@@ -134,8 +142,9 @@ export function initProductPage({ slug, productId }) {
 
     if (hasPackages() && !pkg) {
       priceBreakdownEl.innerHTML = ""; // nothing chosen, nothing to price
+      lastBreakdown = null;
     } else {
-      renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
+      lastBreakdown = renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
         pkg ? { ...pkg, price: pkg.price ?? pricing.product.price } : null);
     }
     // Every card shows what one of ITS package costs at this quantity, from the same number the price card uses.
@@ -184,6 +193,7 @@ export function initProductPage({ slug, productId }) {
     if (Number.isInteger(data.maxOrderQuantity) && data.maxOrderQuantity >= 1) pricing.maxOrderQuantity = data.maxOrderQuantity;
     pricing.packageId = null;
     paymentRules = parsePaymentRules(data.paymentRules);
+    freeDeliveryStates = Array.isArray(data.freeDeliveryStates) ? data.freeDeliveryStates : null;
 
     // A product with packages is ordered by choosing one (the list comes first) and then how many (the stepper below it).
     renderPackageSelector(packageList, packageField, pricing.packageOptions, pricing.product.price, pricing.quantity);
@@ -262,7 +272,7 @@ export function initProductPage({ slug, productId }) {
     const choices = allowedDeliveryOptions(serverOptions);
     const previous = deliverySelect.value;
     renderDeliveryOptions(deliverySelect, choices);
-    deliverySelect.insertAdjacentHTML("afterbegin", '<option value="">Select a date</option>');
+    deliverySelect.insertAdjacentHTML("afterbegin", '<option value="">Choose a delivery day</option>');
     deliverySelect.value = choices.includes(previous) ? previous : "";
     lateWarning.dataset.visible = "false";
   }
@@ -306,7 +316,24 @@ export function initProductPage({ slug, productId }) {
     say(codHintEl, !bulk && unavailable && chosenState ? decision.message : "", "info");
 
     if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
+    refreshReview(); // the payment method may just have been chosen for the customer
   }
+
+  // ---- Delivery note and order review --------------------------------------------
+  // Both are only a reading of what the form holds and what the backend published (see deliveryNote.js, review.js): they decide nothing,
+  // add nothing to the amount, and a failure here never touches the order form.
+  function refreshReview() {
+    optional("review", () => {
+      const state = stateSelect?.value || "";
+      if (deliveryNoteEl) deliveryNoteEl.textContent = deliveryNote(state, freeDeliveryStates);
+      const day = deliverySelect?.value ? deliverySelect.selectedOptions[0]?.textContent || "" : "";
+      renderReview(reviewSection, reviewList, pricing.product ? reviewRows({
+        productName: pricing.product.name, packageLabel: chosenPackage()?.label || "", quantity: pricing.quantity, breakdown: lastBreakdown,
+        state, freeStates: freeDeliveryStates, deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
+      }) : []);
+    });
+  }
+  form.addEventListener("change", refreshReview);
 
   stateSelect?.addEventListener("change", refreshPaymentOptions);
 

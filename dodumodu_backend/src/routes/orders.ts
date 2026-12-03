@@ -443,10 +443,10 @@ async function afterOrder(a: {
  * of. Pure labelling - see src/abuse/duplicateOrders.ts for why it is narrow and why it can never refuse anyone.
  */
 async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: string[]) {
-  const numbers = [normalizePhone(input.phone), normalizePhone(input.whatsapp)].filter((n): n is string => Boolean(n));
+  const numbers = [normalizePhone(input.phone), input.whatsapp ? normalizePhone(input.whatsapp) : null].filter((n): n is string => Boolean(n));
   const candidates = await ordersRepo.duplicateCandidates(db, {
     productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000), ip: order.createdFromIp,
-    numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp])],
+    numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp].filter((n): n is string => Boolean(n)))],
     nameLower: input.customerName.trim().toLowerCase(), addressLower: input.address.trim().toLowerCase(),
   });
   const refs = findDuplicates(
