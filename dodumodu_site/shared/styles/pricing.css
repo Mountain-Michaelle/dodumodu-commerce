@@ -222,13 +222,15 @@
   background: var(--color-surface);
   transition: border-color 0.15s;
 }
-/* Chosen: the radio colour with a white centre. One gradient, so there is nothing else to draw or animate. */
-.package-list .package-radio:checked + .package-dot {
+/* Chosen: the radio colour with a white centre. One gradient, so there is nothing else to draw or animate. Every rule below
+   reads the checked radio through the SIBLING combinator (`input:checked + label`), never :has(), so a browser that
+   predates :has() still tints and outlines the whole card, not just the dot. */
+.package-list .package-radio:checked + .package-option .package-dot {
   border-color: var(--color-radio);
   background: radial-gradient(circle, #fff 0 4px, var(--color-radio) 5px);
 }
-.package-list .package-radio:focus-visible + .package-dot { outline: 3px solid rgba(127, 154, 26, 0.4); outline-offset: 2px; }
-.package-list .package-option:has(.package-radio:checked) {
+.package-list .package-radio:focus + .package-option .package-dot { outline: 3px solid rgba(127, 154, 26, 0.4); outline-offset: 2px; }
+.package-list .package-radio:checked + .package-option {
   border-color: var(--color-radio);
   background: rgba(127, 154, 26, 0.08);
   box-shadow: 0 0 0 1px var(--color-radio) inset;
@@ -283,6 +285,10 @@
 }
 .package-was { font-size: 0.8rem; line-height: 1.2; }
 .package-now { display: block; }
-.price-total { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; }
+.price-total { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; }
+.price-total .price-was { margin-right: 8px; } /* margin, not flex gap: older browsers ignore gap and the two prices would touch */
 .price-was { font-size: 0.85em; }
 @media (max-width: 340px) { .package-price { align-items: flex-start; } }
+
+/* Nothing chosen yet: the stepper looks resting, not broken. It still answers a tap (see askForPackage). */
+.quantity-stepper[data-idle="true"] { opacity: 0.55; }

@@ -141,7 +141,9 @@
   padding: 0;
 }
 
-.radio-option:has(input:checked) {
+/* The chosen payment option. Marked by the page script (data-checked on the label), not by :has(input:checked): a browser that
+   predates :has() would light the radio but leave the card around it plain. */
+.radio-option[data-checked="true"] {
   border-color: var(--color-primary);
   background: rgba(207, 127, 0, 0.06);
 }

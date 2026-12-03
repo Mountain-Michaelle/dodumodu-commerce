@@ -77,7 +77,7 @@ const setQty = (doc, n) => { qtyInput(doc).value = String(n); qtyInput(doc).disp
 const totalRow = (doc) => card(doc).querySelector('[data-emphasis="true"]');
 const total = (doc) => { const r = totalRow(doc); return (r.querySelector(".price-now") || r.lastElementChild).textContent; };
 const wasInTotal = (doc) => totalRow(doc).querySelector("s.price-was");
-const optionOf = (doc, id) => doc.querySelector(`.package-radio[value="${id}"]`).closest(".package-option");
+const optionOf = (doc, id) => doc.querySelector(`.package-radio[value="${id}"]`).nextElementSibling; // the radio comes BEFORE its card
 const cardPrice = (doc, id) => optionOf(doc, id).querySelector(".package-price");
 function setField(doc, name, value) {
   const el = doc.querySelector(`[name='${name}']`);
@@ -190,21 +190,22 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   console.log("PASS  decimal percentages (27.5, 27.09, 25.8) display exactly");
 }
 
-/* ---------- 6. Switching packages: each has its own tiers, the quantity is kept ---------- */
+/* ---------- 6. Switching packages: each has its own tiers, and every choice starts at ONE ---------- */
 {
   const { doc } = await boot(pageData());
   choose(doc, "duo"); setQty(doc, 2);
   assert.ok(card(doc).innerHTML.includes("30% off"));
   choose(doc, "single");
-  assert.equal(qtyInput(doc).value, "2", "the quantity is kept when switching");
-  assert.equal(total(doc), naira(2 * 1500000), "single has no discount at 2");
+  assert.equal(qtyInput(doc).value, "1", "choosing another package resets the quantity to 1: it was decided for the OTHER package");
+  assert.equal(total(doc), naira(1500000), "single at 1 has no discount");
   assert.ok(!card(doc).innerHTML.includes("price-breakdown-badge") && !wasInTotal(doc), "and shows no crossed-out price");
-  plus(doc).click(); // 3 singles -> 10%
+  plus(doc).click(); plus(doc).click(); // 3 singles -> 10%
   assert.ok(card(doc).innerHTML.includes("10% off"));
-  choose(doc, "duo"); // 3 duos -> 30%
-  assert.equal(total(doc), naira(expected(PACKAGES[1], 3).amount));
-  assert.ok(card(doc).innerHTML.includes("30% off") && !card(doc).innerHTML.includes("10% off"), "the previous package's tier is gone");
-  console.log("PASS  switching packages applies the new package's own tiers at the same quantity");
+  choose(doc, "duo"); // back to 1, deliberately raised again
+  assert.equal(qtyInput(doc).value, "1");
+  assert.equal(total(doc), naira(expected(PACKAGES[1], 1).amount));
+  assert.ok(card(doc).innerHTML.includes("27.5% off") && !card(doc).innerHTML.includes("10% off"), "the previous package's tier is gone");
+  console.log("PASS  every choice of package starts at quantity 1, with that package's own tier");
 }
 
 /* ---------- 7. Maximum quantity counts items, and the top tier applies there ---------- */
@@ -215,11 +216,77 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.equal(qtyInput(doc).value, "20"); assert.equal(plus(doc).disabled, true);
   assert.equal(total(doc), naira(expected(PACKAGES[0], 20).amount));
   choose(doc, "family"); // 6 items each: at most 3
-  assert.equal(qtyInput(doc).value, "3", "switching to a 6-item package clamps the quantity");
+  assert.equal(qtyInput(doc).value, "1", "a new choice starts at 1, so a big number can never carry over");
+  for (let i = 0; i < 6; i++) plus(doc).click();
+  assert.equal(qtyInput(doc).value, "3", "a 6-item package allows at most 3 (3 x 6 = 18 <= 20)");
+  assert.equal(plus(doc).disabled, true);
   assert.equal(total(doc), naira(expected(PACKAGES[3], 3).amount));
-  choose(doc, "single"); // the clamped quantity (3) stays
+  choose(doc, "single");
+  assert.equal(qtyInput(doc).value, "1");
+  console.log("PASS  the quantity ceiling counts items; a new choice never inherits a high quantity");
+}
+
+/* ---------- 7b. No package yet: the stepper answers, does not count ---------- */
+{
+  const { doc } = await boot(pageData());
+  const qtyField = doc.querySelector('[data-field="quantity"]');
+  const pkgField = doc.getElementById("package-field");
+  assert.equal(doc.getElementById("quantity-stepper").dataset.idle, "true", "the stepper looks resting before a choice");
+  plus(doc).click(); await sleep(20);
+  assert.equal(qtyInput(doc).value, "1", "+ before choosing does not count");
+  assert.equal(qtyField.querySelector(".field-error").textContent, "Choose a package first.", "and says what to do");
+  assert.equal(qtyField.dataset.invalid, "true");
+  assert.equal(pkgField.dataset.invalid, "true", "the package list is marked too, so the customer sees where to go");
+  assert.equal(card(doc).innerHTML.trim(), "", "no price for nothing");
+  minus(doc).click(); await sleep(20);
+  assert.equal(qtyInput(doc).value, "1");
+  setQty(doc, 7); await sleep(20);
+  assert.equal(qtyInput(doc).value, "1", "typing a quantity before choosing is reset to 1");
+  assert.equal(qtyField.querySelector(".field-error").textContent, "Choose a package first.", "the message survives the form's own clear-on-input");
+
+  choose(doc, "trio");
+  assert.equal(qtyField.querySelector(".field-error").textContent, "", "choosing a package clears the guidance");
+  assert.equal(qtyField.dataset.invalid, "false"); assert.equal(pkgField.dataset.invalid, "false");
+  assert.equal(doc.getElementById("quantity-stepper").dataset.idle, "false");
+  assert.equal(qtyInput(doc).value, "1");
+  plus(doc).click(); plus(doc).click();
   assert.equal(qtyInput(doc).value, "3");
-  console.log("PASS  the quantity ceiling counts items; the clamp keeps the right tier");
+  assert.equal(qtyField.querySelector(".field-error").textContent, "", "once a package is chosen the stepper just counts");
+  console.log("PASS  no package yet: + / - / typing are answered with 'Choose a package first.' and never counted; choosing clears it");
+}
+
+/* ---------- 7c. The card is styled from a SIBLING radio, so any browser can do it ---------- */
+{
+  const { doc } = await boot(pageData());
+  const radio = doc.querySelector('.package-radio[value="duo"]');
+  const label = radio.nextElementSibling;
+  assert.ok(label.classList.contains("package-option") && label.tagName === "LABEL");
+  assert.equal(label.htmlFor, radio.id, "the label is tied to its radio by id");
+  assert.equal(doc.querySelector(".package-option .package-radio"), null, "no radio is nested inside a card (that would need :has() to style the card)");
+  label.click();
+  assert.equal(radio.checked, true, "tapping the card chooses the package");
+  assert.deepEqual(checked(doc), ["duo"]);
+  console.log("PASS  radio is a sibling before its label; tapping the label chooses it");
+}
+
+/* ---------- 7d. The chosen payment option is marked on its card (it used to rely on :has()) ---------- */
+{
+  const { doc } = await boot(pageData());
+  const label = (value) => doc.querySelector(`input[name='paymentMethod'][value='${value}']`).closest(".radio-option");
+  const radioOf = (value) => doc.querySelector(`input[name='paymentMethod'][value='${value}']`);
+  for (const v of ["pay_now", "cod"]) assert.equal(label(v).dataset.checked, String(radioOf(v).checked), `${v}: the mark equals the radio from the start, whichever option is the default`);
+  setField(doc, "state", "Lagos"); choose(doc, "single"); // the page re-evaluates pay-on-delivery when pricing refreshes
+  assert.equal(radioOf("cod").disabled, false, "sanity: pay on delivery is offered for one bottle in Lagos");
+  radioOf("cod").click();
+  assert.equal(label("cod").dataset.checked, "true"); assert.equal(label("pay_now").dataset.checked, "false");
+  radioOf("pay_now").click();
+  assert.equal(label("pay_now").dataset.checked, "true"); assert.equal(label("cod").dataset.checked, "false");
+  // the gate falling back automatically (a big order) is marked too, though it fires no change event
+  radioOf("cod").click();
+  choose(doc, "family"); setQty(doc, 3); // 18 items: pay on delivery is withdrawn
+  for (const v of ["pay_now", "cod"]) assert.equal(label(v).dataset.checked, String(radioOf(v).checked), `${v}: still equal after the automatic fall-back`);
+  assert.equal(label("cod").dataset.checked, "false");
+  console.log("PASS  the chosen payment option is marked on its card, including the automatic fall-back");
 }
 
 /* ---------- 8. Random choices and taps never drift from the right total ---------- */
@@ -364,6 +431,30 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.ok(Number(qtyInput(doc).value) >= 1, "the stepper still works with no configured ceiling");
   assert.deepEqual(errors.map((e) => e.message), [], "no error was raised anywhere in the page");
   console.log("PASS  missing or malformed prices, quantities, names, tiers and ceiling do not break the page");
+}
+
+/* ---------- 16. Older browsers: what actually ships ---------- */
+{
+  const html = readFileSync(new URL("products/glow-serum/index.html", DIST), "utf8");
+  const css = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.css/)[0], DIST), "utf8");
+  const js = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.js/)[0], DIST), "utf8");
+  const rules = css.match(/[^{}]+\{[^}]*\}/g) || [];
+  const mine = rules.filter((r) => /package-|radio-option|price-total|price-was|quantity-stepper\[/.test(r));
+  assert.ok(mine.length > 10, "found the package and payment rules");
+  assert.deepEqual(mine.filter((r) => r.includes(":has(")), [], ":has() needs Chrome 105; no package or payment rule may depend on it");
+  assert.deepEqual(css.match(/#[0-9a-fA-F]{8}\b/g) || [], [], "no 8-digit hex colours anywhere: Chrome before 62 drops the whole declaration (the tint just is not there)");
+  const card = css.match(/\.package-list \.package-radio:checked\+\.package-option\{[^}]*\}/);
+  assert.ok(card, "the chosen card is styled from the checked sibling radio");
+  assert.match(card[0], /border-color:var\(--color-radio\)/);
+  assert.match(card[0], /background:rgba\(127,\s*154,\s*26,\s*\.08\)/, "its tint is rgba(), which every browser parses");
+  assert.match(card[0], /box-shadow:0 0 0 1px var\(--color-radio\) inset/);
+  assert.match(css, /\.package-radio:checked\+\.package-option \.package-dot\{/, "and so is the dot");
+  assert.match(css, /\.radio-option\[data-checked=("?)true\1\]\{[^}]*border-color/, "and the chosen payment option");
+  assert.ok(!/\.package-radio:focus-visible/.test(css), "focus ring uses :focus (an unsupported :focus-visible would drop the whole rule)");
+  assert.ok(!/\.price-total\{[^}]*gap/.test(css), "no flex gap between the crossed-out and current price (older browsers ignore it and the two touch)");
+  const modern = js.match(/padStart|padEnd|Object\.(entries|values|fromEntries)|\.flat\(|flatMap|\.at\(|replaceAll|allSettled|structuredClone/g);
+  assert.equal(modern, null, "customer script uses nothing past ES2015: " + JSON.stringify(modern));
+  console.log("PASS  shipped assets: no :has() in package/payment rules, no 8-digit hex colours, sibling-based chosen card, no ES2016+ APIs");
 }
 
 console.log("\nPACKAGES UI OK");
