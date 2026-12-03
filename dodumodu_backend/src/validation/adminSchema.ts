@@ -4,6 +4,7 @@ import { z } from "zod";
 // than one here and one there. Matching still never depends on the display form:
 // normalizeState is applied to both sides first.
 import { normalizeState, displayState } from "../services/nigeriaStates";
+import { CTA_ALIGNMENTS, CTA_BACKGROUNDS, isSafeFooterHref } from "../../../dodumodu_site/shared/scripts/storefrontSections.js";
 
 export const statusUpdateSchema = z.object({
   toStatus: z.enum(["awaiting_payment", "paid", "failed", "confirmed_cod", "delivered"]),
@@ -255,6 +256,49 @@ export function sanitizeSummaryHtml(value: string): string {
 // The array fields replace wholesale. There is no id to reconcile against and a
 // page always shows the whole list, so a merge would have to invent an identity
 // for items that never had one.
+// ---- Storefront sections (product_pages.storefront) ----
+// Closed shapes, bounded copy and optional keys for partial saves. Presentation is
+// a closed set of predefined classes; no HTML or CSS is accepted here.
+const plainText = (max: number) => z.string().max(max).transform((value) => value.replace(/\r\n?/g, "\n"));
+const labelText = (max: number) => z.string().trim().min(1).max(max);
+const sectionStateSchema = z.object({
+  enabled: z.boolean().optional(),
+  order: z.number().int().min(0).max(10000).optional(),
+}).strict();
+const ctaSchema = z.object({
+  showHeading: z.boolean().optional(), showDescription: z.boolean().optional(),
+  description: plainText(3000).optional(), showButton: z.boolean().optional(),
+  buttonText: plainText(120).optional(), showNote: z.boolean().optional(),
+  note: plainText(300).optional(), alignment: z.enum(CTA_ALIGNMENTS).optional(),
+  background: z.enum(CTA_BACKGROUNDS).optional(),
+}).strict();
+const SECTION_KEYS = ["gallery", "summary", "benefits", "testimonials", "middleCta", "whatsapp", "howToUse", "order", "faq", "finalCta", "footer"] as const;
+const LABEL_KEYS = ["package", "quantity", "customerName", "phone", "whatsapp", "address", "state", "deliveryDate", "paymentMethod", "questionNotes", "submit"] as const;
+export const storefrontSchema = z.object({
+  sections: z.object(Object.fromEntries(SECTION_KEYS.map((key) => [key, sectionStateSchema.optional()]))).strict().optional(),
+  nav: z.object({
+    orderText: labelText(120).optional(), homeText: labelText(80).optional(), categoryText: labelText(80).optional(),
+  }).strict().optional(),
+  summary: z.object({
+    showRating: z.boolean().optional(), showDeliveryBadge: z.boolean().optional(),
+    showSummary: z.boolean().optional(), showTrustBadges: z.boolean().optional(),
+    showButton: z.boolean().optional(), buttonText: plainText(120).optional(),
+  }).strict().optional(),
+  middleCta: ctaSchema.optional(),
+  finalCta: ctaSchema.optional(),
+  order: z.object({
+    intro: plainText(600).optional(), submitNote: plainText(300).optional(),
+    labels: z.object(Object.fromEntries(LABEL_KEYS.map((key) => [key, labelText(160).optional()]))).strict().optional(),
+  }).strict().optional(),
+  footer: z.object({
+    copyright: plainText(300).optional(), text: plainText(2000).optional(),
+    links: z.array(z.object({
+      label: labelText(80),
+      href: z.string().trim().min(1).max(300).refine(isSafeFooterHref, "Use a site path, #anchor, tel:, mailto: or https:// link"),
+    }).strict()).max(10).optional(),
+  }).strict().optional(),
+}).strict();
+
 export const productPageUpsertSchema = z.object({
   summaryHtml: z.string().max(4000).optional()
     .transform((v) => (v === undefined ? undefined : sanitizeSummaryHtml(v))),
@@ -284,6 +328,7 @@ export const productPageUpsertSchema = z.object({
   deliveryBadge: z.string().trim().max(160).optional(),
   ctaText: z.string().trim().min(1).max(120).optional(),
   heroAlt: z.string().trim().max(200).optional(),
+  storefront: storefrontSchema.optional(),
 });
 
 export type ProductPageUpdate = z.infer<typeof productPageUpsertSchema>;

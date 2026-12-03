@@ -64,6 +64,7 @@ export const catalogService = {
         deliveryBadge: page.deliveryBadge,
         ctaText: page.ctaText,
         heroAlt: page.heroAlt,
+        storefront: page.storefront,
       } : null,
       images: images.map((img) => ({
         r2Key: img.r2Key, altText: img.altText,

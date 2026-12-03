@@ -1,0 +1,131 @@
+// Shared product-storefront defaults and normalization. A stored {} means the
+// existing storefront; partial saves are merged without resetting other groups.
+export const ORDERABLE_SECTION_IDS = [
+  'gallery', 'summary', 'benefits', 'testimonials', 'middleCta',
+  'whatsapp', 'howToUse', 'order', 'faq', 'finalCta',
+];
+export const SECTION_IDS = [...ORDERABLE_SECTION_IDS, 'footer'];
+export const SECTION_LABELS = {
+  gallery: 'Product gallery', summary: 'Product summary', benefits: 'Benefits',
+  testimonials: 'Customer reviews', middleCta: 'Middle call-to-action',
+  whatsapp: 'WhatsApp screenshots', howToUse: 'How to use', order: 'Order form',
+  faq: 'FAQ', finalCta: 'Final call-to-action', footer: 'Footer',
+};
+export const CTA_ALIGNMENTS = /** @type {const} */ (['left', 'center', 'right', 'justify']);
+export const CTA_BACKGROUNDS = /** @type {const} */ (['none', 'subtle']);
+export const DEFAULT_TRUST_BADGES = [
+  { icon: 'shield', text: 'Dermatologist tested' },
+  { icon: 'truck', text: 'Pay on delivery available' },
+  { icon: 'check', text: '10,000+ happy customers' },
+];
+
+const section = (order) => ({ enabled: true, order });
+const cta = (description, buttonText, note) => ({
+  showHeading: true, showDescription: true, description,
+  showButton: true, buttonText, showNote: true, note,
+  alignment: 'center', background: 'none',
+});
+
+export const DEFAULT_STOREFRONT = {
+  sections: {
+    gallery: section(10), summary: section(20), benefits: section(30),
+    testimonials: section(40), middleCta: section(50), whatsapp: section(60),
+    howToUse: section(70), order: section(80), faq: section(90),
+    finalCta: section(100), footer: section(110),
+  },
+  nav: { orderText: 'Order Now ↓', homeText: 'Home', categoryText: 'Serums' },
+  summary: {
+    showRating: true, showDeliveryBadge: true, showSummary: true,
+    showTrustBadges: true, showButton: true,
+    buttonText: 'Order Now · Pay on Delivery',
+  },
+  middleCta: cta(
+    'Free delivery in Lagos & Ogun. Pay on delivery in Lagos, Ogun, Enugu & Abuja.',
+    'Order Now', 'Open and check your package before you pay.',
+  ),
+  finalCta: cta(
+    'Free delivery in Lagos & Ogun, and you pay on delivery in Lagos, Ogun, Enugu & Abuja.',
+    'Order Now ↑', 'Questions? Call Customer Support from the footer below.',
+  ),
+  order: {
+    intro: 'Complete the form below with your delivery details, review your order and choose how you would like to pay.',
+    submitNote: 'Choosing Pay on delivery? You pay only after you open and check your package.',
+    labels: {
+      package: 'Choose a package', quantity: 'Choose quantity',
+      customerName: 'Full name', phone: 'Phone number', whatsapp: 'WhatsApp number',
+      address: 'Delivery address', state: 'State', deliveryDate: 'Delivery Day',
+      paymentMethod: 'Payment method', questionNotes: 'Anything we should know? (optional)',
+      submit: 'Place order',
+    },
+  },
+  footer: {
+    copyright: '© 2026 DODUMODU Skincare. All rights reserved.',
+    text: 'Pay on delivery in Lagos, Ogun, Enugu & Abuja.',
+    links: [
+      { label: 'Home', href: '/' },
+      { label: 'Order', href: '#order-form' },
+      { label: 'Customer Support', href: 'tel:+2348000000000' },
+    ],
+  },
+};
+
+const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const copy = (value) => Array.isArray(value)
+  ? value.map(copy)
+  : record(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]))
+    : value;
+
+/** Fill omitted or malformed settings from the legacy defaults; unknown keys are dropped. */
+export function normalizeStorefront(raw) {
+  function normalize(defaultValue, value) {
+    if (Array.isArray(defaultValue)) {
+      if (!Array.isArray(value)) return copy(defaultValue);
+      return value.slice(0, 10).filter(record).map((item) => ({
+        label: typeof item.label === 'string' ? item.label : '',
+        href: typeof item.href === 'string' ? item.href : '',
+      }));
+    }
+    if (record(defaultValue)) {
+      const source = record(value) ? value : {};
+      return Object.fromEntries(Object.entries(defaultValue).map(([key, fallback]) => [
+        key, normalize(fallback, source[key]),
+      ]));
+    }
+    if (typeof defaultValue === 'boolean') return typeof value === 'boolean' ? value : defaultValue;
+    if (typeof defaultValue === 'number') {
+      return Number.isInteger(value) && value >= 0 && value <= 10000 ? value : defaultValue;
+    }
+    return typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : defaultValue;
+  }
+  return normalize(DEFAULT_STOREFRONT, raw);
+}
+
+function merged(existing, patch) {
+  if (!record(patch)) return copy(patch);
+  const result = record(existing) ? copy(existing) : {};
+  for (const [key, value] of Object.entries(patch)) {
+    result[key] = record(value) ? merged(result[key], value) : copy(value);
+  }
+  return result;
+}
+
+export function mergeStorefront(existing, patch) {
+  return normalizeStorefront(merged(existing, patch));
+}
+
+/** Only local paths/anchors, telephone, email, and credential-free HTTPS links. */
+export function isSafeFooterHref(href) {
+  if (typeof href !== 'string') return false;
+  const value = href.trim();
+  if (!value || value.length > 300 || /[\u0000-\u0020\\]/.test(value) || /%0[0-9a-f]|%1[0-9a-f]|%7f/i.test(value)) return false;
+  if (value.startsWith('#')) return /^#[A-Za-z][A-Za-z0-9_-]*$/.test(value);
+  if (value.startsWith('/')) return !value.startsWith('//');
+  if (/^tel:/i.test(value)) return /^tel:\+?[0-9(). -]{3,40}$/i.test(value);
+  if (/^mailto:/i.test(value)) return /^mailto:[^\s@?<>]+@[^\s@?<>]+\.[^\s@?<>]+(?:\?[^\s<>]*)?$/i.test(value);
+  if (!/^https:/i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && url.hostname.includes('.');
+  } catch { return false; }
+}
