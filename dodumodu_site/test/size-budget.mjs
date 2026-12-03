@@ -30,9 +30,10 @@ const BUDGETS = {
   // 5.7 (was 5.6): each package card now shows its own discount chip (~0.15 KB gzipped)
   // 5.8 (was 5.7): crossed-out original + discounted price on package cards and in the price card (~0.1 KB gzipped)
   // 5.9 (was 5.8): main's own additions on top of the crossed-out original + discounted price styles (~0.1 KB gzipped)
+  // 6.3 (was 6.2): the order review now opens with a smooth grow-down animation and reduced-motion rule (~0.1 KB gzipped).
   // 6.2 (was 6.0): the payment explainer, delivery note and order review styles (~0.18 KB gzipped).
   // 6.0 (was 5.9): the modal's backdrop, page lock and round close button (~0.04 KB gzipped)
-  css: 6.2 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  css: 6.3 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
   // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
   // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
@@ -73,7 +74,7 @@ const BUDGETS = {
   // 29.9 (was 28.6): the 37-option state list printed in the page (every state can now order), the payment explainer and review block (~0.5 KB
   // of HTML) plus the 0.66 KB of JS and 0.18 KB of CSS above.
   // 28.6 (was 28.4): the same ~0.1 KB, plus the modal work above.
-  criticalPath: 29.9 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 30.1 * 1024,  // 30.1 (was 29.9): +0.2 for the animated order review (CSS ~0.1 KB, JS gate/animation toggle ~0.1 KB); 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -258,7 +259,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.e20789f7.min.js", css: "site.ebc2a8b4.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.a2985a80.min.js", css: "site.39ecc6ea.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
