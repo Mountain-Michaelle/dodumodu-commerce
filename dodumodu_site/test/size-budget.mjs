@@ -30,8 +30,9 @@ const BUDGETS = {
   // 5.7 (was 5.6): each package card now shows its own discount chip (~0.15 KB gzipped)
   // 5.8 (was 5.7): crossed-out original + discounted price on package cards and in the price card (~0.1 KB gzipped)
   // 5.9 (was 5.8): main's own additions on top of the crossed-out original + discounted price styles (~0.1 KB gzipped)
+  // 6.2 (was 6.0): the payment explainer, delivery note and order review styles (~0.18 KB gzipped).
   // 6.0 (was 5.9): the modal's backdrop, page lock and round close button (~0.04 KB gzipped)
-  css: 6.0 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  css: 6.2 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
   // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
   // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
@@ -60,15 +61,19 @@ const BUDGETS = {
   // 12.6 (was 12.1 on main): per-package quantity tiers in basis points (resolution, exact rounding, repricing every card from
   // one quantity) and the shown-total check that lets the server refuse a changed price (~0.5 KB gzipped)
   // 12.9 (was 12.6): the "Try again" modal's close button, its page lock, the live "try again in" wait for repeated unfinished payments, and the same-details-same-key check (~0.27 KB gzipped).
+  // 13.7 (was 13.0): the delivery note and the order review (deliveryNote.js, review.js and their wiring, ~0.66 KB gzipped). Both are plain reads of
+  // what the form holds and what the backend published, and they are what lets a customer check the order before placing it.
   // 13.0 (was 12.9): an abandoned bot check now also removes Cloudflare's script and global and is never loaded again by Pay now (~0.1 KB gzipped).
-  js: 13.0 * 1024,     // the whole customer bundle
+  js: 13.7 * 1024,     // the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
   // 28.0 (was 27.3 on main): the ~0.5 KB of JS above plus the longer labels in the page
   // 28.4 (was 28.0): the modal's close button, page lock and wait countdown (~0.35 KB gzipped across page, CSS and script)
+  // 29.9 (was 28.6): the 37-option state list printed in the page (every state can now order), the payment explainer and review block (~0.5 KB
+  // of HTML) plus the 0.66 KB of JS and 0.18 KB of CSS above.
   // 28.6 (was 28.4): the same ~0.1 KB, plus the modal work above.
-  criticalPath: 28.6 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 29.9 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -92,7 +97,7 @@ const CONTRACTS = [
   'name="turnstileToken"', 'id="cod-hint"', 'id="late-warning"', 'id="retry-banner"',
   'id="manual-retry-button"', 'id="carousel"', 'id="testimonials"', 'id="price-breakdown"',
   'data-action="increment"', 'data-action="decrement"', 'value="cod"', 'value="pay_now"',
-  "<option>Enugu</option>", "data-sitekey=",
+  '<option value="Enugu">Enugu</option>', "data-sitekey=",
 ];
 
 let failures = 0;
@@ -253,7 +258,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Re-pinned for the accessibility pass: darker text-amber token, 24px carousel dot targets, keyboard-focusable carousel.
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
-const EXPECTED_CUSTOMER = { js: "site.db3a5878.min.js", css: "site.f5eab9f7.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.e20789f7.min.js", css: "site.d4a1c0e1.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

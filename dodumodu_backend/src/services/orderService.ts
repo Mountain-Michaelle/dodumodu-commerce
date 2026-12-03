@@ -259,7 +259,7 @@ export const orderService = {
         deviceId: options.deviceId ?? null,
         // Coarse in-app / browser / unknown. Never the raw User-Agent string.
         clientKind: options.clientKind ?? null,
-        whatsapp: input.whatsapp,
+        whatsapp: input.whatsapp ?? null,
         address: input.address,
         state: input.state,
         deliveryFeeType,

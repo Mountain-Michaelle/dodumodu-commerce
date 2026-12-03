@@ -53,12 +53,14 @@ const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"
 const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Pay on delivery for 1-5 items in Lagos only; 6 or more (or any other state) pays online.
 const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+const HTML_CHECKOUT = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: [] }, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 }, freeDeliveryStates: ["Lagos", "Ogun"] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
+    if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
+    else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
@@ -393,10 +395,14 @@ test("reload with a saved draft: the check starts by itself (no phone or address
   await ctx.close();
 });
 
-test("Payment choice: nothing is pre-selected, only Pay-on-delivery states are listed (plus Other), and a missing choice is asked for kindly", async () => {
+test("Payment choice: nothing is pre-selected, every state is listed, and a missing choice is asked for kindly", async () => {
   const { ctx, page, log } = await open({ path: "/serum-two-cod6" });
   assert.equal(await page.locator('[name="paymentMethod"]:checked').count(), 0, "the customer chooses how to pay");
-  assert.deepEqual(await page.$$eval("[name=state] option", (o) => o.map((x) => x.textContent)), ["Select your state", "Lagos", "Other (pay online)"]);
+  const stateOptions = await page.$$eval("[name=state] option", (o) => o.map((x) => x.textContent));
+  assert.equal(stateOptions[0], "Select your state");
+  assert.equal(stateOptions.length, 38, "the placeholder plus 36 states and the FCT");
+  for (const name of ["Lagos", "Kano", "Benue", "Ekiti", "Ondo", "Abuja (FCT)", "Zamfara"]) assert.ok(stateOptions.includes(name), `${name} is offered`);
+  assert.ok(!stateOptions.some((x) => /^Other/.test(x)), "no catch-all bucket: the order keeps the real state");
   await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=whatsapp]", "08012345678");
   await page.fill("[name=address]", "12 Allen Avenue, Ikeja"); await page.selectOption("[name=state]", "Lagos");
   await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -409,7 +415,7 @@ test("Payment choice: nothing is pre-selected, only Pay-on-delivery states are l
   await ctx.close();
 });
 
-test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') leave only Pay now, with a friendly note where the customer acts", async () => {
+test("Payment choice: up to 5 items offer both options; 6 or more (or a state outside the list) leave only Pay now, with a friendly note where the customer acts", async () => {
   const { ctx, page } = await open({ path: "/serum-two-cod6" });
   const cod = page.locator('[name="paymentMethod"][value="cod"]');
   const note = page.locator("#cod-qty-note");
@@ -432,7 +438,7 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or 'Other') l
   await qty.fill("5"); await qty.dispatchEvent("input");
   assert.equal(await cod.isDisabled(), false, "back to 5: offered again");
   assert.equal(await note.textContent(), "");
-  await page.selectOption("[name=state]", "Other");
+  await page.selectOption("[name=state]", "Kano");
   assert.equal(await cod.isDisabled(), true, "'Other' pays online");
   assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now");
   await ctx.close();
@@ -444,7 +450,7 @@ test("Pay now lets the bot check go: its widget AND script are removed after the
   const cfFrames = () => page.evaluate(() => document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]').length);
   await fillForm(page);
   assert.equal(await cfScripts(), 1, "the check started when the form was used");
-  await page.selectOption("[name=state]", "Other").catch(() => {});
+  await page.selectOption("[name=state]", "Kano");
   await page.check('[name="paymentMethod"][value="pay_now"]');
   await page.click("button[type=submit]");
   await page.waitForSelector("#retry-banner[data-visible=true]");
@@ -508,5 +514,69 @@ test("an unchosen payment method shows its message like the other fields: red op
   const gap = await page.evaluate(() => { const r = document.querySelector('[data-field="paymentMethod"] .radio-group').getBoundingClientRect(); const m = document.querySelector('[data-field="paymentMethod"] .field-error').getBoundingClientRect(); return m.top - r.bottom; });
   assert.ok(gap < 30, `the message sits right under the options (gap ${gap}px)`);
   assert.ok((await f.locator(".field-error").boundingBox()).height > 0 && (await f.locator(".field-error").textContent()).length > 0);
+  await ctx.close();
+});
+
+
+test("Checkout UX: wording, optional WhatsApp, delivery note per state, order review, Delivery Day", async () => {
+  const { ctx, page, log, violations } = await open({ path: "/serum-two-checkout", viewport: { width: 360, height: 800 } });
+  const text = (sel) => page.locator(sel).textContent();
+  assert.equal((await text(".order-head p")).trim(), "Complete the form below with your delivery details, review your order and choose how you would like to pay.");
+  assert.ok(!/pay cash or transfer when your package arrives/i.test(await page.content()), "nothing implies every customer pays on delivery");
+  assert.equal((await text('label[for="deliveryDate"]')).trim(), "Delivery Day");
+  assert.deepEqual(await page.$$eval("[name=deliveryDate] option", (o) => o.map((x) => x.textContent)).then((all) => all.filter((x) => /^(Today|Tomorrow|Next Tomorrow)$/.test(x)).slice(-2)), ["Tomorrow", "Next Tomorrow"]);
+  assert.equal(await page.locator("[name=whatsapp]").getAttribute("required"), null, "WhatsApp is not required");
+  assert.equal(await page.locator("[name=phone]").getAttribute("required"), "", "the phone number is");
+
+  // A single-price product has no package step: the price card, and so the review, is there from the start.
+  assert.equal(await page.locator("#order-review").isVisible(), true);
+  const review = async () => Object.fromEntries(await page.$$eval("#order-review-list dt", (dts) => dts.map((dt) => [dt.textContent, dt.nextElementSibling.textContent])));
+  let r = await review();
+  assert.equal(r.Product, "Serum Two");
+  assert.equal(r.Package, undefined, "no package row when the product has no packages");
+  assert.equal(r.Quantity, "1");
+  assert.equal(r["Product amount"], "₦15,000");
+  assert.equal(r.Delivery, "Not chosen yet");
+  assert.equal(r.Payment, "Not chosen yet");
+  assert.equal(await page.locator("#delivery-note").textContent(), "", "no state, no delivery sentence");
+
+  // The delivery note follows the state, from the backend's own list.
+  await page.selectOption("[name=state]", "Lagos");
+  assert.equal(await text("#delivery-note"), "Free delivery.");
+  await page.selectOption("[name=state]", "Ogun");
+  assert.equal(await text("#delivery-note"), "Free delivery.");
+  await page.selectOption("[name=state]", "Benue");
+  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  await page.selectOption("[name=state]", "Abuja");
+  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(await page.locator('[name="paymentMethod"][value="pay_now"]').isDisabled(), false, "Pay Now is available in every state");
+
+  // The payment explainer, and the review follows the choices without touching the amount.
+  assert.ok((await text('[data-pay-option="pay_now"]')).includes("Secure online payment. Your order is confirmed only after we verify the payment."));
+  assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, if your state and quantity are eligible."));
+  await page.selectOption("[name=state]", "Kano");
+  assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
+  r = await review();
+  assert.equal(r.Payment, "Pay Now (secure online payment)", "Pay Now was chosen for the customer, and the review says so");
+  assert.equal(r.Delivery, "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(r["Product amount"], "₦15,000", "delivery adds nothing to the product amount");
+  await page.screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/checkout-ux.png` : "/tmp/checkout-ux.png", fullPage: false });
+
+  // Submit with no WhatsApp number: it is simply absent from the order, never copied from the phone.
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
+  await page.selectOption("[name=state]", "Lagos");
+  await page.check('[name="paymentMethod"][value="cod"]');
+  await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value === "next_tomorrow"); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
+  assert.equal((await review())["Delivery Day"], "Next Tomorrow");
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  assert.equal(log.posts.length, 1, "exactly one order was sent");
+  const sent = log.posts[0];
+  assert.ok(!("whatsapp" in sent), "no WhatsApp number is sent when none is given");
+  assert.equal(sent.phone, "08012345678");
+  assert.equal(sent.state, "Lagos");
+  assert.equal(sent.deliveryDate, "next_tomorrow", "the stored value is unchanged: only the label was renamed");
+  assert.ok(!("expectedAmount" in sent) && !("deliveryFee" in sent), "no price or delivery fee travels from the page");
+  assert.deepEqual(ownErrors(log), []);
   await ctx.close();
 });

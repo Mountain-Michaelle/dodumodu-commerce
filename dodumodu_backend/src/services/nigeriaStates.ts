@@ -38,10 +38,10 @@ const STATE_ALIASES: Record<string, string> = {
  * a customer who cannot be located for delivery.
  */
 const KNOWN_STATES = new Set([
-  "abia", "adamawa", "akwa ibom", "anambra", "bauchi", "bayelsa", "benin", "borno",
-  "cross river", "delta", "ebonyi", "edo", "ekun", "enugu", "fct", "gombe", "imo",
+  "abia", "adamawa", "akwa ibom", "anambra", "bauchi", "bayelsa", "benue", "borno",
+  "cross river", "delta", "ebonyi", "edo", "ekiti", "enugu", "fct", "gombe", "imo",
   "jigawa", "kaduna", "kano", "katsina", "kebbi", "kogi", "kwara", "lagos", "nasarawa",
-  "niger", "ogun", "onyo", "osun", "oyo", "plateau", "rivers", "sokoto", "taraba",
+  "niger", "ogun", "ondo", "osun", "oyo", "plateau", "rivers", "sokoto", "taraba",
   "yobe", "zamfara",
 ]);
 

@@ -125,8 +125,8 @@
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="whatsapp">
-<label for="whatsapp">WhatsApp number</label>
-<input id="whatsapp" name="whatsapp" type="tel" autocomplete="tel" required placeholder="08012345678">
+<label for="whatsapp">WhatsApp number <span class="optional-tag">(optional)</span></label>
+<input id="whatsapp" name="whatsapp" type="tel" autocomplete="off" placeholder="08012345678">
 <div class="field-error"></div>
 </div>
 </div>
@@ -142,15 +142,16 @@
 <option value="">Select your state</option>
 {{STATE_OPTIONS}}
 </select>
+<p class="delivery-note" id="delivery-note" role="status" aria-live="polite"></p>
 <div class="field-error"></div>
 </div>
 <div class="field" data-field="deliveryDate">
-<label for="deliveryDate">Delivery date</label>
+<label for="deliveryDate">Delivery Day</label>
 <select id="deliveryDate" name="deliveryDate" required data-needs-timezone-filter="true">
-<option value="" selected>Choose a delivery date</option>
+<option value="" selected>Choose a delivery day</option>
 <option value="today">Today</option>
 <option value="tomorrow">Tomorrow</option>
-<option value="next_tomorrow">Day after tomorrow</option>
+<option value="next_tomorrow">Next Tomorrow</option>
 </select>
 <div id="late-warning" class="late-warning" role="status">
 <svg class="icon" aria-hidden="true"><use href="#icon-warning"></use></svg>
@@ -164,10 +165,10 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <legend>Payment method</legend>
 <div class="radio-group">
 <label class="radio-option" data-pay-option="pay_now">
-<input type="radio" name="paymentMethod" value="pay_now"> Pay now (card/transfer)
+<input type="radio" name="paymentMethod" value="pay_now"><span class="radio-copy"><strong>Pay Now</strong><small>Secure online payment. Your order is confirmed only after we verify the payment.</small></span>
 </label>
 <label class="radio-option" data-pay-option="cod">
-<input type="radio" name="paymentMethod" value="cod"> Pay on delivery
+<input type="radio" name="paymentMethod" value="cod"><span class="radio-copy"><strong>Pay on Delivery</strong><small>Pay when the package arrives, if your state and quantity are eligible.</small></span>
 </label>
 </div>
 </fieldset>
@@ -180,6 +181,10 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 </div>
 <div class="visually-hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <input type="hidden" name="turnstileToken" value="">
+<section class="order-review" id="order-review" aria-labelledby="order-review-title" hidden>
+<h3 id="order-review-title">Review your order</h3>
+<dl id="order-review-list" class="order-review-list"></dl>
+</section>
 <p class="submit-note">Choosing Pay on delivery? You pay only after you open and check your package.</p>
 <div class="cf-turnstile" id="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}"></div>
 <p class="cf-hint" id="cf-hint">Please tick the box above to finish your order.</p>

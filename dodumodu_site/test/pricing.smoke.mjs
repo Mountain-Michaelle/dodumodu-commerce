@@ -182,10 +182,24 @@ assert.ok(codHint.textContent.includes("Kano"), `state refusal names the state: 
 assert.ok(!/bulk/i.test(codHint.textContent), "does not blame a quantity the customer could change");
 console.log("PASS: COD withdrawn in Kano, message names the state not the quantity");
 
-// "Other" can never be an eligible state.
-setState("Other");
-assert.equal(codRadio.disabled, true, "the 'Other' bucket is never eligible for COD");
-console.log("PASS: COD withdrawn for the 'Other' state bucket");
+// Every state and the FCT can order: the form offers all 37, the order keeps the state that was picked, Pay now is never withdrawn, and
+// COD is offered exactly where the backend's list (the page data) says and nowhere else. The page holds no state rule of its own.
+const stateSelectEl = doc.getElementById("state");
+const offeredStates = [...stateSelectEl.options].map((o) => o.value).filter(Boolean);
+assert.equal(offeredStates.length, 37, "36 states and the FCT");
+assert.equal(new Set(offeredStates).size, 37, "no state is listed twice");
+for (const name of ["Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto", "Taraba", "Yobe", "Zamfara", "Abuja"]) {
+  assert.ok(offeredStates.includes(name), `${name} is offered`);
+}
+assert.equal(stateSelectEl.querySelector('option[value="Abuja"]').textContent, "Abuja (FCT)", "the FCT is easy to find");
+for (const name of offeredStates) {
+  setQuantity(1);
+  setState(name);
+  assert.equal(stateSelectEl.value, name, `${name} stays selected as picked`);
+  assert.equal(payNowRadio.disabled, false, `Pay now is available in ${name}`);
+  assert.equal(codRadio.disabled, !["Lagos", "Ogun", "Enugu", "Abuja"].includes(name), `COD follows the backend list in ${name}`);
+}
+console.log("PASS: all 36 states + FCT selectable; Pay now everywhere, COD only on the backend's list");
 
 // Going back to an eligible state re-opens the option — the gate is not a
 // one-way door, and a customer who corrects their state is not left stuck.

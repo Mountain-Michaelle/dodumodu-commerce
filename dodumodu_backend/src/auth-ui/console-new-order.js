@@ -88,7 +88,7 @@
       quantity: qty,
       customerName: field("Customer name", input("customerName"), "customerName"),
       phone: field("Phone", input("phone", "tel", { placeholder: "08012345678" }), "phone"),
-      whatsapp: field("WhatsApp", input("whatsapp", "tel", { placeholder: "08012345678" }), "whatsapp"),
+      whatsapp: field("WhatsApp (optional)", input("whatsapp", "tel", { placeholder: "08012345678" }), "whatsapp"),
       customerEmail: customerEmail,
       address: field("Delivery address", input("address"), "address"),
       state: field("State", select("state", o.states.map(function (s) { return { value: s, label: s }; }), "Choose a state"), "state"),

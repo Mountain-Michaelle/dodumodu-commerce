@@ -293,7 +293,7 @@ const ordersOf = (s: Session) => db.select().from(orders).where(inArray(orders.p
 const allOrders = () => db.select().from(orders).where(eq(orders.productId, productId));
 const attemptsFor = (orderId: number) => db.select().from(paymentAttempts).where(eq(paymentAttempts.orderId, orderId));
 const inboxFor = (ref: string) => db.select().from(paymentWebhookEvents).where(eq(paymentWebhookEvents.paymentReference, ref));
-const auditFor = (orderId: number) => db.select().from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, orderId));
+const auditFor = (orderId: number) => db.select().from(paymentAuditEvents).where(eq(paymentAuditEvents.orderId, orderId)).orderBy(paymentAuditEvents.id);
 const noBrowserErrors = (s: Session) => s.log.console.filter((m) => /error|pageerror/.test(m.type) && !/favicon|Failed to load resource/.test(m.text));
 
 // ------------------------------------------------------------------------------------------------------------------------------

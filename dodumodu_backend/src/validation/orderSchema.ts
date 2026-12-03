@@ -51,7 +51,12 @@ export const orderSchema = z.object({
   // Required only for online checkout. COD orders and existing admin-created orders remain compatible.
   customerEmail: z.string().trim().email().max(254).optional(),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number"),
-  whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number"),
+  // Optional. Validated only when something is supplied, and an empty box means "not given" (undefined), so it is stored as NULL.
+  // Never filled from `phone`: a customer who gives no WhatsApp number has none we know of.
+  whatsapp: z.string().trim()
+    .transform((v) => (v === "" ? undefined : v))
+    .pipe(z.string().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number").optional())
+    .optional(),
   address: printable(500).pipe(z.string().trim().min(5)),
   state: printable(60).pipe(z.string().trim().min(2)),
   deliveryDate: z.enum(["today", "tomorrow", "next_tomorrow"]),
