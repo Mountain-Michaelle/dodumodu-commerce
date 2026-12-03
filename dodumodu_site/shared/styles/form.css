@@ -48,6 +48,7 @@
   letter-spacing: 0.01em;
   padding: 0;
 }
+.field legend { padding: 10px; }
 
 .field input,
 .field select,
@@ -133,10 +134,10 @@
 
 .radio-option input[type="radio"] {
   accent-color: var(--color-primary);
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  flex: 0 0 18px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  flex: 0 0 22px;
   margin: 0;
   padding: 0;
 }
@@ -276,6 +277,8 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 .radio-option:has(.radio-copy){align-items:flex-start}
 .radio-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .radio-copy small{font-size:.78rem;line-height:1.4}
+.field .radio-option{padding:12px 14px}
+.radio-copy strong{font-size:18px;color:#6a6969;line-height:1.25}
 .delivery-note{margin:0;font-size:.8rem;color:var(--color-primary-dark);font-weight:600}
 .delivery-note:empty,.order-review[hidden]{display:none}
 .order-review{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg)}
