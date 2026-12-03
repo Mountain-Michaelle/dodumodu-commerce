@@ -452,15 +452,19 @@ test('written reviews and WhatsApp screenshots are two sections: screenshots are
   assert.match(rev, /class="testimonial-image"[^>]*loading="lazy"[^>]*decoding="async"/)
 })
 
-test('state list: only Pay-on-delivery states are offered, plus Other (pay online); no rules keeps the original list', () => {
+test('state list: every state and FCT is offered whatever the Pay-on-delivery rules say (COD eligibility is a separate, server-side rule)', () => {
   const states = (rules) => {
     const html = renderProduct({ ...baseSnapshot, paymentRules: rules }, { css: '', jsPath: '/site.js' })
     const select = html.match(/<select[^>]*name="state"[\s\S]*?<\/select>/)[0]
     return [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
   }
-  assert.deepEqual(states({ codStates: ['Lagos', 'Ogun <b>'], codBulkThreshold: 6 }), ['Select your state', 'Lagos', 'Ogun &lt;b&gt;', 'Other (pay online)'])
-  assert.deepEqual(states({}), ['Select your state', 'Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo', 'Other'])
-  assert.deepEqual(states({ codStates: [], codBulkThreshold: 0 }), ['Select your state', 'Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo', 'Other'])
+  const all = states({})
+  assert.equal(all[0], 'Select your state')
+  assert.equal(all.length, 1 + 37, '36 states + FCT')
+  assert.ok(all.includes('Lagos') && all.includes('Ogun') && all.includes('Kano') && all.includes('Abuja (FCT)'))
+  assert.ok(!all.includes('Other'), 'no catch-all: the real state is stored')
+  assert.deepEqual(states({ codStates: ['Lagos'], codBulkThreshold: 6 }), all, 'rules do not change the list')
+  assert.deepEqual(states({ codStates: [], codBulkThreshold: 0 }), all)
   const html = renderProduct({ ...baseSnapshot, paymentRules: {} }, { css: '', jsPath: '/site.js' })
   assert.ok(!/name="paymentMethod"[^>]*checked/.test(html), 'no payment method is pre-selected')
 })
