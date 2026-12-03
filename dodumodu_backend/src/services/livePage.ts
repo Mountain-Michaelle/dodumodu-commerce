@@ -3,6 +3,7 @@ import { createDb } from "../db";
 import { publishesRepo } from "../data/publishesRepo";
 import * as site from "../generated/site";
 import { renderProductWith } from "../../build/render-core.mjs";
+import { deliveryService } from "./deliveryService";
 
 /**
  * The product pages customers get, durable across rebuilds.
@@ -49,7 +50,9 @@ export async function livePage(env: Env, slug: string, opts: { fresh?: boolean }
   const row = await publishesRepo.latestLiveBySlug(createDb(env.DATABASE_URL), slug);
   if (!row) { cache.delete(slug); return null; }
   const p = parts();
-  const snapshot = { ...(row.payload as object), publishRef: row.publishRef };
+  // Who gets free delivery is a rule of this server, not of the day the product was published: the page always carries the CURRENT list,
+  // so an older snapshot (or one frozen before the list existed) can never make the delivery note disagree with how the order is classified.
+  const snapshot = { ...(row.payload as object), publishRef: row.publishRef, freeDeliveryStates: deliveryService.freeDeliveryStates() };
   const html = renderProductWith(template(), snapshot, {
     css: p.css, jsPath: p.jsPath, csp: p.csp, buildId: p.buildId,
     // The deployed address wins: the application build may have run before SITE_URL existed.

@@ -544,6 +544,14 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
   await page.selectOption("[name=state]", "Abuja");
   assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  // Every state the form offers, one by one: free delivery for exactly the backend's list (Lagos, Ogun), waybill for all the others.
+  const offered = await page.$$eval("[name=state] option", (o) => o.map((x) => x.value).filter(Boolean));
+  assert.equal(offered.length, 37);
+  for (const st of offered) {
+    await page.selectOption("[name=state]", st);
+    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Waybill is paid separately to the delivery rider on arrival.";
+    assert.equal(await text("#delivery-note"), want, `delivery note for ${st}`);
+  }
   assert.equal(await page.locator('[name="paymentMethod"][value="pay_now"]').isDisabled(), false, "Pay Now is available in every state");
 
   // The payment explainer, and the review follows the choices without touching the amount.

@@ -202,7 +202,8 @@ function pageDataScript(snapshot) {
     maxOrderQuantity: snapshot.maxOrderQuantity,
     paymentRules: snapshot.paymentRules ?? null,
     // Which states get free delivery: the server's own list (deliveryService), so the form's delivery note never carries a rule of its own.
-    freeDeliveryStates: Array.isArray(snapshot.freeDeliveryStates) ? snapshot.freeDeliveryStates : [],
+    // Absent (a page published before the list existed) stays absent: the form then makes NO delivery claim, rather than an empty list that would call every state "waybill".
+    ...(Array.isArray(snapshot.freeDeliveryStates) ? { freeDeliveryStates: snapshot.freeDeliveryStates } : {}),
     deliveryOptions: ['today', 'tomorrow', 'next_tomorrow'],
     images: list(snapshot.images).map((i) => ({ r2Key: i.r2Key, altText: i.altText ?? '' })),
     testimonials: list(snapshot.testimonials).map((t) => ({ r2Key: t.r2Key ?? null, title: t.title ?? '', description: t.description ?? '', kind: t.kind === 'whatsapp' ? 'whatsapp' : 'review' })),
