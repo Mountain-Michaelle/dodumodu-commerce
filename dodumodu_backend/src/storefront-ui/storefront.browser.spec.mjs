@@ -560,7 +560,16 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(r.Payment, "Pay Now (secure online payment)", "Pay Now was chosen for the customer, and the review says so");
   assert.equal(r.Delivery, "Waybill is paid separately to the delivery rider on arrival.");
   assert.equal(r["Product amount"], "₦15,000", "delivery adds nothing to the product amount");
-  await page.screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/checkout-ux.png` : "/tmp/checkout-ux.png", fullPage: false });
+  // Payment option sizing the customer asked for, read from the browser's computed styles (not from the CSS text).
+  const sizes = await page.evaluate(() => {
+    const cs = (e) => getComputedStyle(e);
+    const strong = document.querySelector('[data-pay-option="cod"] strong'), radio = document.querySelector('[data-pay-option="cod"] input'), legend = document.querySelector('[data-field="paymentMethod"] legend');
+    return { font: cs(strong).fontSize, color: cs(strong).color, rw: cs(radio).width, rh: cs(radio).height, pad: cs(legend).padding };
+  });
+  assert.equal(sizes.font, "18px"); assert.equal(sizes.color, "rgb(106, 105, 105)");
+  assert.equal(sizes.rw, "22px"); assert.equal(sizes.rh, "22px");
+  assert.equal(sizes.pad, "10px");
+  await page.locator('[data-field="paymentMethod"]').screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/checkout-ux.png` : "/tmp/checkout-ux.png" });
 
   // Submit with no WhatsApp number: it is simply absent from the order, never copied from the phone.
   await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
