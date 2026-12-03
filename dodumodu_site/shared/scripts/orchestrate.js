@@ -327,13 +327,16 @@ export function initProductPage({ slug, productId }) {
       const state = stateSelect?.value || "";
       if (deliveryNoteEl) deliveryNoteEl.textContent = deliveryNote(state, freeDeliveryStates);
       const day = deliverySelect?.value ? deliverySelect.selectedOptions[0]?.textContent || "" : "";
-      renderReview(reviewSection, reviewList, pricing.product ? reviewRows({
+      // Only a form that would pass the submit check opens the review: the check is pure, so nothing is flagged on the way.
+      const ready = validateOrderForm(form, { maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages() }).valid;
+      renderReview(reviewSection, reviewList, ready && pricing.product ? reviewRows({
         productName: pricing.product.name, packageLabel: chosenPackage()?.label || "", quantity: pricing.quantity, breakdown: lastBreakdown,
         state, freeStates: freeDeliveryStates, deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
       }) : []);
     });
   }
   form.addEventListener("change", refreshReview);
+  form.addEventListener("input", refreshReview);
 
   stateSelect?.addEventListener("change", refreshPaymentOptions);
 

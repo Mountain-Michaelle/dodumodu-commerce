@@ -528,16 +528,11 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(await page.locator("[name=whatsapp]").getAttribute("required"), null, "WhatsApp is not required");
   assert.equal(await page.locator("[name=phone]").getAttribute("required"), "", "the phone number is");
 
-  // A single-price product has no package step: the price card, and so the review, is there from the start.
-  assert.equal(await page.locator("#order-review").isVisible(), true);
+  // The review stays closed until the form would pass the submit check, and flags nothing while it waits.
   const review = async () => Object.fromEntries(await page.$$eval("#order-review-list dt", (dts) => dts.map((dt) => [dt.textContent, dt.nextElementSibling.textContent])));
-  let r = await review();
-  assert.equal(r.Product, "Serum Two");
-  assert.equal(r.Package, undefined, "no package row when the product has no packages");
-  assert.equal(r.Quantity, "1");
-  assert.equal(r["Product amount"], "₦15,000");
-  assert.equal(r.Delivery, "Not chosen yet");
-  assert.equal(r.Payment, "Not chosen yet");
+  assert.equal(await page.locator("#order-review").isVisible(), false, "no review on an empty form");
+  assert.equal(await page.locator("#order-review[data-open]").count(), 0);
+  assert.equal(await page.locator('[data-field="customerName"][data-invalid="true"]').count(), 0, "opening and closing the review never marks a field invalid");
   assert.equal(await page.locator("#delivery-note").textContent(), "", "no state, no delivery sentence");
 
   // The delivery note follows the state, from the backend's own list.
@@ -556,10 +551,35 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, if your state and quantity are eligible."));
   await page.selectOption("[name=state]", "Kano");
   assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
-  r = await review();
+  // Complete the form (no WhatsApp number): the review now opens, growing downward rather than jumping.
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
+  await page.locator("[name=deliveryDate]").selectOption("tomorrow");
+  await page.waitForSelector("#order-review[data-open]", { timeout: 3000 });
+  const h0 = await page.$eval("#order-review", (e) => e.getBoundingClientRect().height);
+  await page.waitForFunction(() => document.getElementById("order-review").getBoundingClientRect().height > 80, null, { timeout: 3000 });
+  await page.waitForTimeout(600);
+  const h1 = await page.$eval("#order-review", (e) => e.getBoundingClientRect().height);
+  assert.ok(h1 > h0 || h0 > 80, "the panel has grown to its full height");
+  assert.equal(await page.locator("#order-review").isVisible(), true);
+  assert.equal(await page.locator("#order-review [data-tone]").count(), 0, "no row borrows the site's message styling");
+  let r = await review();
+  assert.equal(r.Product, "Serum Two");
+  assert.equal(r.Package, undefined, "no package row when the product has no packages");
+  assert.equal(r.Quantity, "1");
+  assert.equal(r["Price per item"], "₦15,000");
+  assert.equal(r.Subtotal, "₦15,000");
+  assert.equal(r["Discount saved"], "None");
+  assert.equal(r["Product amount"], undefined, "the Product amount row is not part of the review");
   assert.equal(r.Payment, "Pay Now (secure online payment)", "Pay Now was chosen for the customer, and the review says so");
   assert.equal(r.Delivery, "Waybill is paid separately to the delivery rider on arrival.");
-  assert.equal(r["Product amount"], "₦15,000", "delivery adds nothing to the product amount");
+  assert.equal(r["Delivery Day"], "Tomorrow");
+  await page.locator("#order-review").screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/review-open.png` : "/tmp/review-open.png" });
+  // Breaking the form closes it again.
+  await page.fill("[name=customerName]", "");
+  await page.waitForSelector("#order-review:not([data-open])", { timeout: 3000 });
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("order-review")).visibility === "hidden", null, { timeout: 3000 });
+  await page.fill("[name=customerName]", "Ada Obi");
+  await page.waitForSelector("#order-review[data-open]", { timeout: 3000 });
   // Payment option sizing the customer asked for, read from the browser's computed styles (not from the CSS text).
   const sizes = await page.evaluate(() => {
     const cs = (e) => getComputedStyle(e);
@@ -572,7 +592,6 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   await page.locator('[data-field="paymentMethod"]').screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/checkout-ux.png` : "/tmp/checkout-ux.png" });
 
   // Submit with no WhatsApp number: it is simply absent from the order, never copied from the phone.
-  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
   await page.selectOption("[name=state]", "Lagos");
   await page.check('[name="paymentMethod"][value="cod"]');
   await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value === "next_tomorrow"); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });

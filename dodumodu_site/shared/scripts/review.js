@@ -17,12 +17,12 @@ export function reviewRows(v) {
   const rows = [{ label: "Product", value: v.productName }];
   if (v.packageLabel) rows.push({ label: "Package", value: v.packageLabel });
   rows.push({ label: "Quantity", value: String(v.quantity) });
+  rows.push({ label: "Price per item", value: formatNaira(Math.round(b.subtotal / v.quantity)) });
   rows.push({ label: "Subtotal", value: formatNaira(b.subtotal) });
   if (b.discountAmount > 0) {
     const pct = b.discountBps != null ? formatBps(b.discountBps) : String(b.discountPercent);
-    rows.push({ label: `Discount (${pct}%)`, value: `−${formatNaira(b.discountAmount)}`, tone: "discount" });
-  }
-  rows.push({ label: "Product amount", value: formatNaira(b.amount), tone: "total" });
+    rows.push({ label: "Discount saved", value: `−${formatNaira(b.discountAmount)} (${pct}%)`, tone: "discount" });
+  } else rows.push({ label: "Discount saved", value: "None" });
   if (Array.isArray(v.freeStates)) { // a page without the backend's delivery rules makes no delivery claim
     const kind = deliveryKind(v.state, v.freeStates);
     rows.push({ label: "Delivery", value: kind === "free" ? FREE_DELIVERY_TEXT : kind ? WAYBILL_TEXT : NOT_CHOSEN });
@@ -32,15 +32,22 @@ export function reviewRows(v) {
   return rows;
 }
 
+/** Opens (or closes) the panel. Closing keeps the rows, so the text does not vanish while the panel is still shrinking. */
 export function renderReview(sectionEl, listEl, rows) {
   if (!sectionEl || !listEl) return;
-  sectionEl.hidden = rows.length === 0;
-  listEl.replaceChildren(...rows.flatMap((r) => {
-    const dt = document.createElement("dt");
-    dt.textContent = r.label;
-    const dd = document.createElement("dd");
-    dd.textContent = r.value; // textContent: a product or package name is admin text, never markup
-    if (r.tone) { dt.dataset.tone = r.tone; dd.dataset.tone = r.tone; }
-    return [dt, dd];
-  }));
+  if (rows.length) {
+    const key = JSON.stringify(rows);
+    if (listEl.dataset.key !== key) { // typing in a valid form must not rebuild the list on every keystroke
+      listEl.dataset.key = key;
+      listEl.replaceChildren(...rows.flatMap((r) => {
+        const dt = document.createElement("dt");
+        dt.textContent = r.label;
+        const dd = document.createElement("dd");
+        dd.textContent = r.value; // textContent: a product or package name is admin text, never markup
+        if (r.tone) dd.className = `review-${r.tone}`; // a class, not data-tone: data-tone is the site's message styling
+        return [dt, dd];
+      }));
+    }
+  }
+  sectionEl.toggleAttribute("data-open", rows.length > 0);
 }
