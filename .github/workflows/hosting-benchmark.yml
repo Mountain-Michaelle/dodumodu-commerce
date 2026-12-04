@@ -208,7 +208,7 @@ jobs:
             sleep 3
           done
 
-      - name: Find the workers.dev address and wait until every Worker reads the real products table
+      - name: Find the workers.dev address and wait until every Worker reaches its database
         id: addr
         run: |
           sub=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r .result.subdomain)
@@ -216,8 +216,8 @@ jobs:
           echo "domain=$sub.workers.dev" >> "$GITHUB_OUTPUT"
           for cfg in worker/generated/*.toml; do
             name=$(basename "$cfg" .toml); ok=0
-            for i in $(seq 1 24); do curl -sf "https://$name.$sub.workers.dev/readreal" | jq -e '.rows == 1' >/dev/null && { ok=1; break; }; sleep 5; done
-            [ "$ok" = 1 ] || { echo "::error::$name never read the products table: $(curl -s https://$name.$sub.workers.dev/readreal | head -c 300)"; exit 1; }
+            for i in $(seq 1 24); do curl -sf "https://$name.$sub.workers.dev/dbloop?n=1" | jq -e '.n == 1' >/dev/null && { ok=1; break; }; sleep 5; done
+            [ "$ok" = 1 ] || { echo "::error::$name never reached its database: $(curl -s "https://$name.$sub.workers.dev/dbloop?n=1" | head -c 300)"; exit 1; }
           done
 
       - name: Measure
@@ -225,7 +225,7 @@ jobs:
         run: |
           net="GitHub-hosted runner (US datacentre, not Nigeria)"; [ "${{ inputs.runner }}" != "ubuntu-latest" ] && net="runner ${{ inputs.runner }}"
           node bench-client.mjs --domain "${{ steps.addr.outputs.domain }}" --network "$net" --only ohio,frankfurt --places default,pl-frankfurt \
-            --endpoints ping,dbloop,readreal --rounds "${{ inputs.rounds }}" --seq "${{ inputs.sequential }}" --conc 1 --out results/run
+            --endpoints ping,dbloop,readreal --skip readreal:ohio --rounds "${{ inputs.rounds }}" --seq "${{ inputs.sequential }}" --conc 1 --out results/run
 
       - name: Compare with the last run
         if: always()

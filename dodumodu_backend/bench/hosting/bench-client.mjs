@@ -7,6 +7,8 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ?
 const DOMAIN = arg("domain", ""), TEMPLATE = arg("url-template", ""), NETWORK = arg("network", "unlabelled"), ROUNDS = +arg("rounds", 5), SEQ = +arg("seq", 30);
 const CONC = arg("conc", "10,25").split(",").map(Number), ONLY = arg("only", ""), OUT = arg("out", "results/run");
 const ENDPOINTS = arg("endpoints", "ping,read,write,dbloop,pool").split(",");
+const SKIP = new Set(arg("skip", "").split(",").filter(Boolean)); // "endpoint:db", e.g. readreal:ohio
+
 const DBS = ["london", "frankfurt", "virginia", "ohio"].filter((d) => (ONLY ? ONLY.split(",").includes(d) : d !== "ohio")), PLACES = arg("places", "default,smart,pl-frankfurt,pl-london").split(",");
 const VARIANTS = DBS.flatMap((d) => PLACES.map((p) => ({ db: d, place: p, name: `dodumodu-bench-${d}-${p}` })));
 const urlFor = (v, path) => (TEMPLATE ? TEMPLATE.replace("{name}", v.name) : `https://${v.name}.${DOMAIN}`) + path;
@@ -50,7 +52,7 @@ async function main() {
   for (let round = 1; round <= ROUNDS; round++) {
     for (const ep of ENDPOINTS) {
       console.log(`round ${round}/${ROUNDS}: ${ep} (${VARIANTS.length} variants) @ ${new Date().toISOString().slice(11, 19)}`);
-      for (const v of shuffle([...VARIANTS])) { // sequential, warm keep-alive socket, after one discarded warm-up call
+      for (const v of shuffle([...VARIANTS].filter((x) => !SKIP.has(`${ep}:${x.db}`)))) { // sequential, warm keep-alive socket, after one discarded warm-up call
         await hit(urlFor(v, `/${ep}`), false); const s = slot(v, `${ep}/seq`);
         const count = ep === "dbloop" ? Math.min(SEQ, 6) : ep === "pool" ? Math.min(SEQ, 8) : SEQ; // dbloop = 20 queries per request; pool = a new connection per request
         for (let i = 0; i < count; i++) rec(s, await hit(urlFor(v, `/${ep}${ep === "dbloop" ? "?n=20" : ""}`), false));

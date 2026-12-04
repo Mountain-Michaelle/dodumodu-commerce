@@ -19,6 +19,7 @@ export function compare(run, base) {
   out.push("");
   if (fp?.dbP50 != null && op?.dbP50 != null) out.push(`Same Frankfurt-pinned Worker: database in Frankfurt **${f(fp.dbP50)} ms** per query vs database in Ohio **${f(op.dbP50)} ms** (${(op.dbP50 / fp.dbP50).toFixed(0)}x).`);
   if (od?.dbP50 != null && fp?.dbP50 != null) out.push(`Today's setup (Worker at default placement, database in Ohio): ${f(od.dbP50)} ms from a US runner. **That number is flattering: a US client lands next to Ohio. A customer in Lagos pays the Atlantic crossing instead, which is exactly what the pinned-Frankfurt row removes.**`);
+  if (!run.rows.some((r) => r.db === "ohio" && r.test === "readreal/seq")) out.push("", "Ohio page-data read: not measured. The read-only role used for production cannot read the products table, and production permissions are deliberately not changed. The per-query column (SELECT 1 inside the Worker) measures the same network hop.");
   out.push("", "Real queries per order are several in a row, so the per-query difference multiplies.");
   return out.join("\n");
 }
