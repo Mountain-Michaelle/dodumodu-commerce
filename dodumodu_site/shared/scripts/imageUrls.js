@@ -33,7 +33,7 @@ export const DEFAULT_WIDTHS = {
 
 export const DEFAULT_QUALITY = {
   hero: 80,
-  gallery: 75,
+  gallery: 70,
   testimonial: 70,
   thumbnail: 70,
 };
