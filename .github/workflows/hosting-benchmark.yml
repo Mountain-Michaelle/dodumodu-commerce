@@ -86,11 +86,13 @@ jobs:
           (cd worker && npm install --no-audit --no-fund)
           node make-configs.mjs > deploy.sh
           cd worker
+          source ../retry.sh
           for cfg in generated/*.toml; do
             name=$(basename "$cfg" .toml); db=$(echo "$name" | cut -d- -f3)
-            npx --yes wrangler@4 deploy -c "$cfg"
-            jq -r ".$db.DATABASE_URL" ../.bench-env.json | npx wrangler@4 secret put DATABASE_URL -c "$cfg"
-            jq -r ".$db.POOLER_URL" ../.bench-env.json | npx wrangler@4 secret put POOLER_URL -c "$cfg"
+            retry 4 npx --yes wrangler@4 deploy -c "$cfg"
+            retry 4 put_secret DATABASE_URL "$cfg" "$(jq -r ".$db.DATABASE_URL" ../.bench-env.json)"
+            retry 4 put_secret POOLER_URL "$cfg" "$(jq -r ".$db.POOLER_URL" ../.bench-env.json)"
+            sleep 3
           done
 
       - name: Find the workers.dev address and wait until every Worker answers
