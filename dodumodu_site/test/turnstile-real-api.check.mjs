@@ -26,6 +26,7 @@ globalThis.window = {
     reset() { cf.resets += 1; },
   },
 };
+const fakeCfGlobal = window.turnstile; // releaseScript() deletes the global after an abandoned/disposed check, as in a real page; each test page gets it back
 globalThis.location = { hash: "" };
 globalThis.document = {
   getElementById: (id) => (id === "cf-turnstile" ? host : null),
@@ -48,10 +49,12 @@ globalThis.requestIdleCallback = (fn, opts) => { idleCalls.push(opts); return re
 globalThis.cancelIdleCallback = (id) => clearTimeout(id);
 
 async function page(tag, ready) {
+  await wait(70); // an earlier page's idle release (script + global) has run, as it would long before a real next visit
   const mod = await import(`../shared/scripts/turnstile.js?${tag}`);
   const listeners = {};
   const form = { addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); } };
   Object.assign(cf, { renders: 0, executes: 0, removes: 0, resets: 0, opts: null, all: [] });
+  window.turnstile = fakeCfGlobal;
   scripts.length = 0; input.value = ""; host.dataset.ready = "false"; activeEl = null;
   mod.armTurnstile(form, ready);
   const fire = (ev = "input", target) => { for (const fn of listeners[ev] || []) fn({ type: ev, target }); };
@@ -378,7 +381,8 @@ console.log("PASS  focus: automatic steal returned once; deliberate tap / Tab / 
   assert.equal(cf.renders, 1, "nothing is drawn again");
   // 6. a normal reset (a failed order that may be retried) still permits a new cycle, even after a dispose in the same page
   t.mod.resetTurnstile();
-  t.fire("input"); await wait(50);
+  window.turnstile = fakeCfGlobal; // the page's script was released with the disposed check; the fresh cycle loads it again
+  t.phone(); window.__turnstileLoaded(); await wait(50);
   assert.equal(cf.renders, 2, "reset re-enables a new cycle (also for a page restored from the back/forward cache)");
 }
 { // 6. plain reset between two legitimate orders
@@ -692,6 +696,23 @@ console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_clic
   assert.equal(cf.renders, renders, "nothing redraws it while the order is being sent");
   t.mod.resetTurnstile();
   assert.equal(t.mod.canAwaitToken(), true, "a rejected order resets: the next interaction can start a fresh check");
+}
+{
+  // Pay now (or an out-of-time Pay on delivery) lets the check go: the widget AND Cloudflare's script go too, after the request starts,
+  // nothing loads again by itself, and a way to pay that needs the check starts a fresh cycle.
+  const t = await startPage("abandon-script");
+  let removed = 0;
+  scripts[0].remove = () => { removed += 1; };
+  const before = scripts.length;
+  t.mod.abandonCheck();
+  assert.equal(removed, 0, "the script is not removed in front of the order request: it waits a moment");
+  await wait(80);
+  assert.equal(removed, 1, "then Cloudflare's script tag is taken away");
+  assert.equal(window.turnstile, undefined, "and its global, so the page is as light as a new one");
+  t.phone(); t.fire("input"); await wait(40);
+  assert.equal(scripts.length, before, "an abandoned check never loads again by itself (Pay now never starts it again)");
+  t.fire("change", { name: "paymentMethod", value: "cod", matches: () => true }); await wait(40);
+  assert.equal(scripts.length, before + 1, "choosing Pay on delivery starts one fresh cycle");
 }
 {
   const t = await startPage("abandon-token");

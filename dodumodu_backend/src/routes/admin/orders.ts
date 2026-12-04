@@ -71,7 +71,9 @@ const editSchema = z.object({
   // are not filtered out, they are not parameters this body can carry.
   customerName: z.string().trim().min(2).max(120).optional(),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number").optional(),
-  whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number").optional(),
+  // Optional on the order itself, so an operator may also clear it: an empty box becomes NULL, never a copy of the phone.
+  whatsapp: z.union([z.literal(""), z.string().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number")])
+    .transform((v) => (v === "" ? null : v)).optional(),
   address: z.string().trim().min(5).max(500).optional(),
   state: z.string().trim().min(2).max(60).optional(),
   questionNotes: z.string().trim().max(500).nullish(),

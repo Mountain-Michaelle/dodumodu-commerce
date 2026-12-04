@@ -48,6 +48,8 @@ test("a verified snapshot is served after a rebuild that baked nothing; unverifi
   assert.equal(first?.source, "database");
   assert.equal(readPublishVersion(first!.html), REF1);
   assert.match(first!.html, /<title>First - DODUMODU<\/title>/);
+  // The stored payload has no free-delivery list (as any snapshot older than the list); the page still carries the server's CURRENT one.
+  assert.match(first!.html, /"freeDeliveryStates":\["Lagos","Ogun"\]/, "the delivery note reads the server's list, not a frozen or empty one");
   assert.ok((await liveSlugs(env)).includes(SLUG));
 
   // A newer publish whose build FAILS must not take the live page away.

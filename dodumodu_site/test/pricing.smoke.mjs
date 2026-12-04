@@ -157,12 +157,21 @@ assert.equal(qtyNote.dataset.tone, "info", "the notice reuses the message design
 assert.equal(codHint.textContent, "", "the payment hint does not repeat the bulk sentence");
 console.log("PASS: COD withdrawn at quantity 5 and the selection corrected to pay now");
 
-// Back under the ceiling: the notice goes, and a Pay now the form picked stays selected (never moved under the customer); COD is open again.
+// Back under the ceiling: the notice goes and, because the CUSTOMER never chose Pay now (the form did), nothing is selected: the choice is handed back.
 setQuantity(1);
 assert.equal(qtyNote.textContent, "", "the quantity notice clears");
 assert.equal(codRadio.disabled, false, "COD is open again");
-assert.equal(payNowRadio.checked, true, "Pay now stays selected");
-console.log("PASS: notice clears and Pay now stays selected when COD returns");
+assert.equal(payNowRadio.checked, false, "a Pay now the form picked is handed back");
+assert.equal(codRadio.checked || payNowRadio.checked, false, "nothing is pre-selected: the customer chooses");
+console.log("PASS: notice clears and the form's own Pay now pick is handed back when COD returns");
+
+// A Pay now the customer CHOSE themselves stays chosen, whatever the quantity does.
+payNowRadio.click();
+setQuantity(5);
+setQuantity(1);
+assert.equal(payNowRadio.checked, true, "the customer's own choice is never taken away");
+console.log("PASS: a Pay now the customer chose stays chosen");
+payNowRadio.checked = false;
 
 // A state outside the list, back under the ceiling: refused for the state, not
 // the quantity, and the message names the state the customer actually chose.
@@ -173,10 +182,24 @@ assert.ok(codHint.textContent.includes("Kano"), `state refusal names the state: 
 assert.ok(!/bulk/i.test(codHint.textContent), "does not blame a quantity the customer could change");
 console.log("PASS: COD withdrawn in Kano, message names the state not the quantity");
 
-// "Other" can never be an eligible state.
-setState("Other");
-assert.equal(codRadio.disabled, true, "the 'Other' bucket is never eligible for COD");
-console.log("PASS: COD withdrawn for the 'Other' state bucket");
+// Every state and the FCT can order: the form offers all 37, the order keeps the state that was picked, Pay now is never withdrawn, and
+// COD is offered exactly where the backend's list (the page data) says and nowhere else. The page holds no state rule of its own.
+const stateSelectEl = doc.getElementById("state");
+const offeredStates = [...stateSelectEl.options].map((o) => o.value).filter(Boolean);
+assert.equal(offeredStates.length, 37, "36 states and the FCT");
+assert.equal(new Set(offeredStates).size, 37, "no state is listed twice");
+for (const name of ["Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto", "Taraba", "Yobe", "Zamfara", "Abuja"]) {
+  assert.ok(offeredStates.includes(name), `${name} is offered`);
+}
+assert.equal(stateSelectEl.querySelector('option[value="Abuja"]').textContent, "Abuja (FCT)", "the FCT is easy to find");
+for (const name of offeredStates) {
+  setQuantity(1);
+  setState(name);
+  assert.equal(stateSelectEl.value, name, `${name} stays selected as picked`);
+  assert.equal(payNowRadio.disabled, false, `Pay now is available in ${name}`);
+  assert.equal(codRadio.disabled, !["Lagos", "Ogun", "Enugu", "Abuja"].includes(name), `COD follows the backend list in ${name}`);
+}
+console.log("PASS: all 36 states + FCT selectable; Pay now everywhere, COD only on the backend's list");
 
 // Going back to an eligible state re-opens the option — the gate is not a
 // one-way door, and a customer who corrects their state is not left stuck.

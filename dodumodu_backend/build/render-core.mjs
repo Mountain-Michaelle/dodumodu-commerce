@@ -11,6 +11,9 @@
 // would not also request (the browser then reuses the already-downloaded first photo).
 import { imageUrl, srcsetFor, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS } from '../../dodumodu_site/shared/scripts/imageUrls.js'
 import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/sectionTitles.js'
+import { normalizeStorefront, isSafeFooterHref } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
+import { arrangeSections } from './section-registry.mjs'
+import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 
 
 // ---- HTML text escaping (for element content) ----
@@ -169,13 +172,12 @@ function howToSection(page) {
   const lis = items.map((s) => `<li><strong>${escapeHtml(String(s.title).replace(/:+$/, ''))}:</strong> ${escapeHtml(s.body)}</li>`).join('')
   return `<section class="section lazy-section" aria-labelledby="how-to-use-title"><h2 id="how-to-use-title">${escapeHtml(sectionTitle(page, 'howToUse', DEFAULT_SECTION_TITLES.howToUse))}</h2><ol class="steps-list">${lis}</ol></section>`
 }
-// The State list. Only states that can pay on delivery are offered, plus "Other" (which pays online). With no rules published (or
-// none that allow COD) the original list stays, so the form never ends up without states. Built here, once per publish: no script.
-const DEFAULT_STATES = ['Lagos', 'Ogun', 'Enugu', 'Abuja', 'Rivers', 'Kano', 'Oyo']
-function stateOptions(rules) {
-  const listed = Array.isArray(rules?.codStates) ? rules.codStates.filter((x) => typeof x === 'string' && x.trim()) : []
-  const names = listed.length ? listed.map((x) => x.trim()) : DEFAULT_STATES
-  return names.map((n) => `<option>${escapeHtml(n)}</option>`).join('\n') + `\n<option value="Other">${listed.length ? 'Other (pay online)' : 'Other'}</option>`
+// The State list: all 36 states and the FCT, so a customer anywhere in Nigeria can order and the order keeps their real state. Which of
+// them may pay on delivery is NOT decided here: the backend's rules (codPolicyService) travel in the page data, the form greys out the
+// option for a state that is not on them, and the order route re-checks. Every state can pay online. Built once per publish: no script.
+// "Other" is no longer offered, but the backend still accepts it from a page cached before this change.
+function stateOptions() {
+  return NIGERIA_STATES.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`).join('\n')
 }
 
 function faqSection(page) {
@@ -199,6 +201,9 @@ function pageDataScript(snapshot) {
     discountTiers: list(snapshot.discountTiers),
     maxOrderQuantity: snapshot.maxOrderQuantity,
     paymentRules: snapshot.paymentRules ?? null,
+    // Which states get free delivery: the server's own list (deliveryService), so the form's delivery note never carries a rule of its own.
+    // Absent (a page published before the list existed) stays absent: the form then makes NO delivery claim, rather than an empty list that would call every state "waybill".
+    ...(Array.isArray(snapshot.freeDeliveryStates) ? { freeDeliveryStates: snapshot.freeDeliveryStates } : {}),
     deliveryOptions: ['today', 'tomorrow', 'next_tomorrow'],
     images: list(snapshot.images).map((i) => ({ r2Key: i.r2Key, altText: i.altText ?? '' })),
     testimonials: list(snapshot.testimonials).map((t) => ({ r2Key: t.r2Key ?? null, title: t.title ?? '', description: t.description ?? '', kind: t.kind === 'whatsapp' ? 'whatsapp' : 'review' })),
@@ -255,6 +260,43 @@ function trustRow(page) {
   return `<div class="trust-row" role="list">${badges.map((b) => `<div class="trust-item" role="listitem">${iconHtml(b.icon)} ${escapeHtml(b.text)}</div>`).join('')}</div>`
 }
 
+// Plain admin copy becomes escaped paragraphs: blank lines separate paragraphs and
+// single line breaks become <br>. No submitted HTML or inline CSS is accepted.
+export function textParagraphs(text, className) {
+  return String(text ?? '').replace(/\r\n?/g, '\n').split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim()).filter(Boolean)
+    .map((paragraph) => `<p class="${className}">${paragraph.split('\n').map((line) => escapeHtml(line.trim())).join('<br>')}</p>`)
+    .join('')
+}
+
+const CTA_IDS = {
+  middleCta: { section: 'cta-middle', title: 'cta-mid-title' },
+  finalCta: { section: 'cta-final', title: 'cta-end-title' },
+}
+function ctaSection(key, page, storefront, orderEnabled) {
+  const config = storefront[key]
+  const ids = CTA_IDS[key]
+  const title = sectionTitle(page, key, DEFAULT_SECTION_TITLES[key])
+  const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
+  const description = config.showDescription
+    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}`)
+    : ''
+  // A button only points at the order form while that form is on the page.
+  const button = config.showButton && orderEnabled && config.buttonText.trim()
+    ? `<div class="cta-stack"><a class="cta-btn" href="#order-form">${escapeHtml(config.buttonText.trim())}</a></div>` : ''
+  const note = config.showNote && config.note.trim() ? `<p class="cta-note">${escapeHtml(config.note.trim())}</p>` : ''
+  if (!heading && !description && !button && !note) return ''
+  const label = heading ? `aria-labelledby="${ids.title}"` : `aria-label="${escapeHtmlAttr(title)}"`
+  return `<section class="section cta-band" id="${ids.section}" ${label}>${heading}${description}${button}${note}</section>`
+}
+
+function footerLinks(storefront, orderEnabled) {
+  return storefront.footer.links.filter((link) => {
+    if (!link.label.trim() || !isSafeFooterHref(link.href)) return false
+    return orderEnabled || link.href.trim() !== '#order-form'
+  }).map((link) => `<li><a href="${escapeUrl(link.href.trim())}">${escapeHtml(link.label.trim())}</a></li>`).join('')
+}
+
 /**
  * renderProduct(snapshot, opts) => html
  *
@@ -275,6 +317,9 @@ export function renderProductWith(template, snapshot, opts = {}) {
 
   const p = snapshot.product
   const page = snapshot.page ?? {}
+  const storefront = normalizeStorefront(page.storefront)
+  const orderEnabled = storefront.sections.order.enabled
+  const galleryEnabled = storefront.sections.gallery.enabled
   // The public marker of this publish (pub_ + 20 hex). It must be passed in: a page without one could never be
   // verified as live, so rendering without it is an error rather than a silent "pub_0".
   const publishId = snapshot.publishRef
@@ -333,13 +378,19 @@ export function renderProductWith(template, snapshot, opts = {}) {
     : ''
   const heroOrigin = originOf(heroSrcOpt)
   const sameOrigin = heroOrigin && heroOrigin === originOf(siteUrl)
-  const preconnect = heroOrigin && !sameOrigin ? `<link rel="preconnect" href="${escapeUrl(heroOrigin)}">` : ''
-  const preload = heroSrcOpt
+  const preconnect = galleryEnabled && heroOrigin && !sameOrigin ? `<link rel="preconnect" href="${escapeUrl(heroOrigin)}">` : ''
+  const preload = galleryEnabled && heroSrcOpt
     ? `<link rel="preload" as="image" href="${escapeUrl(heroSrcOpt)}"${heroSrcset ? ` imagesrcset="${escapeHtmlAttr(heroSrcset)}" imagesizes="${escapeHtmlAttr(DEFAULT_SIZES.gallery)}"` : ''} fetchpriority="high">`
     : ''
   const carouselAttrs = ''
 
   const ldImages = images.map((i) => absoluteUrl(mediaUrl(i.r2Key, deliveryBase), siteUrl)).filter(Boolean)
+
+  const orderLabelSlots = Object.fromEntries(Object.entries(storefront.order.labels).map(([key, value]) => [
+    `LABEL_${key.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase()}`, escapeHtml(value),
+  ]))
+  const footerCopy = [storefront.footer.copyright.trim(), storefront.footer.text.trim()].filter(Boolean).join(' ')
+  const stickTarget = orderEnabled ? '#order-form' : (storefront.sections.footer.enabled ? '.site-footer' : '#main-content')
 
   // Slots: key -> escaped replacement value.
   const slots = {
@@ -362,12 +413,21 @@ export function renderProductWith(template, snapshot, opts = {}) {
     CAROUSEL_ATTRS: carouselAttrs,
     BODY_DATA_SLUG: escapeHtmlAttr(snapshot.slug),
     BODY_DATA_PRODUCT_ID: String(p.id ?? 0),
+    SKIP_LINK: orderEnabled
+      ? '<a href="#order-form" class="skip-link">Skip to order form</a>'
+      : '<a href="#main-content" class="skip-link">Skip to main content</a>',
+    HEADER_STICK_ATTRS: ` data-stick data-stick-show="100" data-stick-hide="${stickTarget}" data-stick-hide-px="50"`,
+    NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
+    HOME_TEXT: escapeHtml(storefront.nav.homeText),
+    CATEGORY_TEXT: escapeHtml(storefront.nav.categoryText),
     BREADCRUMB_NAME: escapeHtml(p.name),
     PRODUCT_NAME: escapeHtml(p.name),
     RATING_VALUE: escapeHtml(page.ratingValue ?? '4.9'),
     RATING_COUNT: escapeHtml(page.ratingCount ?? '0'),
     DELIVERY_BADGE: escapeHtml(page.deliveryBadge || 'Free delivery in Lagos & Ogun'),
     SUMMARY_BLOCK: page.summaryHtml ? `<p>${page.summaryHtml}</p>` : '', // sanitised rich text (adminSchema), inserted as-is
+    SUMMARY_BUTTON: storefront.summary.showButton && orderEnabled && storefront.summary.buttonText.trim()
+      ? `<a class="cta-btn cta-summary" href="#order-form">${escapeHtml(storefront.summary.buttonText.trim())}</a>` : '',
     TRUST_ROW: trustRow(page),
     BENEFITS_SECTION: benefitsSection(page),
     TESTIMONIALS_SECTION: testimonialsSection(snapshot, deliveryBase, imageMode),
@@ -375,11 +435,16 @@ export function renderProductWith(template, snapshot, opts = {}) {
     HOW_TO_SECTION: howToSection(page),
     FAQ_SECTION: faqSection(page),
     CTA_TEXT: escapeHtml(sectionTitle(page, 'order', DEFAULT_SECTION_TITLES.order)),
-    ORDER_INTRO: escapeHtml('Fill the short form below. Pay cash or transfer when your package arrives.'),
-    MIDDLE_CTA: escapeHtml(sectionTitle(page, 'middleCta', DEFAULT_SECTION_TITLES.middleCta)),
-    FINAL_CTA: escapeHtml(sectionTitle(page, 'finalCta', DEFAULT_SECTION_TITLES.finalCta)),
+    ORDER_INTRO: textParagraphs(storefront.order.intro, 'order-intro'),
+    ORDER_SUBMIT_NOTE: storefront.order.submitNote.trim()
+      ? `<p class="submit-note">${escapeHtml(storefront.order.submitNote.trim())}</p>` : '',
+    ...orderLabelSlots,
+    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled),
+    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled),
+    FOOTER_LINKS: footerLinks(storefront, orderEnabled),
+    FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
-    STATE_OPTIONS: stateOptions(snapshot.paymentRules),
+    STATE_OPTIONS: stateOptions(),
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),
@@ -401,5 +466,5 @@ export function renderProductWith(template, snapshot, opts = {}) {
     return match
   })
   if (unknown.length) throw new Error(`unreplaced template slots: ${unknown.join(', ')}`)
-  return html
+  return arrangeSections(html, page, escapeHtml, { productName: p.name })
 }

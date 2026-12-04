@@ -154,7 +154,8 @@ export const orders = pgTable("orders", {
   // Internal review flags and the earlier orders a probable duplicate resembles. See migrations/0035. Never sent to customers.
   riskFlags: text("risk_flags").array().notNull().default([]),
   duplicateRefs: jsonb("duplicate_refs").$type<Array<{ id: number; reference: string; reason: string; minutesApart: number }> | null>(),
-  whatsapp: text("whatsapp").notNull(),
+  // Optional since migration 0045: a customer may give only the phone number. NULL means "not given", never a copy of the phone.
+  whatsapp: text("whatsapp"),
   address: text("address").notNull(),
   state: text("state").notNull(),
   deliveryFeeType: deliveryFeeTypeEnum("delivery_fee_type").notNull(),
@@ -473,6 +474,9 @@ export const productPages = pgTable("product_pages", {
   deliveryBadge: text("delivery_badge").notNull().default(""),
   ctaText: text("cta_text").notNull().default("Place your order now"),
   heroAlt: text("hero_alt").notNull().default(""),
+  // Partial storefront configuration (migration 0045); {} preserves today's page
+  // through the defaults in dodumodu_site/shared/scripts/storefrontSections.js.
+  storefront: jsonb("storefront").notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

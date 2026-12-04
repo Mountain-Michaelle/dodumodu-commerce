@@ -5,7 +5,7 @@ import { createDb } from "../db";
 import { orderGuard, type OrderGuardVars, noteOrderOutcome, noteOrderOutcomeInBackground } from "../middleware/orderGuard";
 import { runInBackground } from "../shared/background";
 import { orderCreateSchema } from "../validation/orderSchema";
-import { orderService, ProductNotFoundError, PackageNotFoundError, PriceChangedError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
+import { orderService, ProductNotFoundError, PackageNotFoundError, InvalidQuantityError, PaymentUnavailableError, PaymentMethodMismatchError } from "../services/orderService";
 import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
 import { discountTiersRepo } from "../data/discountTiersRepo";
@@ -309,7 +309,6 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
     if (err instanceof PackageNotFoundError) return c.json({ error: "Invalid package selected" }, 400);
     // 409: nothing was written. The customer was shown a different total than the server computes now. The body follows the
     // storefront client's refusal shape ({ error: CODE, message }): it shows `message` to the customer and treats the code as a code.
-    if (err instanceof PriceChangedError) return c.json({ error: "PRICE_CHANGED", message: err.message, amount: err.currentAmount }, 409);
     if (err instanceof InvalidQuantityError) {
       return c.json({ error: "Invalid request", fields: { quantity: [err.message] } }, 400);
     }
@@ -444,10 +443,10 @@ async function afterOrder(a: {
  * of. Pure labelling - see src/abuse/duplicateOrders.ts for why it is narrow and why it can never refuse anyone.
  */
 async function reviewLabels(db: Db, order: OrderRow, input: OrderInput, flags: string[]) {
-  const numbers = [normalizePhone(input.phone), normalizePhone(input.whatsapp)].filter((n): n is string => Boolean(n));
+  const numbers = [normalizePhone(input.phone), input.whatsapp ? normalizePhone(input.whatsapp) : null].filter((n): n is string => Boolean(n));
   const candidates = await ordersRepo.duplicateCandidates(db, {
     productId: order.productId, excludeId: order.id, since: new Date(order.createdAt.getTime() - 24 * 3_600_000), ip: order.createdFromIp,
-    numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp])],
+    numbers: [...new Set(numbers)], rawNumbers: [...new Set([input.phone, input.whatsapp].filter((n): n is string => Boolean(n)))],
     nameLower: input.customerName.trim().toLowerCase(), addressLower: input.address.trim().toLowerCase(),
   });
   const refs = findDuplicates(

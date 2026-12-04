@@ -7,7 +7,7 @@
 const WAT_OFFSET_MINUTES = 60;
 const CUTOFF_HOUR = 15;
 
-const LABELS = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "Day after tomorrow" };
+const LABELS = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "Next Tomorrow" };
 
 function watParts(date) {
   return new Date(date.getTime() + WAT_OFFSET_MINUTES * 60_000);

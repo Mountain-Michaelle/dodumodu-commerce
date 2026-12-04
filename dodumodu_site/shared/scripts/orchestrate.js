@@ -4,9 +4,11 @@ import {
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
-import { bundleQuantity, computePackageBreakdown, computePriceBreakdown } from "./pricing.js";
+import { bundleQuantity } from "./pricing.js";
 import { parsePaymentRules, decideCod } from "./codRules.js";
 import { deliveryChoices } from "./deliveryOptions.js";
+import { deliveryNote } from "./deliveryNote.js";
+import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
 import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace } from "./turnstile.js";
 import { say } from "./notice.js";
@@ -93,6 +95,9 @@ export function initProductPage({ slug, productId }) {
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
   const codHintEl = document.getElementById("cod-hint");
   const codQtyNote = document.getElementById("cod-qty-note");
+  const deliveryNoteEl = document.getElementById("delivery-note");
+  const reviewSection = document.getElementById("order-review");
+  const reviewList = document.getElementById("order-review-list");
   if (!submitButton || !statusEl || !retryBanner || !manualRetryButton) throw new Error("order form is missing a required element");
 
   // COD rules exactly as page-data published them. `null` until the API
@@ -100,6 +105,9 @@ export function initProductPage({ slug, productId }) {
   // picks a method, and orderService.ts is the only voice. An empty rule set from the server is NOT null: that is COD being
   // switched off, and the option goes grey.
   let paymentRules = null;
+  // The backend's list of free-delivery states, as the page data carries it; null when the page has none (then no delivery claim is made).
+  let freeDeliveryStates = null;
+  let lastBreakdown = null; // the price card's own numbers, reused by the order review so nothing is priced twice
 
   let lastAttemptPayload = null;
 
@@ -124,15 +132,7 @@ export function initProductPage({ slug, productId }) {
     return pkg ? bundleQuantity(pkg) * pricing.quantity : pricing.quantity;
   };
 
-  // The total on screen, computed by the same functions that paint it. It is sent with the order ONLY so the server can
-  // refuse (not trust) an order whose price changed after this page was built; the server prices everything itself.
-  const currentAmount = () => {
-    const pkg = hasPackages() ? chosenPackage() : null;
-    return pkg
-      ? computePackageBreakdown({ ...pkg, price: pkg.price ?? pricing.product.price }, pricing.quantity).amount
-      : computePriceBreakdown(pricing.product.price, pricing.quantity, pricing.discountTiers).amount;
-  };
-  const collectPayload = () => ({ ...collectOrderPayload(form, productId), expectedAmount: currentAmount() });
+  const collectPayload = () => collectOrderPayload(form, productId);
 
   const quantityFieldEl = form.querySelector('[data-field="quantity"]');
   // Deferred one tick: typing into the box also fires the form's own "clear the mark on input", which would wipe this message
@@ -152,8 +152,9 @@ export function initProductPage({ slug, productId }) {
 
     if (hasPackages() && !pkg) {
       priceBreakdownEl.innerHTML = ""; // nothing chosen, nothing to price
+      lastBreakdown = null;
     } else {
-      renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
+      lastBreakdown = renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
         pkg ? { ...pkg, price: pkg.price ?? pricing.product.price } : null);
     }
     // Every card shows what one of ITS package costs at this quantity, from the same number the price card uses.
@@ -213,6 +214,7 @@ export function initProductPage({ slug, productId }) {
     if (Number.isInteger(data.maxOrderQuantity) && data.maxOrderQuantity >= 1) pricing.maxOrderQuantity = data.maxOrderQuantity;
     pricing.packageId = null;
     paymentRules = parsePaymentRules(data.paymentRules);
+    freeDeliveryStates = Array.isArray(data.freeDeliveryStates) ? data.freeDeliveryStates : null;
 
     // A product with packages is ordered by choosing one (the list comes first) and then how many (the stepper below it).
     renderPackageSelector(packageList, packageField, pricing.packageOptions, pricing.product.price, pricing.quantity);
@@ -296,7 +298,7 @@ export function initProductPage({ slug, productId }) {
     const choices = allowedDeliveryOptions(serverOptions);
     const previous = deliverySelect.value;
     renderDeliveryOptions(deliverySelect, choices);
-    deliverySelect.insertAdjacentHTML("afterbegin", '<option value="">Select a date</option>');
+    deliverySelect.insertAdjacentHTML("afterbegin", '<option value="">Choose a delivery day</option>');
     deliverySelect.value = choices.includes(previous) ? previous : "";
     lateWarning.dataset.visible = "false";
   }
@@ -310,6 +312,7 @@ export function initProductPage({ slug, productId }) {
    * customer wondering whether they missed a checkbox, and the reason is the
    * thing that converts them to "Pay now".
    */
+  let autoPicked = false; // Pay now was chosen by the form (COD became unavailable), not by the customer
   function refreshPaymentOptions() {
     const chosenState = stateSelect?.value || "";
     // No state chosen yet: only the quantity can rule COD out (the state rule waits for a state).
@@ -325,6 +328,12 @@ export function initProductPage({ slug, productId }) {
     if (unavailable && pay.value !== "pay_now") {
       if (pay.value) clearIdempotencyKey(); // a method the customer had already used; choosing one from nothing is not a change of intent
       pay.value = "pay_now";
+      autoPicked = true;
+    } else if (!unavailable && autoPicked) {
+      // Both options are back and the customer never chose Pay now themselves: hand the choice back (nothing selected).
+      autoPicked = false;
+      form.querySelector('input[name="paymentMethod"][value="pay_now"]').checked = false;
+      clearIdempotencyKey();
     }
 
     // The friendly explanation sits under the quantity (where the customer acts) for a big order, and under the payment options.
@@ -334,6 +343,7 @@ export function initProductPage({ slug, productId }) {
 
     if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
     markCheckedPayment(); // after the fall-back above, which changes the value without firing `change`
+    refreshReview(); // the payment method may just have been chosen for the customer
   }
 
   // Mirror which payment option is chosen onto its label, so the CSS can tint the whole card without :has().
@@ -342,6 +352,25 @@ export function initProductPage({ slug, productId }) {
       input.closest(".radio-option")?.setAttribute("data-checked", input.checked ? "true" : "false");
     }
   }
+
+  // ---- Delivery note and order review --------------------------------------------
+  // Both are only a reading of what the form holds and what the backend published (see deliveryNote.js, review.js): they decide nothing,
+  // add nothing to the amount, and a failure here never touches the order form.
+  function refreshReview() {
+    optional("review", () => {
+      const state = stateSelect?.value || "";
+      if (deliveryNoteEl) deliveryNoteEl.textContent = deliveryNote(state, freeDeliveryStates);
+      const day = deliverySelect?.value ? deliverySelect.selectedOptions[0]?.textContent || "" : "";
+      // Only a form that would pass the submit check opens the review: the check is pure, so nothing is flagged on the way.
+      const ready = validateOrderForm(form, { maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages() }).valid;
+      renderReview(reviewSection, reviewList, ready && pricing.product ? reviewRows({
+        productName: pricing.product.name, packageLabel: chosenPackage()?.label || "", quantity: pricing.quantity, breakdown: lastBreakdown,
+        state, freeStates: freeDeliveryStates, deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
+      }) : []);
+    });
+  }
+  form.addEventListener("change", refreshReview);
+  form.addEventListener("input", refreshReview);
 
   stateSelect?.addEventListener("change", refreshPaymentOptions);
 
@@ -353,6 +382,7 @@ export function initProductPage({ slug, productId }) {
   // fall-back above assigns `.value` directly and never lands here.
   for (const radio of form.querySelectorAll('input[name="paymentMethod"]')) {
     radio.addEventListener("change", () => {
+      autoPicked = false; // the customer chose: it stays chosen
       if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
       markCheckedPayment();
     });
@@ -501,7 +531,7 @@ export function initProductPage({ slug, productId }) {
       await submitWithRetry(payload, idempotencyKey, { statusEl, retryBanner, submitButton });
       // Sent without a token and the order did not go through: the check was taken away (abandonCheck), so the next tap starts a fresh one
       // instead of finding it dead and recording a false "error". (A held token is left alone: it may still be valid for the next try.)
-      if (!payload.turnstileToken && !leaving) resetTurnstile();
+      if (!payload.turnstileToken && !leaving && paymentMethod !== "pay_now") resetTurnstile(); // Pay now never starts the check again
     });
   });
 

@@ -883,6 +883,22 @@ p:last-child { margin-bottom: 0; }
 }
 .form-inline { display: flex; gap: .5rem; }
 
+/* Product page section editor. */
+.page-editor-group { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.page-editor-group > summary { cursor: pointer; padding: .75rem .875rem; font-weight: 600; font-size: .875rem; }
+.page-editor-group[open] > summary { border-bottom: 1px solid var(--border); background: var(--surface-alt); }
+.page-editor-body { display: grid; gap: .875rem; padding: .875rem; }
+.page-section-setting { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; gap: .75rem; align-items: end; padding-bottom: .625rem; border-bottom: 1px solid var(--border); }
+.page-section-setting:last-child { border-bottom: 0; padding-bottom: 0; }
+.page-list { display: grid; gap: .75rem; }
+.page-list-row { display: grid; gap: .625rem; padding: .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-alt); }
+.page-list-row-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.page-list-row-title { font-size: .8125rem; font-weight: 600; }
+.page-list-actions { display: flex; gap: .375rem; flex-wrap: wrap; }
+.page-list-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem; }
+.page-list-fields .field-wide { grid-column: 1 / -1; }
+@media (max-width: 640px) { .page-list-fields, .page-section-setting { grid-template-columns: 1fr; } }
+
 .save-bar {
   display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
   padding: .75rem 0 0; border-top: 1px solid var(--border);
@@ -1309,3 +1325,14 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .order-package-name { min-width: 0; overflow-wrap: anywhere; }
 .order-package-price { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
 .order-item-line { overflow-wrap: anywhere; }
+
+/* Order modal, payment part (views/paymentPanel.js) */
+.payment-summary { display: flex; flex-direction: column; gap: .5rem; }
+.payment-state-text { margin: 0; max-width: 62ch; font-size: .8125rem; line-height: 1.5; }
+.payment-ref { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.payment-ref .reference { font-size: .8125rem; color: var(--text); overflow-wrap: anywhere; user-select: all; }
+.payment-attempt-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.payment-raw { margin-top: .5rem; }
+.payment-raw summary { cursor: pointer; font-size: .75rem; }
+.payment-raw pre { margin: .375rem 0 0; padding: .5rem; max-height: 12rem; overflow: auto; font-size: .75rem; background: var(--surface-alt); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge-neutral { background: var(--surface-alt); color: var(--text-muted); }

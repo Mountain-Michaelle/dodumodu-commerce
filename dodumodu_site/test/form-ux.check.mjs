@@ -237,7 +237,9 @@ ok("textarea auto-grow floor matches CSS min-height",
 let ev = form.dispatch("submit");
 ok("empty submit is prevented", ev.prevented === true);
 ok("empty submit focuses first invalid field", inputs.customerName.focused === true);
-ok("empty submit sets [data-invalid]", fields[0].dataset.invalid === "true" && fields[2].dataset.invalid === "true");
+ok("empty submit sets [data-invalid] on the required fields",
+  fields[0].dataset.invalid === "true" && fields[1].dataset.invalid === "true" && fields[3].dataset.invalid === "true");
+ok("WhatsApp is optional: an empty box is not an error", fields[2].dataset.invalid !== "true");
 ok("empty submit prints status", statusEl.textContent === "Please correct the highlighted fields.", statusEl.textContent);
 ok("empty submit does NOT load the button", submitBtn.dataset.loading === undefined && submitBtn.disabled === false);
 
@@ -483,7 +485,7 @@ ok("delivery: after the cutoff only tomorrow and the day after are offered",
 ok("delivery: a stale stored date is recognised as no longer orderable",
   isDeliveryChoice("today", wat(9)) === true && isDeliveryChoice("today", wat(21)) === false);
 ok("delivery: the page no longer pre-selects today in the static markup",
-  !/<option value="today" selected>/.test(html) && /<option value="" selected>Choose a delivery date<\/option>/.test(html));
+  !/<option value="today" selected>/.test(html) && /<option value="" selected>Choose a delivery day<\/option>/.test(html));
 
 /* Drafts: the four fields the customer would be furious to retype, and nothing
    that would make a stale promise. */
@@ -612,7 +614,7 @@ ok("copy: the FAQ answer names the same states the gate uses",
 ok("copy: the meta description names the COD states",
   /Pay on delivery in Lagos, Ogun, Enugu/.test(html));
 ok("copy: the state dropdown offers Enugu and an unselected placeholder",
-  /<option>Enugu<\/option>/.test(html) && /<option value="">Select your state<\/option>/.test(html));
+  /<option value="Enugu">Enugu<\/option>/.test(html) && /<option value="">Select your state<\/option>/.test(html));
 ok("perf: the hero ships a 320w candidate so small phones skip the 640w file",
   /seed\/glow-serum-hero\/320\/320 320w/.test(html) && /sizes="\(max-width: 480px\) 92vw, 480px"/.test(html));
 ok("perf: the preload declares the same srcset, so no image is downloaded twice",

@@ -9,10 +9,11 @@ export function validateOrderForm(formEl, { maxOrderQuantity, requirePackage }) 
 
   if (get("customerName").length < 2) errors.customerName = "Enter your full name";
   if (!PHONE_RE.test(get("phone"))) errors.phone = "Enter a valid phone number";
-  if (!PHONE_RE.test(get("whatsapp"))) errors.whatsapp = "Enter a valid WhatsApp number";
+  // Optional: checked only when something is typed. Never copied from the phone number.
+  if (get("whatsapp") && !PHONE_RE.test(get("whatsapp"))) errors.whatsapp = "Enter a valid WhatsApp number";
   if (get("address").length < 5) errors.address = "Enter your full delivery address";
   if (get("state").length < 2) errors.state = "Select your state";
-  if (!get("deliveryDate")) errors.deliveryDate = "Choose a delivery date";
+  if (!get("deliveryDate")) errors.deliveryDate = "Choose a delivery day";
   if (requirePackage && !get("packageId")) errors.packageId = "Choose a package";
   if (!get("paymentMethod")) errors.paymentMethod = "Please choose how you'd like to pay";
 
@@ -33,7 +34,7 @@ export function collectOrderPayload(formEl, productId) {
     quantity: parseInt(get("quantity"), 10),
     customerName: get("customerName"),
     phone: get("phone"),
-    whatsapp: get("whatsapp"),
+    whatsapp: get("whatsapp") || undefined, // absent, not empty, when the customer gave none
     address: get("address"),
     state: get("state"),
     deliveryDate: get("deliveryDate"),

@@ -334,25 +334,13 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   const { doc, posted } = await boot(pageData());
   fill(doc);
   choose(doc, "duo"); plus(doc).click(); // 2 duos = 4 items, within the pay-on-delivery limit
-  const shown = expected(PACKAGES[1], 2).amount;
   submit(doc); await sleep(80);
   assert.equal(posted.length, 1);
   const body = posted[0];
   assert.equal(body.packageId, "duo"); assert.equal(body.quantity, 2); assert.equal(body.items, undefined);
-  assert.equal(body.expectedAmount, shown, "the total on screen travels with the order so the server can refuse a changed price");
+  assert.ok(!("expectedAmount" in body), "no total travels with the order: the page is prerendered and never asks the server to compare prices");
   for (const k of ["amount", "subtotal", "unitPrice", "discountPercent", "discountBps", "price"]) assert.ok(!(k in body), `${k} is never sent: the server prices the order`);
-  console.log("PASS  payload: packageId, quantity and the shown total; no prices or discounts");
-}
-
-/* ---------- 11. A price that changed after the page was built is refused, with a clear message, once ---------- */
-{
-  const refused = { ok: false, status: 409, json: async () => ({ error: "PRICE_CHANGED", message: "The price changed while you were ordering. Please refresh the page to see the current price.", amount: 123 }) };
-  const { doc, posted } = await boot(pageData(), refused);
-  fill(doc); choose(doc, "duo"); submit(doc); await sleep(120);
-  assert.equal(posted.length >= 1, true);
-  assert.match(doc.body.textContent, /The price changed while you were ordering\. Please refresh the page/, "the customer is told, in words");
-  assert.equal(doc.querySelectorAll(".thank-you").length, 0, "and no order is shown as placed");
-  console.log("PASS  a 409 price_changed is shown as a clear refresh message");
+  console.log("PASS  payload: packageId and quantity; no prices or discounts, no shown total");
 }
 
 /* ---------- 12. A different choice or quantity discards the idempotency key of an attempt still in flight ---------- */
@@ -400,7 +388,6 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.ok(card(doc).innerHTML.includes("Every discount"), "the shared ladder still applies to a product without packages");
   submit(doc); await sleep(80);
   assert.equal(posted[0].quantity, 3); assert.equal(posted[0].packageId, undefined);
-  assert.equal(posted[0].expectedAmount, 3 * 1500000 - 900000, "the guard covers products without packages too");
   console.log("PASS  a product without packages keeps its quantity box, shared ladder, price and payload");
 }
 

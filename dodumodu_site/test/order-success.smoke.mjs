@@ -239,7 +239,10 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   const message = doc.getElementById("confirm-message").textContent;
   assert.match(message, /pay[- ]on[- ]delivery/i, "the message says what kind of order this is");
   assert.ok(message.length > 60, `the message actually explains the order: ${message}`);
-  assert.match(doc.getElementById("confirm-status").textContent, /call you/i, "it says the team will call");
+  const codPill = doc.getElementById("confirm-status");
+  assert.equal(codPill.textContent, "Order received", "the state is a short pill, not a sentence");
+  assert.equal(codPill.getAttribute("data-tone"), "ok");
+  assert.match(doc.querySelector(".confirm-next").textContent, /call or WhatsApp you/i, "it says the team will call");
   assert.match(doc.body.textContent, /What happens next/i, "there is a 'what happens next' section");
 
   // The reassurance the business asked for: someone is going to get in touch.
@@ -262,6 +265,30 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   console.log("PASS: thank-you offers a way back, explains next steps, and shows a lowercase reference");
 }
 
+
+/* ---------- 3b. A long product name never pushes the price around ---------- */
+{
+  const longName = "Sadoer collagen face cream and serum and body lotion";
+  const order = {
+    ...CONFIRMED_COD, quantity: 3, subtotal: 4500000, amount: 4500000,
+    packageItems: [{ label: longName, count: 2, price: 1500000 }, { label: "Glow serum", count: 1, price: 1500000 }],
+  };
+  const dom = new JSDOM(readFileSync(new URL("thank-you.html", DIST), "utf8"), {
+    url: "https://yoursite.com/thank-you.html", runScripts: "dangerously", virtualConsole: makeConsole(),
+    beforeParse(window) { window.sessionStorage.setItem("skincare_last_order", JSON.stringify(order)); },
+  });
+  const doc = dom.window.document;
+  const names = [...doc.querySelectorAll(".package-line-name")].map((n) => n.textContent);
+  assert.equal(names[0], "Sadoer collagen\u2026 \u00d7 2", "a long name is cut after 15 characters and the quantity stays whole");
+  assert.equal(names[1], "Glow serum", "a short name is left exactly as it is");
+  assert.ok([...doc.querySelectorAll(".package-line-amount")].every((n) => /\u20a6/.test(n.textContent)), "every row keeps its price");
+  const full = doc.getElementById("order-product");
+  assert.equal(full.textContent, longName + "\u00a0\u00d7\u00a02, Glow serum", "the full name is printed above the summary");
+  assert.ok(full.nextElementSibling === doc.getElementById("order-summary"), "directly above the summary card");
+  window_close(dom);
+  console.log("PASS: long product names are cut in the row, whole above it, and the price is untouched");
+}
+function window_close(dom) { dom.window.close(); }
 
 /* ---------- 4. Pay Now confirmation is backend-authoritative --------------- */
 async function bootPayNowThankYou(paymentStatus) {
@@ -297,16 +324,22 @@ async function bootPayNowThankYou(paymentStatus) {
 {
   const dom = await bootPayNowThankYou("pending");
   const doc = dom.window.document;
-  assert.match(doc.getElementById("confirm-status").textContent, /pending confirmation/i);
-  assert.doesNotMatch(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
+  const pill = doc.getElementById("confirm-status");
+  assert.equal(pill.textContent, "Confirming payment");
+  assert.equal(pill.getAttribute("data-tone"), "pending", "still under confirmation is the purple tone");
+  assert.ok(pill.textContent.trim().split(/\s+/).length <= 2, "the state is at most two words");
+  assert.doesNotMatch(doc.getElementById("confirm-message").textContent + pill.textContent, /payment is confirmed|payment successful/i);
   dom.window.close();
   console.log("PASS: Pay Now remains explicitly pending until the backend confirms payment");
 }
 {
   const dom = await bootPayNowThankYou("success");
   const doc = dom.window.document;
-  assert.match(doc.getElementById("confirm-message").textContent, /payment is confirmed/i);
-  assert.match(doc.getElementById("confirm-message").textContent, /being processed/i);
+  const pill = doc.getElementById("confirm-status");
+  assert.equal(pill.textContent, "Payment successful");
+  assert.equal(pill.getAttribute("data-tone"), "ok", "a paid order is the green tone");
+  assert.doesNotMatch(doc.getElementById("confirm-message").textContent, /payment is confirmed/i, "the old redundant line is gone");
+  assert.match(doc.getElementById("confirm-message").textContent, /order is secured and is being processed/i);
   assert.match(doc.getElementById("next-payment").textContent, /contact you to confirm delivery/i);
   dom.window.close();
   console.log("PASS: Pay Now success is shown only from the backend status projection");
@@ -315,6 +348,7 @@ async function bootPayNowThankYou(paymentStatus) {
   const dom = await bootPayNowThankYou("failed");
   const doc = dom.window.document;
   assert.match(doc.getElementById("confirm-message").textContent, /could not confirm a successful payment/i);
+  assert.equal(doc.getElementById("confirm-status").getAttribute("data-tone"), "bad");
   assert.equal(doc.getElementById("retry-payment").hidden, false, "a terminal failed attempt exposes safe retry");
   dom.window.close();
   console.log("PASS: failed Pay Now exposes retry without creating another order");

@@ -45,17 +45,18 @@ export const orderSchema = z.object({
   productId: z.number().int().positive(),
   // A product WITH packages is ordered by choosing ONE of them (`packageId`) and how many of it (`quantity`); what the
   // package holds and costs comes from the product row. Without packages, `quantity` is the number of units.
-  // The total the customer was SHOWN, in kobo. Never used to price anything: the server computes its own figure and only
-  // COMPARES. If they differ (an admin changed a price after the page was built) the order is refused with the current
-  // price instead of silently charging something other than what was displayed.
-  expectedAmount: z.number().int().min(0).max(1_000_000_000_000).optional(),
   packageId: z.string().min(1).optional(),
   quantity: z.number().int(), // Upper bound (MAX_ORDER_QUANTITY) is checked in orderService — it's env-driven, not a static schema constant
   customerName: printable(120).pipe(z.string().trim().min(2)),
   // Required only for online checkout. COD orders and existing admin-created orders remain compatible.
   customerEmail: z.string().trim().email().max(254).optional(),
   phone: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid phone number"),
-  whatsapp: z.string().trim().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number"),
+  // Optional. Validated only when something is supplied, and an empty box means "not given" (undefined), so it is stored as NULL.
+  // Never filled from `phone`: a customer who gives no WhatsApp number has none we know of.
+  whatsapp: z.string().trim()
+    .transform((v) => (v === "" ? undefined : v))
+    .pipe(z.string().regex(/^\+?[0-9]{10,14}$/, "Enter a valid WhatsApp number").optional())
+    .optional(),
   address: printable(500).pipe(z.string().trim().min(5)),
   state: printable(60).pipe(z.string().trim().min(2)),
   deliveryDate: z.enum(["today", "tomorrow", "next_tomorrow"]),

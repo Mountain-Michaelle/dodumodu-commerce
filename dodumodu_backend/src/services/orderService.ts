@@ -104,13 +104,6 @@ function priceSelection(product: { price: number }, selection: Selection, tiers:
   };
 }
 
-/** Thrown when the total the customer was shown is not what the server computes now (see orderSchema.expectedAmount). */
-export class PriceChangedError extends Error {
-  constructor(public readonly currentAmount: number) {
-    super("The price changed while you were ordering. Please refresh the page to see the current price.");
-  }
-}
-
 export function generateReference(): string {
   // Always `ddmd-` + 15 unique lowercase hex chars: recognizable in a WhatsApp
   // thread or a pasted sheet, and with 16^15 (~1.15 quintillion) possibilities
@@ -230,13 +223,7 @@ export const orderService = {
 
     const { unitPrice, subtotal, discountPercent, discountBps, discountAmount, amount } = priceSelection(product, selection, tiers);
 
-    // The page the customer is looking at was built from a snapshot of the product; the charge is computed from the
-    // live row. If an admin changed a package price or discount in between (or a republish has not landed yet), the two
-    // can differ. Refuse, and say so, rather than charge an amount the customer was never shown. Compared, never trusted.
-    if (input.expectedAmount !== undefined && input.expectedAmount !== amount) {
-      console.log(JSON.stringify({ event: "price_changed", productId: input.productId, shown: input.expectedAmount, current: amount }));
-      throw new PriceChangedError(amount);
-    }
+    // The charge is always computed from the live product row (never from the page the customer saw): a prerendered page is not asked to know the price.
 
     const deliveryFeeType = deliveryService.getDeliveryFee(input.state);
     const { flaggedLate } = deliveryService.validateSubmittedDate(new Date(), input.deliveryDate);
@@ -272,7 +259,7 @@ export const orderService = {
         deviceId: options.deviceId ?? null,
         // Coarse in-app / browser / unknown. Never the raw User-Agent string.
         clientKind: options.clientKind ?? null,
-        whatsapp: input.whatsapp,
+        whatsapp: input.whatsapp ?? null,
         address: input.address,
         state: input.state,
         deliveryFeeType,
