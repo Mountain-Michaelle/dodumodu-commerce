@@ -80,7 +80,7 @@ const CF_API = (delay) => `(function(){window.turnstile={ready:function(){},rend
 async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu = 1, orderStatus = 200, cfDelay = 500, orderDelay = 0, orderBody, orderHeaders, tweak, path = "/serum-two" } = {}) {
   const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
   const page = await ctx.newPage();
-  const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], orders: new Map() };
+  const log = { console: [], violations: [], navigations: 0, crashed: false, requests: [], failed: [], posts: [], reports: [], orders: new Map() };
   page.on("console", (m) => log.console.push({ type: m.type(), text: m.text(), url: m.location().url }));
   page.on("pageerror", (e) => log.console.push({ type: "pageerror", text: e.message }));
   page.on("crash", () => { log.crashed = true; });
@@ -99,6 +99,7 @@ async function open({ viewport = { width: 360, height: 640 }, mobile = true, cpu
   await page.route(`${CF_ORIGIN}/**`, (rt) => (rt.request().url().includes("/frame")
     ? rt.fulfill({ contentType: "text/html", body: "<!doctype html><title>challenge</title><p>challenge frame</p>" })
     : rt.fulfill({ contentType: "text/javascript", body: CF_API(cfDelay) })));
+  await page.route("**/client-error", (rt) => { try { log.reports.push(JSON.parse(rt.request().postData())); } catch { log.reports.push(null); } rt.fulfill({ status: 204 }); }); // the silent error reporter
   await page.route("**/create-order", async (rt) => { const b = JSON.parse(rt.request().postData()); log.posts.push(b); if (!log.orders.has(b.idempotencyKey)) log.orders.set(b.idempotencyKey, b); /* recorded on arrival, like the server */ if (orderDelay) await new Promise((r) => setTimeout(r, orderDelay)); rt.fulfill({ status: orderStatus, headers: orderHeaders, contentType: "application/json", body: JSON.stringify(orderStatus === 200 ? (orderBody || { orderId: 1, reference: "R1", status: "confirmed_cod", amount: 1500000 }) : (orderBody || { error: "Busy" })) }); });
   await page.route("https://checkout.paystack.com/mock-session", (rt) => rt.fulfill({ contentType: "text/html", body: "<h1>PAYSTACK CHECKOUT</h1>" }));
   if (cpu > 1) await (await ctx.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
@@ -227,8 +228,10 @@ test("order button: an unexpected exception restores it in a real browser, and t
   await page.waitForFunction(() => { const b = document.querySelector(".submit-button"); return !b.disabled && b.dataset.loading === "false" && /tap Place order again/.test(document.querySelector(".form-status").textContent); }, null, { timeout: 5000 });
   assert.equal(log.posts.length, 0, "nothing was sent");
   assert.equal(await page.inputValue("[name=customerName]"), "Ada Obi", "details kept");
-  assert.ok(log.console.filter((m) => /critical submit/.test(m.text)).length === 1, "reported once, without customer data");
-  assert.ok(!log.console.some((m) => /Ada|0801/.test(m.text)));
+  await page.waitForTimeout(200);
+  assert.equal(log.reports.filter((r) => r && r.kind === "stage" && r.stage === "submit" && r.critical === true).length, 1, "reported once, silently, to the server");
+  assert.ok(!JSON.stringify(log.reports).match(/Ada|0801/), "the report carries no customer data");
+  assert.deepEqual(log.console.filter((m) => !/favicon/.test(m.text)), [], "nothing at all was written to the browser console");
   await page.evaluate(() => { window.__boom = false; });
   await page.click("button[type=submit]");
   await page.waitForURL("**/thank-you.html", { timeout: 8000 });
@@ -544,6 +547,14 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
   await page.selectOption("[name=state]", "Abuja");
   assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  // Every state the form offers, one by one: free delivery for exactly the backend's list (Lagos, Ogun), waybill for all the others.
+  const offered = await page.$$eval("[name=state] option", (o) => o.map((x) => x.value).filter(Boolean));
+  assert.equal(offered.length, 37);
+  for (const st of offered) {
+    await page.selectOption("[name=state]", st);
+    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Waybill is paid separately to the delivery rider on arrival.";
+    assert.equal(await text("#delivery-note"), want, `delivery note for ${st}`);
+  }
   assert.equal(await page.locator('[name="paymentMethod"][value="pay_now"]').isDisabled(), false, "Pay Now is available in every state");
 
   // The payment explainer, and the review follows the choices without touching the amount.

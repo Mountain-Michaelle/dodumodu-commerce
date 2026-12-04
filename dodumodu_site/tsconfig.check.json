@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "allowJs": true, "checkJs": true, "noEmit": true,
+    "target": "es2020", "module": "esnext", "moduleResolution": "bundler",
+    "strict": false, "noImplicitAny": false, "skipLibCheck": true,
+    "lib": ["es2020", "dom", "dom.iterable"]
+  },
+  "files": ["shared/scripts/globals.d.ts", "shared/scripts/orchestrate.js"]
+}

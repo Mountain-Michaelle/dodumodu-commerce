@@ -18,7 +18,6 @@ import { ciRoute } from "./routes/ci";
 import { productPageHandler } from "./routes/productPage";
 import { livePage, liveSlugs } from "./services/livePage";
 import { injectTurnstile, stripTurnstile } from "./services/turnstileInjection";
-import { botCheckEnabled } from "./services/botCheckSwitch";
 import { PUBLIC_ORIGIN_HEADER } from "./auth/public-origin";
 import { authRoute as adminAuthRoute, adminRoute as adminAuthAdminRoute } from "./auth/routes";
 import { adminBasePath, isLegacyAdminPath, rewriteAdminHtml } from "./config/adminBase";
@@ -27,6 +26,7 @@ import { adminAuthEnabled } from "./auth/config";
 import { ADMIN_CONSOLE_HTML } from "./generated/adminPages";
 import { getSidToken } from "./auth/ctx";
 import { monthlyKpiSnapshotsRoute } from "./routes/monthlyKpiSnapshots";
+import { clientErrorRoute } from "./routes/clientError";
 import { visitorAnalyticsRoute } from "./routes/visitorAnalytics";
 import { visitorRetentionRoute } from "./routes/visitorRetention";
 import * as site from "./generated/site";
@@ -110,6 +110,7 @@ app.use("/paystack/retry", apiRateLimit);
 app.use("/paystack/callback", apiRateLimit);
 app.route("/", paymentsRoute);
 app.route("/", monthlyKpiSnapshotsRoute);
+app.route("/", clientErrorRoute);
 app.route("/", visitorAnalyticsRoute);
 app.route("/", visitorRetentionRoute);
 // Deploy pipeline (GitHub Actions) <-> Worker. Bearer-secret only and outside the admin namespace.
@@ -240,7 +241,7 @@ async function adminNamespaceDispatcher(c: Context<{ Bindings: Env }>, next: Nex
 app.get("/", async (c) => {
   const flagship = await livePage(c.env, "glow-serum").catch(() => null);
   const page = flagship?.html ?? site.INDEX_HTML;
-  const on = await botCheckEnabled(c.env, "glow-serum");
+  const on = flagship ? flagship.botCheckEnabled : true; // the flagship's own baked switch; the empty-catalog page keeps the check on
   return c.html(injectOrderApi(on ? injectTurnstile(page, c.env.TURNSTILE_SITE_KEY).html : stripTurnstile(page).html, resolveOrderApi(c.env)));
 });
 

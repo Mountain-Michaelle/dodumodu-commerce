@@ -2,7 +2,6 @@ import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import type { LivePage } from "../services/livePage";
 import { injectTurnstile, stripTurnstile } from "../services/turnstileInjection";
-import { botCheckEnabled } from "../services/botCheckSwitch";
 import { resolveOrderApi, injectOrderApi, orderApiEtagTag } from "../config/orderApi";
 
 export type PrerenderedProduct = { html: string; etag: string; publishId: number; publishRef: string };
@@ -26,7 +25,7 @@ export function productPageHandler(getPage: (env: Env, slug: string) => Promise<
     if (!entry) return await next();
     // The public site key is applied here, so the widget exists on every page whichever build made it.
     // A product with the check switched off in admin gets no site key: no widget, no challenge, no script.
-    const on = await botCheckEnabled(c.env, c.req.param("slug") ?? "");
+    const on = entry.botCheckEnabled; // decided at publish and baked in: no database read on a page view
     const injectedPage = on ? injectTurnstile(entry.html, c.env?.TURNSTILE_SITE_KEY) : null;
     const strippedPage = on ? null : stripTurnstile(entry.html);
     // The configured order address (ORDER_PUBLIC_API) is handed to the page the same way; unset = page and ETag untouched.
