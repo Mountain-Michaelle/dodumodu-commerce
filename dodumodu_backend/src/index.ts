@@ -7,14 +7,46 @@
 // Nothing local lives here on purpose: src/node.ts and src/dbDrivers/pg.ts are
 // never imported from this file, which is what keeps `pg` and the local shims
 // out of the Worker bundle. src/isolation.test.ts enforces that.
-import { registerDbDriver } from "./db";
+import { createDb, registerDbDriver } from "./db";
 import { neonDriver } from "./dbDrivers/neon";
 import { app } from "./app";
+import { internalRebuildTick } from "./services/internalRebuildService";
 import type { Env } from "./env";
 
 registerDbDriver(neonDriver);
 
 const fetchHandler = app.fetch.bind(app);
+
+function paymentJobs(env: Env): Promise<unknown> {
+  if (env.ENVIRONMENT !== "production" || !env.RECONCILE_CRON_SECRET) {
+    console.warn(JSON.stringify({ event: "payment_jobs_cron_skipped", reason: "production_environment_or_cron_secret_missing" }));
+    return Promise.resolve();
+  }
+  const request = new Request("https://internal/process-payment-jobs", {
+    method: "POST",
+    headers: { "x-cron-secret": env.RECONCILE_CRON_SECRET },
+  });
+  return Promise.resolve(fetchHandler(request, env)).then((response: Response) => {
+    if (!response.ok) {
+      console.error(JSON.stringify({ event: "payment_jobs_cron_failed", status: response.status }));
+    }
+  }).catch((error: unknown) => {
+    console.error(JSON.stringify({
+      event: "payment_jobs_cron_failed",
+      error: error instanceof Error ? error.name : "unknown",
+    }));
+  });
+}
+
+// New codebase build -> rebuild every published page, marked "system:internal" (services/internalRebuildService.ts).
+function internalRebuild(env: Env): Promise<unknown> {
+  return internalRebuildTick(createDb(env.DATABASE_URL), env).catch((error: unknown) => {
+    console.error(JSON.stringify({
+      event: "internal_rebuild_failed",
+      error: error instanceof Error ? error.message : "unknown",
+    }));
+  });
+}
 
 export default {
   fetch: fetchHandler,
@@ -23,24 +55,7 @@ export default {
     env: Env,
     context: { waitUntil(promise: Promise<unknown>): void },
   ) {
-    if (env.ENVIRONMENT !== "production" || !env.RECONCILE_CRON_SECRET) {
-      console.warn(JSON.stringify({ event: "payment_jobs_cron_skipped", reason: "production_environment_or_cron_secret_missing" }));
-      return;
-    }
-    const request = new Request("https://internal/process-payment-jobs", {
-      method: "POST",
-      headers: { "x-cron-secret": env.RECONCILE_CRON_SECRET },
-    });
-    const job = Promise.resolve(fetchHandler(request, env)).then((response: Response) => {
-      if (!response.ok) {
-        console.error(JSON.stringify({ event: "payment_jobs_cron_failed", status: response.status }));
-      }
-    }).catch((error: unknown) => {
-      console.error(JSON.stringify({
-        event: "payment_jobs_cron_failed",
-        error: error instanceof Error ? error.name : "unknown",
-      }));
-    });
-    context.waitUntil(job);
+    // Two independent jobs share the 5-minute cron; one failing or being skipped never affects the other.
+    context.waitUntil(Promise.all([paymentJobs(env), internalRebuild(env)]));
   },
 };

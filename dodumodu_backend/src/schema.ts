@@ -593,6 +593,19 @@ export const deployEvents = pgTable("deploy_events", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// One row per Worker code version the cron has seen; drives the automatic "internally triggered" storefront rebuild
+// (services/internalRebuildService.ts). Postgres, not KV: no write quota to run out of.
+export const storefrontInternalRebuilds = pgTable("storefront_internal_rebuilds", {
+  versionId: text("version_id").primaryKey(),
+  versionTag: text("version_tag").notNull().default(""),
+  status: text("status").notNull().default("pending"),
+  buildId: text("build_id"),
+  attempts: integer("attempts").notNull().default(0),
+  firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+  lastAttemptAt: timestamp("last_attempt_at"),
+  note: text("note"),
+});
+
 export const visitorAnalyticsMeta = pgTable("visitor_analytics_meta", {
   id: smallint("id").primaryKey(),
   startedOn: date("started_on", { mode: "string" }).notNull(),
