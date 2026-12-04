@@ -73,6 +73,11 @@ PAYSTACK_ALLOW_LEGACY_SIGNATURE = "true"
 # customer is left on Paystack's own page. The route verifies the payment, then redirects to thank-you.html.
 PAYSTACK_CALLBACK_URL = "https://dodumodu-commerce.michaelchinemelu24.workers.dev/paystack/callback"
 
+# OPTIONAL - serve ONLY pages baked into the build, never render one from the database. Set "off" once the build bakes the published pages
+# (it does when the build has WORKER_URL and DEPLOY_TRIGGER_SECRET): then no page view, home page or sitemap request ever reads the database.
+# Unset keeps a safety net for a build that baked nothing: a published page is then rendered from its saved snapshot instead of a 404.
+# STOREFRONT_DB_FALLBACK = "off"
+
 # OPTIONAL - hide the order endpoint. One opaque segment of 8-80 characters (A-Z a-z 0-9 _ - ~). Comma-separated: the first is the
 # address pages are given; the rest are still accepted so pages cached before a change keep working ("create-order" may be listed
 # to keep the old address alive while rotating). Unset = "/create-order", unchanged. Setting it also requires a recognised Origin

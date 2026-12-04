@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { productPageHandler } from "./productPage";
 
-const products: Record<string, { html: string; etag: string; publishRef: string; source: "baked" }> = {
-  "glow-serum": { html: "<html>serum</html>", etag: '"e1"', publishRef: "pub_00000000000000000001", source: "baked" },
+const products: Record<string, { html: string; etag: string; publishRef: string; source: "baked"; botCheckEnabled: boolean }> = {
+  "glow-serum": { html: "<html>serum</html>", etag: '"e1"', publishRef: "pub_00000000000000000001", source: "baked", botCheckEnabled: true },
 };
 const app = new Hono();
 const handler = productPageHandler(async (_env, slug) => products[slug] ?? null);
@@ -34,7 +34,7 @@ test("a failing page lookup is a 404 (logged), never a 500 on a customer page", 
 });
 
 test("ORDER_PUBLIC_API: unset leaves page and ETag untouched; set adds the address and changes the ETag so a cached copy is revalidated", async () => {
-  const withHead = { "glow-serum": { html: "<html><head></head><body>serum</body></html>", etag: '"e1"', publishRef: "pub_00000000000000000001", source: "baked" as const } };
+  const withHead = { "glow-serum": { html: "<html><head></head><body>serum</body></html>", etag: '"e1"', publishRef: "pub_00000000000000000001", source: "baked" as const, botCheckEnabled: true } };
   const a = new Hono<{ Bindings: { ORDER_PUBLIC_API?: string } }>();
   const h = productPageHandler(async (_e, slug) => (withHead as never)[slug] ?? null);
   a.get("/:slug/", h as never);
@@ -48,4 +48,28 @@ test("ORDER_PUBLIC_API: unset leaves page and ETag untouched; set adds the addre
   assert.notEqual(tag, '"e1"');
   assert.equal((await a.request("/glow-serum/", { headers: { "If-None-Match": '"e1"' } }, { ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh" })).status, 200, "the old copy is not revalidated as current");
   assert.equal((await a.request("/glow-serum/", { headers: { "If-None-Match": tag } }, { ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh" })).status, 304);
+});
+
+test("a page view reads no database: the bot-check switch is the baked one, and an off switch strips the widget", async () => {
+  // The env has NO DATABASE_URL: any attempt to look the switch up would throw (and the old code did exactly that lookup).
+  const widget = '<html><head></head><body><div id="cf-turnstile" data-sitekey="0xABCDEF123"></div></body></html>';
+  const make = (botCheckEnabled: boolean) => {
+    const a = new Hono();
+    a.get("/:slug/", productPageHandler(async () => ({ html: widget, etag: '"w1"', publishRef: "pub_00000000000000000001", source: "baked" as const, botCheckEnabled })) as never);
+    return a;
+  };
+  const on = await (await make(true).request("/glow-serum/", {}, {})).text();
+  const off = await (await make(false).request("/glow-serum/", {}, {})).text();
+  assert.match(on, /data-sitekey="0xABCDEF123"/);
+  assert.match(off, /data-sitekey=""/);
+});
+
+test("STOREFRONT_DB_FALLBACK=off: an unbaked page and the sitemap never reach the database", async () => {
+  const { livePage, liveSlugs, dbFallbackAllowed } = await import("../services/livePage");
+  // A URL nothing listens on: if either call tried the database it would fail or hang, not return quickly.
+  const env = { DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:1/none", STOREFRONT_DB_FALLBACK: "off" } as never;
+  assert.equal(dbFallbackAllowed(env), false);
+  assert.equal(await livePage(env, "not-baked-anywhere"), null);
+  assert.deepEqual(await liveSlugs(env), []);
+  assert.equal(dbFallbackAllowed({} as never), true, "unset keeps the safety net for a build that baked nothing");
 });

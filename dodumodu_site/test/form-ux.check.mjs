@@ -578,8 +578,10 @@ ok("turnstile: four passive form listeners track activity (focusout only re-chec
   /\["focusin", "focusout", "input", "change"\]/.test(turnstileCode));
 ok("turnstile: a box that needs the customer is shown normally and never reset; success is left visible for a moment",
   /interaction-only/.test(turnstileCode) && /showBox\(true\)/.test(turnstileCode) && /SUCCESS_LINGER_MS/.test(turnstileCode) && !/display\s*=\s*["']none/.test(turnstileCode));
-ok("turnstile: diagnostics are off unless the page was opened with #tsdebug, and bounded",
-  /indexOf\("tsdebug"\) < 0\) return/.test(turnstileCode) && /length > 60/.test(turnstileCode));
+ok("turnstile: diagnostics are private (no #tsdebug switch, no window global, no page element), and bounded",
+  !/tsdebug|__tsLog|ts-debug/.test(turnstileCode) && /trail\.length > 40/.test(turnstileCode));
+ok("storefront: nothing is written to the browser console (failures go to the silent reporter)",
+  !/console\.(log|warn|error|info|debug)/.test(orchestrateSource) && !/console\.(log|warn|error|info|debug)/.test(turnstileCode));
 ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
 ok("turnstile: the page only scrolls to the box for a Place order that is waiting on it (never from under a customer who is typing)",
   (turnstileCode.match(/behavior:\s*"smooth"/g) || []).length === 1 && /function scrollToBox/.test(turnstileCode)

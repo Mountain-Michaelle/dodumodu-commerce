@@ -516,7 +516,7 @@ export function productsView({ shell, identity, onNavigate }) {
         adminField({ name: "active", label: "Active (visible on the storefront)", type: "checkbox", value: product.active !== false }),
         adminField({
           name: "botCheckEnabled", label: "Bot check on the order form (Cloudflare)", type: "checkbox", value: product.botCheckEnabled !== false,
-          hint: "Takes effect within a minute, no rebuild. Off: customers are never asked to verify; spam protection then relies on the hidden field and the spam rules. Orders that skipped the check are marked in the order list.",
+          hint: "Takes effect when you next Publish this product (the order page is built ahead of time, so it never waits on the database). Off: customers are never asked to verify; spam protection then relies on the hidden field and the spam rules. Orders that skipped the check are marked in the order list.",
         }),
       ] }),
       fieldset({ legend: "Search engine listing", columns: 2, fields: [
