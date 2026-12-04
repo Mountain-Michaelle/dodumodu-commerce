@@ -128,7 +128,8 @@ jobs:
       - name: Write the job summary
         if: always()
         run: |
-          [ -f results/run.json ] && node summarize.mjs results/run.json >> "$GITHUB_STEP_SUMMARY" || echo "No results were produced." >> "$GITHUB_STEP_SUMMARY"
+          # also printed in the log, so the numbers can be read without opening the summary page or downloading the artifact
+          if [ -f results/run.json ]; then node summarize.mjs results/run.json | tee -a "$GITHUB_STEP_SUMMARY"; echo "::group::raw rows (JSON)"; cat results/run.json; echo "::endgroup::"; else echo "No results were produced." | tee -a "$GITHUB_STEP_SUMMARY"; fi
           [ -f results/prod-readonly.json ] && { echo; echo '### Live site, read-only probe'; echo '```json'; cat results/prod-readonly.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v4
