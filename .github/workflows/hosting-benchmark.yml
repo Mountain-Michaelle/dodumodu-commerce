@@ -23,10 +23,10 @@ on:
     inputs:
       rounds:
         description: "Rounds (each round measures every variant; more rounds = steadier percentiles)"
-        default: "5"
+        default: "3"
       sequential:
         description: "Sequential requests per variant per test per round"
-        default: "30"
+        default: "20"
       include_ohio:
         description: "Also test Neon us-east-2 (Ohio), where production is today, as the control"
         type: boolean
@@ -109,6 +109,7 @@ jobs:
           done
 
       - name: Run the benchmark
+        timeout-minutes: 75 # a slow run ends HERE, so the summary, artifact and teardown still run with whatever rounds finished
         run: |
           net="GitHub runner (${{ inputs.runner }})"
           [ "${{ inputs.runner }}" = "ubuntu-latest" ] && net="GitHub-hosted runner (US datacentre, not Nigeria)"
