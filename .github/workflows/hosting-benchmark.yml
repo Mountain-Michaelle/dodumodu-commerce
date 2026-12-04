@@ -23,10 +23,10 @@ on:
     inputs:
       rounds:
         description: "Rounds (each round measures every variant; more rounds = steadier percentiles)"
-        default: "5"
+        default: "3"
       sequential:
         description: "Sequential requests per variant per test per round"
-        default: "30"
+        default: "20"
       include_ohio:
         description: "Also test Neon us-east-2 (Ohio), where production is today, as the control"
         type: boolean
@@ -86,11 +86,13 @@ jobs:
           (cd worker && npm install --no-audit --no-fund)
           node make-configs.mjs > deploy.sh
           cd worker
+          source ../retry.sh
           for cfg in generated/*.toml; do
             name=$(basename "$cfg" .toml); db=$(echo "$name" | cut -d- -f3)
-            npx --yes wrangler@4 deploy -c "$cfg"
-            jq -r ".$db.DATABASE_URL" ../.bench-env.json | npx wrangler@4 secret put DATABASE_URL -c "$cfg"
-            jq -r ".$db.POOLER_URL" ../.bench-env.json | npx wrangler@4 secret put POOLER_URL -c "$cfg"
+            retry 4 npx --yes wrangler@4 deploy -c "$cfg"
+            retry 4 put_secret DATABASE_URL "$cfg" "$(jq -r ".$db.DATABASE_URL" ../.bench-env.json)"
+            retry 4 put_secret POOLER_URL "$cfg" "$(jq -r ".$db.POOLER_URL" ../.bench-env.json)"
+            sleep 3
           done
 
       - name: Find the workers.dev address and wait until every Worker answers
@@ -109,6 +111,7 @@ jobs:
           done
 
       - name: Run the benchmark
+        timeout-minutes: 75 # a slow run ends HERE, so the summary, artifact and teardown still run with whatever rounds finished
         run: |
           net="GitHub runner (${{ inputs.runner }})"
           [ "${{ inputs.runner }}" = "ubuntu-latest" ] && net="GitHub-hosted runner (US datacentre, not Nigeria)"
@@ -125,7 +128,8 @@ jobs:
       - name: Write the job summary
         if: always()
         run: |
-          [ -f results/run.json ] && node summarize.mjs results/run.json >> "$GITHUB_STEP_SUMMARY" || echo "No results were produced." >> "$GITHUB_STEP_SUMMARY"
+          # also printed in the log, so the numbers can be read without opening the summary page or downloading the artifact
+          if [ -f results/run.json ]; then node summarize.mjs results/run.json | tee -a "$GITHUB_STEP_SUMMARY"; echo "::group::raw rows (JSON)"; cat results/run.json; echo "::endgroup::"; else echo "No results were produced." | tee -a "$GITHUB_STEP_SUMMARY"; fi
           [ -f results/prod-readonly.json ] && { echo; echo '### Live site, read-only probe'; echo '```json'; cat results/prod-readonly.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v4
@@ -141,5 +145,5 @@ jobs:
       - name: Tear down every throwaway Worker and Neon project
         if: always()
         run: |
-          (cd worker && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
+          (cd worker && shopt -s nullglob && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
           if [ -f .bench-env.json ]; then node setup-neon.mjs --teardown || echo "::warning::Neon teardown failed: delete projects named dodumodu-bench-* in the Neon console"; fi
