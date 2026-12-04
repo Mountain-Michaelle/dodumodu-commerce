@@ -141,5 +141,5 @@ jobs:
       - name: Tear down every throwaway Worker and Neon project
         if: always()
         run: |
-          (cd worker && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
+          (cd worker && shopt -s nullglob && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
           if [ -f .bench-env.json ]; then node setup-neon.mjs --teardown || echo "::warning::Neon teardown failed: delete projects named dodumodu-bench-* in the Neon console"; fi
