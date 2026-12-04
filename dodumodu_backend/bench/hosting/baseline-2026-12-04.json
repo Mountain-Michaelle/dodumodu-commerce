@@ -1,0 +1,37 @@
+{
+ "source": "hosting-benchmark run 47286022212 (2026-12-04): GitHub runner in Dulles VA, 3 rounds x 20, throwaway empty Neon projects",
+ "variants": {
+  "ohio/pl-frankfurt": {
+   "pingP50": 111.27266999997664,
+   "readP50": 218.38328800001182,
+   "readP95": 475.29411699999764,
+   "readWorkerToDbP50": 108,
+   "perQueryP50": 104,
+   "dbloopRequestP50": 2214.7159580000443
+  },
+  "frankfurt/default": {
+   "pingP50": 10.061403000028804,
+   "readP50": 103.1836679999833,
+   "readP95": 145.37960799993016,
+   "readWorkerToDbP50": 93,
+   "perQueryP50": 92,
+   "dbloopRequestP50": 1895.3258839999908
+  },
+  "frankfurt/pl-frankfurt": {
+   "pingP50": 112.56199700001162,
+   "readP50": 119.62739500007592,
+   "readP95": 181.84552899999835,
+   "readWorkerToDbP50": 9,
+   "perQueryP50": 6,
+   "dbloopRequestP50": 267.8114999999525
+  },
+  "ohio/default": {
+   "pingP50": 9.433343999960925,
+   "readP50": 26.038114000009955,
+   "readP95": 52.48909899999853,
+   "readWorkerToDbP50": 17,
+   "perQueryP50": 17,
+   "dbloopRequestP50": 365.66041899996344
+  }
+ }
+}

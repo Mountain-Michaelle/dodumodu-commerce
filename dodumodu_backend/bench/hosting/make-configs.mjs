@@ -9,11 +9,12 @@ export function render(db, place) {
   if (p && p.mode && p.region) throw new Error("smart placement and an explicit region must not be combined");
   const name = `dodumodu-bench-${db}-${place}`;
   const block = !p ? "" : p.mode ? `\n[placement]\nmode = "smart"\n` : `\n[placement]\nregion = "${p.region}"\n`;
-  return { name, toml: `name = "${name}"\nmain = "../index.mjs"\ncompatibility_date = "2024-09-23"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[vars]\nVARIANT = "${db}/${place}"\n${block}` };
+  return { name, toml: `name = "${name}"\nmain = "../index.mjs"\ncompatibility_date = "2024-09-23"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[vars]\nVARIANT = "${db}/${place}"\n${process.env.READ_ONLY === "1" ? 'READ_ONLY = "1"\n' : ""}${block}` };
 }
 if (import.meta.url === `file://${process.argv[1]}`) {
   mkdirSync("worker/generated", { recursive: true }); const cmds = [];
-  for (const db of Object.keys(DBS)) for (const place of Object.keys(PLACEMENTS)) {
+  const onlyDb = process.env.ONLY_DBS?.split(","), onlyPl = process.env.ONLY_PLACES?.split(",");
+  for (const db of Object.keys(DBS).filter((d) => !onlyDb || onlyDb.includes(d))) for (const place of Object.keys(PLACEMENTS).filter((p) => !onlyPl || onlyPl.includes(p))) {
     const { name, toml } = render(db, place); writeFileSync(`worker/generated/${name}.toml`, toml);
     cmds.push(`npx wrangler deploy -c generated/${name}.toml && jq -r .${db}.DATABASE_URL ../.bench-env.json | npx wrangler secret put DATABASE_URL -c generated/${name}.toml && jq -r .${db}.POOLER_URL ../.bench-env.json | npx wrangler secret put POOLER_URL -c generated/${name}.toml`);
   }

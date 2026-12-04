@@ -7,7 +7,7 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ?
 const DOMAIN = arg("domain", ""), TEMPLATE = arg("url-template", ""), NETWORK = arg("network", "unlabelled"), ROUNDS = +arg("rounds", 5), SEQ = +arg("seq", 30);
 const CONC = arg("conc", "10,25").split(",").map(Number), ONLY = arg("only", ""), OUT = arg("out", "results/run");
 const ENDPOINTS = arg("endpoints", "ping,read,write,dbloop,pool").split(",");
-const DBS = ["london", "frankfurt", "virginia", "ohio"].filter((d) => (ONLY ? ONLY.split(",").includes(d) : d !== "ohio")), PLACES = ["default", "smart", "pl-frankfurt", "pl-london"];
+const DBS = ["london", "frankfurt", "virginia", "ohio"].filter((d) => (ONLY ? ONLY.split(",").includes(d) : d !== "ohio")), PLACES = arg("places", "default,smart,pl-frankfurt,pl-london").split(",");
 const VARIANTS = DBS.flatMap((d) => PLACES.map((p) => ({ db: d, place: p, name: `dodumodu-bench-${d}-${p}` })));
 const urlFor = (v, path) => (TEMPLATE ? TEMPLATE.replace("{name}", v.name) : `https://${v.name}.${DOMAIN}`) + path;
 

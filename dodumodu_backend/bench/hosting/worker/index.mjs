@@ -13,6 +13,11 @@ export default {
     try {
       if (url.pathname === "/ping") return json({ ...meta, totalMs: now() - t0 }); // Worker only: no database
       const sql = neon(env.DATABASE_URL);
+      if (env.READ_ONLY === "1" && (url.pathname === "/write" || url.pathname === "/pool")) return json({ ...meta, error: "read-only deployment" }, 403);
+      if (url.pathname === "/readreal") { // one read of the REAL products table (no writes anywhere): what the storefront's page-data does first
+        const t = now(); const rows = await sql`SELECT id, slug FROM products ORDER BY id LIMIT 1`;
+        return json({ ...meta, rows: rows.length, dbMs: now() - t, totalMs: now() - t0 });
+      }
       if (url.pathname === "/read") { // one cheap read, like a product lookup
         const t = now(); const rows = await sql`SELECT id, name, price FROM bench_products WHERE slug = ${"p-" + (1 + Math.floor(Math.random() * 200))}`;
         return json({ ...meta, rows: rows.length, dbMs: now() - t, totalMs: now() - t0 });

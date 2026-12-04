@@ -1,6 +1,10 @@
 name: hosting-benchmark
 
-# Benchmarks Neon region x Cloudflare placement on YOUR real Cloudflare account and the real Neon regions, using
+# SUITE roundtrip: measures the real Worker->Neon round trip of your two real databases (Ohio production through its READ-ONLY role, and the Frankfurt "Dodumo"
+# project), at default placement and pinned to Frankfurt, and compares it with the saved result of the last matrix run. Four short-lived test Workers, no Neon
+# resource created/changed/deleted, no writes, your real Worker untouched, no database URL to update (fetched from Neon with NEON_API_KEY).
+#
+# SUITE matrix: benchmarks Neon region x Cloudflare placement on YOUR real Cloudflare account and the real Neon regions, using
 # THROWAWAY resources only: it creates 3 (optionally 4) new Neon projects with synthetic data and deploys 12 (16)
 # Workers named dodumodu-bench-*, measures, then deletes everything it created (the last step runs even if the run fails).
 # It never reads or writes your production database and never sends a POST to your live site.
@@ -21,6 +25,11 @@ name: hosting-benchmark
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: "matrix = 3 regions x 4 placements on throwaway Neon projects; roundtrip = your REAL two databases (Ohio read-only, Frankfurt), compared with the last run"
+        type: choice
+        options: [matrix, roundtrip]
+        default: matrix
       rounds:
         description: "Rounds (each round measures every variant; more rounds = steadier percentiles)"
         default: "3"
@@ -54,6 +63,7 @@ env:
 
 jobs:
   benchmark:
+    if: ${{ inputs.suite != 'roundtrip' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     defaults:
@@ -147,3 +157,89 @@ jobs:
         run: |
           (cd worker && shopt -s nullglob && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
           if [ -f .bench-env.json ]; then node setup-neon.mjs --teardown || echo "::warning::Neon teardown failed: delete projects named dodumodu-bench-* in the Neon console"; fi
+
+  # ---- suite "roundtrip" (see the header of the old roundtrip-compare workflow, now merged here) ----
+  roundtrip:
+    if: ${{ inputs.suite == 'roundtrip' }}
+    runs-on: ${{ inputs.runner }}
+    env:
+      OLD_PROJECT: odd-voice-95134833          # production, Ohio
+      NEW_PROJECT: holy-salad-41912446         # Dodumo, Frankfurt
+      INCLUDE_OHIO: "1"
+      ONLY_DBS: "ohio,frankfurt"
+      ONLY_PLACES: "default,pl-frankfurt"
+      READ_ONLY: "1"
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: dodumodu_backend/bench/hosting
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check secrets, self-test
+        run: |
+          for v in NEON_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!v}" ] || { echo "::error::missing secret $v"; exit 1; }; done
+          node selftest.mjs
+
+      - name: Get the two connection strings from Neon (masked; Ohio through the READ-ONLY role)
+        run: |
+          get() { curl -fsS -H "Authorization: Bearer $NEON_API_KEY" "https://console.neon.tech/api/v2/projects/$1/connection_uri?database_name=neondb&role_name=$2&pooled=false" | jq -r .uri; }
+          OHIO=$(get "$OLD_PROJECT" readonly_user) || { echo "::error::could not get the read-only Ohio connection (the readonly_user role). Refusing to fall back to the owner role."; exit 1; }
+          FRA=$(get "$NEW_PROJECT" neondb_owner)
+          [ -n "$OHIO" ] && [ -n "$FRA" ] || { echo "::error::empty connection string"; exit 1; }
+          echo "::add-mask::$OHIO"; echo "::add-mask::$FRA"
+          case "$OHIO" in *readonly_user*us-east-2*|*us-east-2*readonly_user*) ;; *) echo "::error::Ohio connection is not the read-only role"; exit 1;; esac
+          case "$FRA" in *eu-central-1*) ;; *) echo "::error::Frankfurt connection is not eu-central-1"; exit 1;; esac
+          jq -n --arg o "$OHIO" --arg f "$FRA" '{ohio:{DATABASE_URL:$o,POOLER_URL:$o},frankfurt:{DATABASE_URL:$f,POOLER_URL:$f}}' > .bench-env.json
+
+      - name: Deploy the four test Workers
+        run: |
+          (cd worker && npm install --no-audit --no-fund)
+          node make-configs.mjs > /dev/null
+          cd worker; source ../retry.sh
+          for cfg in generated/*.toml; do
+            name=$(basename "$cfg" .toml); db=$(echo "$name" | cut -d- -f3)
+            retry 4 npx --yes wrangler@4 deploy -c "$cfg"
+            retry 4 put_secret DATABASE_URL "$cfg" "$(jq -r ".$db.DATABASE_URL" ../.bench-env.json)"
+            retry 4 put_secret POOLER_URL "$cfg" "$(jq -r ".$db.POOLER_URL" ../.bench-env.json)"
+            sleep 3
+          done
+
+      - name: Find the workers.dev address and wait until every Worker reads the real products table
+        id: addr
+        run: |
+          sub=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r .result.subdomain)
+          [ -n "$sub" ] && [ "$sub" != null ] || { echo "::error::no workers.dev subdomain"; exit 1; }
+          echo "domain=$sub.workers.dev" >> "$GITHUB_OUTPUT"
+          for cfg in worker/generated/*.toml; do
+            name=$(basename "$cfg" .toml); ok=0
+            for i in $(seq 1 24); do curl -sf "https://$name.$sub.workers.dev/readreal" | jq -e '.rows == 1' >/dev/null && { ok=1; break; }; sleep 5; done
+            [ "$ok" = 1 ] || { echo "::error::$name never read the products table: $(curl -s https://$name.$sub.workers.dev/readreal | head -c 300)"; exit 1; }
+          done
+
+      - name: Measure
+        timeout-minutes: 25
+        run: |
+          net="GitHub-hosted runner (US datacentre, not Nigeria)"; [ "${{ inputs.runner }}" != "ubuntu-latest" ] && net="runner ${{ inputs.runner }}"
+          node bench-client.mjs --domain "${{ steps.addr.outputs.domain }}" --network "$net" --only ohio,frankfurt --places default,pl-frankfurt \
+            --endpoints ping,dbloop,readreal --rounds "${{ inputs.rounds }}" --seq "${{ inputs.sequential }}" --conc 1 --out results/run
+
+      - name: Compare with the last run
+        if: always()
+        run: |
+          if [ -f results/run.json ]; then node compare-roundtrip.mjs results/run.json baseline-2026-12-04.json | tee -a "$GITHUB_STEP_SUMMARY"; echo "::group::raw rows (JSON)"; cat results/run.json; echo "::endgroup::"; else echo "No results were produced." | tee -a "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roundtrip-results
+          path: dodumodu_backend/bench/hosting/results/
+          if-no-files-found: ignore
+
+      # Deletes ONLY the four test Workers named by the generated configs. No Neon resource is touched, ever.
+      - name: Delete the four test Workers
+        if: always()
+        run: (cd worker && shopt -s nullglob && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
