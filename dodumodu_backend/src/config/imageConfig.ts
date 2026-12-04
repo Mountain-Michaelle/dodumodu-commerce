@@ -46,7 +46,7 @@ export const DEFAULT_IMAGE_WIDTHS: Record<ImageSlot, number[]> = {
  */
 export const DEFAULT_IMAGE_QUALITY: Record<ImageSlot, number> = {
   hero: 80,
-  gallery: 75,
+  gallery: 70,
   testimonial: 70,
   thumbnail: 70,
 };
