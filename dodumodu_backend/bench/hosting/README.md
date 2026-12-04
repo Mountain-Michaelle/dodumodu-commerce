@@ -25,3 +25,9 @@ Nothing here touches production. It creates three throwaway Neon projects and 12
 - Not run from Nigeria and not run against Neon by its author: the authoring sandbox cannot reach Neon or Cloudflare. Only `selftest.mjs` was run.
 - Real Lagos routing to Cloudflare edges changes by ISP and by day; a single run proves little.
 - `host`/`hostname` placement hints (probing Neon's HTTP proxy) are a fifth option worth testing if explicit regions disagree with measured results.
+
+## Run it in CI instead (`.github/workflows/hosting-benchmark.yml`)
+Actions -> hosting-benchmark -> Run workflow. Manual only. It does steps 1-4 above on your real Cloudflare account and the real Neon regions with throwaway projects, then writes a ranked report to the job summary and keeps `results/*.json` as an artifact. Teardown runs even if the run fails.
+- Needs a new secret `NEON_API_KEY`; reuses `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `DB_URL` is not used (identical empty databases give the fair comparison, and production is never touched).
+- Default runner = GitHub-hosted, US. For Nigerian numbers set the `runner` input to a self-hosted runner label located in Lagos (or run `bench-client.mjs` from a Lagos device). The report says which case it was.
+- `probe_prod` adds GET-only timings of the live site (baked page and `/page-data/<slug>`); off by default because those GETs can show in visitor analytics.
