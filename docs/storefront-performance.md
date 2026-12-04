@@ -19,3 +19,12 @@
 
 ## Smart Placement
 `[placement] mode = "smart"` is unchanged. Whether it helps or hurts page serving cannot be measured from this sandbox (no Cloudflare access, and the harness serves locally). On a custom domain, compare the `cf-placement` response header and TTFB of a baked page with placement on and off before changing it. Order endpoints talk to Neon and benefit from it.
+
+## Frankfurt move (2026-12-04)
+Measured (hosting-benchmark run, 16 combinations, 0% errors): a Worker beside its database costs about 7-9 ms per query; across the Atlantic about 90 ms. Production was in Neon us-east-2 (Ohio), about 9,240 km from Lagos; Frankfurt is about 4,850 km, London about 5,010 km (great-circle).
+- Database: Neon project `dodumodu-production-frankfurt` (aws-eu-central-1, Postgres 18). Moved with `.github/workflows/move-db-to-frankfurt.yml` (rehearsal first, then cutover with a typed confirmation).
+- Worker: `[placement] region = "aws:eu-central-1"` (explicit; never combined with Smart Placement). Needs wrangler 4 (3.x rejects `region`), hence the wrangler and `@cloudflare/workers-types` upgrade.
+- Order of operations matters: database cutover first, THEN deploy the placement. A Frankfurt Worker on the Ohio database is slower than before.
+- Known trade-off: the whole Worker is pinned, so page views also route through Frankfurt. Splitting them needs a custom domain (static pages at the edge, database routes pinned).
+- Not measured: Lagos-to-Frankfurt vs Lagos-to-London from a Nigerian network. Frankfurt was chosen on distance; routing can differ.
+- Ohio stays as a frozen read-only backup after cutover. Delete it only after you are satisfied (Neon keeps deleted projects recoverable for 7 days).
