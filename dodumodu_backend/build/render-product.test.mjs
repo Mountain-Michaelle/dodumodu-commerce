@@ -154,8 +154,8 @@ test('the OG tags come before the inline CSS so a crawler that reads only the st
 test('the static hero is the optimised image the carousel requests first, preloaded with the same srcset', () => {
   const html = rich()
   const o = 'https://media.example.com/cdn-cgi/image/'
-  assert.ok(html.includes(`<div class="carousel-slide"><img src="${o}width=640,quality=75,format=auto,fit=scale-down/uploads/hero.jpg"`))
-  assert.ok(html.includes(`${o}width=320,quality=75,format=auto,fit=scale-down/uploads/hero.jpg 320w`))
+  assert.ok(html.includes(`<div class="carousel-slide"><img src="${o}width=640,quality=70,format=auto,fit=scale-down/uploads/hero.jpg"`))
+  assert.ok(html.includes(`${o}width=320,quality=70,format=auto,fit=scale-down/uploads/hero.jpg 320w`))
   assert.ok(html.includes('alt="Serum bottle with dropper"'))
   assert.match(html, /<link rel="preload" as="image" href="[^"]*width=640[^"]*" imagesrcset="[^"]*320w[^"]*960w" imagesizes="[^"]+" fetchpriority="high">/)
   assert.ok(html.includes('<link rel="preconnect" href="https://media.example.com">'))
