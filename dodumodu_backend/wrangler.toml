@@ -13,11 +13,17 @@ crons = ["*/5 * * * *"]
 enabled = true
 head_sampling_rate = 1
 
-# Smart Placement: every query goes to Neon over HTTPS, so most of a request's time is waiting on the database. This lets
-# Cloudflare run the Worker close to Neon (it measures, and falls back to the nearest edge if that is not faster).
-# To undo: delete this block. Pair it with a Neon project in the region closest to most of your admins.
+# Explicit placement: run the Worker in Frankfurt, next to the production Neon database (aws-eu-central-1). Every query goes to Neon over
+# HTTPS, so a Worker beside the database pays about 9 ms per query instead of 90+ ms across an ocean (measured, hosting-benchmark run).
+# Smart Placement and an explicit region must never be combined, so the old [placement] mode = "smart" block is gone.
+# Trade-off: ALL requests of this Worker, page views included, are routed through Frankfurt, which adds one edge-to-Frankfurt hop to each
+# HTML request from Lagos. If page views matter more than orders, restore the old block below. Splitting static pages (edge) from the
+# database routes (Frankfurt) needs a custom domain, see docs/storefront-performance.md.
+#   [placement]
+#   mode = "smart"
+# DEPLOY THIS ONLY AFTER the move-db-to-frankfurt cutover has succeeded: a Frankfurt Worker talking to the Ohio database is slower than before.
 [placement]
-mode = "smart"
+region = "aws:eu-central-1"
 
 [vars]
 # =============================================================================
