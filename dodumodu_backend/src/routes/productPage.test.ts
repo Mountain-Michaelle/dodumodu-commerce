@@ -70,10 +70,9 @@ test("STOREFRONT_DB_FALLBACK=off: an unbaked page and the sitemap never reach th
   const env = { DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:1/none", STOREFRONT_DB_FALLBACK: "off" } as never;
   assert.equal(dbFallbackAllowed(env), false);
   assert.equal(await livePage(env, "not-baked-anywhere"), null);
-  // What this build baked: nothing for an application build, every published product for the publish build CI runs
-  // this test after. With the fallback off the sitemap is exactly that set, so it must not depend on the catalog being empty.
-  const site = await import("../generated/site");
-  const baked = Object.keys(JSON.parse(site.PRODUCTS ?? "{}") as object);
-  assert.deepEqual((await liveSlugs(env)).sort(), baked.sort());
+  // Exactly the pages the build baked, nothing from the database. What is baked depends on the build (a publish build bakes real pages,
+  // a plain build bakes none), so the expectation is read from the same generated file instead of assuming it is empty.
+  const { PRODUCTS } = await import("../generated/site");
+  assert.deepEqual((await liveSlugs(env)).sort(), Object.keys(JSON.parse(PRODUCTS ?? "{}") as object).sort());
   assert.equal(dbFallbackAllowed({} as never), true, "unset keeps the safety net for a build that baked nothing");
 });
