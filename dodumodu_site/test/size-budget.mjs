@@ -267,7 +267,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
-const EXPECTED_CUSTOMER = { js: "site.66965d1c.min.js", css: "site.1b1010da.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.488b9724.min.js", css: "site.8d186c18.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

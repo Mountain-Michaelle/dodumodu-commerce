@@ -123,6 +123,17 @@ test('no duplicate ids and every aria-labelledby points at a real id', () => {
   }
 })
 
+test('the sticky marker sits right after the intro, whatever happens to Benefits', () => {
+  const afterIntro = (html) => /<div class="product-layout[^"]*">[\s\S]*?<\/div>\s*<div class="stick-sentinel" data-stick-sentinel/.test(html)
+  for (const sf of [undefined, { sections: { benefits: { enabled: false } } }, { sections: { benefits: { order: 500 }, faq: { order: 5 } } }, { sections: { gallery: { enabled: false } } }]) {
+    const html = render(sf)
+    assert.equal((html.match(/data-stick-sentinel/g) || []).length, 1)
+    assert.ok(afterIntro(html), JSON.stringify(sf))
+  }
+  const noIntro = render({ sections: { gallery: { enabled: false }, summary: { enabled: false } } })
+  assert.equal((noIntro.match(/data-stick-sentinel/g) || []).length, 1)
+})
+
 test('checkout fields, names, Turnstile and submit behaviour hooks are unchanged; only labels move', () => {
   const field = (html) => [...html.matchAll(/<(input|select|textarea|button)\b[^>]*>/g)].map((m) => m[0].replace(/>[^<]*$/, '')).join('\n')
   const before = render()
