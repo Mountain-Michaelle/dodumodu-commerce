@@ -35,7 +35,7 @@ permissions:
 
 env:
   OLD_PROJECT: odd-voice-95134833          # production, Neon aws-us-east-2 (Ohio)
-  NEW_PROJECT: wild-king-26203390          # dodumodu-production-frankfurt, Neon aws-eu-central-1
+  NEW_PROJECT: holy-salad-41912446          # "Dodumo", Neon aws-eu-central-1 (Frankfurt)
   NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
