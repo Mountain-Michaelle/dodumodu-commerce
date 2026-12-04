@@ -57,9 +57,21 @@ export function patchLeaves(value: unknown, path: string[] = []): PatchLeaf[] {
   return path.length ? [{ path, value }] : [];
 }
 
+// jsonb_set only creates the LAST key of a path: when a parent object is missing it silently returns the
+// value unchanged, so a first partial save on a row still holding the default {} would be dropped without
+// any error. Every parent on the way to a leaf is therefore ensured first, shallowest first. The ensure
+// steps read the ORIGINAL column (never the growing expression), which keeps the SQL linear in the patch.
 function jsonbMerge(column: SQL, patch: unknown): SQL {
-  return patchLeaves(patch).reduce<SQL>((expression, { path, value }) => {
-    const pathSql = sql.join(path.map((part) => sql`${part}`), sql`, `);
-    return sql`jsonb_set(${expression}, ARRAY[${pathSql}]::text[], ${JSON.stringify(value)}::jsonb, true)`;
-  }, column);
+  const leaves = patchLeaves(patch);
+  const parents = new Map<string, string[]>();
+  for (const { path } of leaves) {
+    for (let depth = 1; depth < path.length; depth++) parents.set(JSON.stringify(path.slice(0, depth)), path.slice(0, depth));
+  }
+  const pathOf = (path: string[]) => sql`ARRAY[${sql.join(path.map((part) => sql`${part}`), sql`, `)}]::text[]`;
+  const ensured = [...parents.values()].sort((a, b) => a.length - b.length).reduce<SQL>((expression, path) => (
+    sql`jsonb_set(${expression}, ${pathOf(path)}, CASE WHEN jsonb_typeof(${column} #> ${pathOf(path)}) = 'object' THEN ${column} #> ${pathOf(path)} ELSE '{}'::jsonb END, true)`
+  ), column);
+  return leaves.reduce<SQL>((expression, { path, value }) => (
+    sql`jsonb_set(${expression}, ${pathOf(path)}, ${JSON.stringify(value)}::jsonb, true)`
+  ), ensured);
 }

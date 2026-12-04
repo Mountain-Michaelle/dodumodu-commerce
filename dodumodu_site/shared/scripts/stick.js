@@ -1,5 +1,5 @@
 /* stick.js: the site header [data-stick] IS the sticky bar — toggles .is-on (position:fixed
-   pin, see sticky.css) [data-stick-show-px] before #benefits and off [data-stick-hide-px]
+   pin, see sticky.css) [data-stick-show-px] before the intro-end marker ([data-stick-sentinel], else #benefits) and off [data-stick-hide-px]
    before #order-form. Single header in the markup; nothing is cloned. */
 (function(){
   try{
@@ -10,7 +10,7 @@
   if(p<0||p>400)p=50;
   var S=+b.getAttribute('data-stick-show')||100;
   if(S<0||S>400)S=100;
-  var a=document.getElementById('benefits'),shown=false,q=false,ok=false,hh=-1;
+  var a=document.querySelector('[data-stick-sentinel]')||document.getElementById('benefits'),shown=false,q=false,ok=false,hh=-1;
   /* ONE path: scroll, resize, load, pageshow and the observers all call t(), which books at most one read() per frame. */
   function read(){
     try{q=false;var r,near,hidden;

@@ -474,7 +474,7 @@ export const productPages = pgTable("product_pages", {
   deliveryBadge: text("delivery_badge").notNull().default(""),
   ctaText: text("cta_text").notNull().default("Place your order now"),
   heroAlt: text("hero_alt").notNull().default(""),
-  // Partial storefront configuration (migration 0045); {} preserves today's page
+  // Partial storefront configuration (migration 0046); {} preserves today's page
   // through the defaults in dodumodu_site/shared/scripts/storefrontSections.js.
   storefront: jsonb("storefront").notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
