@@ -200,4 +200,6 @@ export type Env = {
   // bindings — real R2/KV on the Worker, local shims under Node
   MEDIA_BUCKET: R2Bucket;
   RATE_LIMIT_KV: KVNamespace;
+  /** Cloudflare's free version_metadata binding: which deployed code version is running. Absent under Node and in tests. */
+  CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };

@@ -22,9 +22,23 @@
 
 ## Frankfurt move (2026-12-04)
 Measured (hosting-benchmark run, 16 combinations, 0% errors): a Worker beside its database costs about 7-9 ms per query; across the Atlantic about 90 ms. Production was in Neon us-east-2 (Ohio), about 9,240 km from Lagos; Frankfurt is about 4,850 km, London about 5,010 km (great-circle).
-- Database: Neon project `dodumodu-production-frankfurt` (aws-eu-central-1, Postgres 18). Moved with `.github/workflows/move-db-to-frankfurt.yml` (rehearsal first, then cutover with a typed confirmation).
+- Database: Neon project `Dodumo` (holy-salad-41912446, aws-eu-central-1, Postgres 18). Moved with `.github/workflows/move-db-to-frankfurt.yml` (rehearsal first, then cutover with a typed confirmation).
 - Worker: `[placement] region = "aws:eu-central-1"` (explicit; never combined with Smart Placement). Needs wrangler 4 (3.x rejects `region`), hence the wrangler and `@cloudflare/workers-types` upgrade.
 - Order of operations matters: database cutover first, THEN deploy the placement. A Frankfurt Worker on the Ohio database is slower than before.
 - Known trade-off: the whole Worker is pinned, so page views also route through Frankfurt. Splitting them needs a custom domain (static pages at the edge, database routes pinned).
 - Not measured: Lagos-to-Frankfurt vs Lagos-to-London from a Nigerian network. Frankfurt was chosen on distance; routing can differ.
 - Ohio stays as a frozen read-only backup after cutover. Delete it only after you are satisfied (Neon keeps deleted projects recoverable for 7 days).
+
+## Automatic rebuild on every new codebase build ("system:internal")
+
+A new Worker deploy ships new storefront code, but the pages baked into the Worker are still the old ones. The existing
+`*/5` cron now also runs `internalRebuildTick` (`dodumodu_backend/src/services/internalRebuildService.ts`):
+
+- It reads the free `version_metadata` binding (`CF_VERSION_METADATA`) and compares the version id with
+  `storefront_internal_rebuilds` (Postgres, migration 0047). No KV writes, so the free KV quota is not touched.
+- New, untagged version: ONE build is queued through `publishService.startBuild` with `triggeredBy = "system:internal"`.
+  The workflow renders every published page in one run, so one build covers all products.
+- Progress and errors use the existing `site_builds` / `deploy_events`, so they show on each product's admin build status.
+- The pipeline deploys with `--tag "$BUILD_ID"`; a `build_*` tagged version is recorded as `baked` and never rebuilt (no loop).
+- A failed build is retried up to 3 times, 10 minutes apart, then stays failed in admin.
+- Run `npm run db:migrate` (0047) before deploying; until then the tick logs an error and does nothing.
