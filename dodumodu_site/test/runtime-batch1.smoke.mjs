@@ -82,8 +82,9 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
     },
   });
   const bar = doc.querySelector("[data-stick]");
-  const benefits = doc.getElementById("benefits");
-  assert.ok(bar && benefits, "the page has the sticky header and the benefits anchor");
+  const benefits = doc.querySelector("[data-stick-sentinel]");
+  assert.ok(bar && benefits, "the page has the sticky header and the intro-end sentinel it anchors to");
+  assert.ok(doc.getElementById("benefits"), "the benefits section is still present on this page");
   assert.equal(bar.getAttribute("data-stick-ready"), "1", "stick.js took the bar");
   assert.equal(doc.querySelectorAll("[data-stick]").length, 1, "one header in the markup, nothing cloned");
 
@@ -105,12 +106,12 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.equal(reads, 0, "no layout read happens inside an event handler");
   runFrames();
   assert.equal(reads, 1, "one read of the anchor for the whole burst");
-  assert.equal(bar.classList.contains("is-on"), false, "far from #benefits: the bar is not pinned");
+  assert.equal(bar.classList.contains("is-on"), false, "far from the sentinel: the bar is not pinned");
 
   // Crossing the threshold pins it; height is measured and written once, however many frames follow.
   benefitsTop = 50; writes = 0;
   window.dispatchEvent(new window.Event("scroll")); runFrames(); runFrames();
-  assert.equal(bar.classList.contains("is-on"), true, "within 100px of #benefits: pinned");
+  assert.equal(bar.classList.contains("is-on"), true, "within 100px of the sentinel: pinned");
   assert.ok(doc.body.classList.contains("stick-on"));
   assert.equal(style.getPropertyValue("--stick-h"), "70px");
   for (let i = 0; i < 30; i++) { window.dispatchEvent(new window.Event("scroll")); runFrames(); }
