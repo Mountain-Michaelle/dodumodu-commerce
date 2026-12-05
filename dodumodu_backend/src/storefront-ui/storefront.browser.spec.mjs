@@ -277,22 +277,19 @@ test("Pay Now: an early tap submits immediately without waiting for a still-runn
   await ctx.close();
 });
 
-test("Pay on Delivery: an early tap still holds for the check (bounded), says so, then sends the order WITH the token", async () => {
+test("Pay on Delivery: an early tap never waits for the check: the order is sent at once, without a token", async () => {
   const { ctx, page, log } = await open({ cfDelay: 4000, path: "/serum-two-cod" });
   await fillForm(page);
   await page.selectOption("[name=state]", "Lagos"); // Pay on delivery is offered only in COD states
   await page.check('[name="paymentMethod"][value="cod"]');
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForFunction(() => document.querySelector(".form-status")?.textContent === "Securing your details...", null, { timeout: 3000 });
-  assert.equal(log.posts.length, 0, "nothing is sent while the check is still running");
-  assert.equal(await page.locator("button[type=submit]").isDisabled(), false, "the human check never disables Place order while it is waited for");
-  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await page.waitForURL("**/thank-you.html", { timeout: 3000 });
   const took = Date.now() - t0;
-  assert.ok(took > 2500 && took < 9500, `released by the token, not the 10 s bound (${took} ms)`);
+  assert.ok(took < 2500, `COD was not blocked on Turnstile (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
   assert.equal(log.posts[0].paymentMethod, "cod");
-  assert.match(log.posts[0].turnstileToken, /^tok-/, "carrying the token");
+  assert.equal(log.posts[0].turnstileToken, "", "a token that is not ready is not awaited");
   assert.equal(log.orders.size, 1);
   await ctx.close();
 });
