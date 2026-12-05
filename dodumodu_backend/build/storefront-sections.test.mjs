@@ -167,3 +167,10 @@ test('bottom order button: on by default, text and visibility come from the admi
   assert.ok(dock(render({ dock: { text: '   ' } })).includes('>Place your order now</a>'), 'blank text falls back')
   assert.ok(!render().match(/\{\{[A-Z_]+\}\}/), 'no placeholder leaks')
 })
+
+test('WhatsApp field: label reads "WhatsApp number (if different)" with no "(optional)" tag; an admin override still wins', () => {
+  const label = (html) => (html.match(/<label for="whatsapp">([\s\S]*?)<\/label>/) || [, ''])[1]
+  assert.equal(label(render()), 'WhatsApp number (if different)')
+  assert.ok(!label(render()).includes('optional'), 'no optional tag')
+  assert.equal(label(render({ order: { labels: { whatsapp: 'Another WhatsApp number' } } })), 'Another WhatsApp number')
+})

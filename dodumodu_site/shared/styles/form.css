@@ -274,7 +274,7 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 }
 
 /* Payment explainer, delivery note and order review (checkout UX). Text only. */
-.optional-tag,.radio-copy small,.order-review-list dt{color:var(--color-text-muted)}
+.optional-tag,.radio-copy small{color:var(--color-text-muted)}
 .optional-tag{font-weight:400}
 /* Both payment options carry two lines of copy: top-align the radio with the first line. A plain scope, not :has(.radio-copy), so
    a browser that predates :has() (Chrome < 105) lays them out the same way. */
@@ -289,9 +289,13 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 .order-review{display:grid;grid-template-rows:0fr;margin-top:-7px;opacity:0;visibility:hidden;transition:.4s cubic-bezier(.22,1,.36,1)}
 .order-review[data-open]{grid-template-rows:1fr;margin-top:0;opacity:1;visibility:visible}
 .order-review-clip{min-height:0;overflow:hidden}
-.order-review-box{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg)}
-.order-review h3{margin:0 0 var(--space-2);font-size:.95rem}
-.order-review-list{display:grid;grid-template-columns:auto 1fr;gap:4px var(--space-4);margin:0;font-size:.85rem}
-.order-review-list dd{margin:0;text-align:right;overflow-wrap:anywhere}
-.order-review-list .review-discount{color:var(--color-success)}
-@media (prefers-reduced-motion:reduce){.order-review{transition:none}}
+.order-review-box{overflow:hidden;border:1px solid #b7dcbf;border-radius:var(--radius-md);background:#eef8f0;box-shadow:0 2px 10px rgba(8,77,2,.1)}
+.order-review h3{margin:0 0 var(--space-3);padding:10px var(--space-4);background:#084d02;color:#fff;font-size:.95rem;letter-spacing:.02em}
+.order-review-list{display:grid;grid-template-columns:auto 1fr;gap:6px var(--space-4);margin:0;padding:0 var(--space-4) var(--space-3);font-size:.88rem}
+.order-review-list dt{color:#3f5f45}
+.order-review-list dd{margin:0;color:#12301a;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.order-review-list .review-discount{color:#1b6b3a}
+/* one soft flash when the card opens, so the eye lands on it as the customer scrolls down to it */
+.order-review[data-open] .order-review-box{animation:review-flash 1.3s ease-out 1}
+@keyframes review-flash{0%{background:#cdeed4;border-color:#2f7d4f}100%{background:#eef8f0;border-color:#b7dcbf}}
+@media (prefers-reduced-motion:reduce){.order-review{transition:none}.order-review[data-open] .order-review-box{animation:none}}

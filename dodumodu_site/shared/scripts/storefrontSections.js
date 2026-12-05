@@ -54,7 +54,7 @@ export const DEFAULT_STOREFRONT = {
     submitNote: 'Choosing Pay on delivery? You pay only after you open and check your package.',
     labels: {
       package: 'Choose a package', quantity: 'Choose quantity',
-      customerName: 'Full name', phone: 'Phone number', whatsapp: 'WhatsApp number',
+      customerName: 'Full name', phone: 'Phone number', whatsapp: 'WhatsApp number (if different)',
       address: 'Delivery address', state: 'State', deliveryDate: 'Delivery Day',
       paymentMethod: 'Payment method', questionNotes: 'Anything we should know? (optional)',
       submit: 'Place order',
