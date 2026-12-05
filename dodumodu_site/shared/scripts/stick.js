@@ -10,7 +10,7 @@
   if(p<0||p>400)p=50;
   var S=+b.getAttribute('data-stick-show')||100;
   if(S<0||S>400)S=100;
-  var a=document.querySelector('[data-stick-sentinel]')||document.getElementById('benefits'),shown=false,q=false,ok=false,hh=-1;
+  var a=document.querySelector('[data-stick-sentinel]')||document.getElementById('benefits'),shown=false,q=false,ok=false,hh=-1,dk=false,done=false;
   /* ONE path: scroll, resize, load, pageshow and the observers all call t(), which books at most one read() per frame. */
   function read(){
     try{q=false;var r,near,hidden;
@@ -21,6 +21,8 @@
     /* The bar's height is measured once per pin (and again after a resize), never per frame, and only written when it changed. */
     if(!n)ok=false;
     else if(!ok){var h=b.offsetHeight;if(h!==hh){hh=h;document.documentElement.style.setProperty('--stick-h',h+'px');}ok=shown;}
+    /* the phone-only bottom button rides the same state, but also rests once the order form has scrolled past */
+    dk=H?H.getBoundingClientRect().bottom<=0:false;if(dk!==done){done=dk;document.body.classList.toggle('dock-off',dk);}
     if(n!==shown){shown=n;b.classList.toggle('is-on',n);document.body.classList.toggle('stick-on',n);if(n)t();}
     }catch(e){}
   }

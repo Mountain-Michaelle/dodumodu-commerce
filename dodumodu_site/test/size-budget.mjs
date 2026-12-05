@@ -35,7 +35,8 @@ const BUDGETS = {
   // 6.0 (was 5.9): the modal's backdrop, page lock and round close button (~0.04 KB gzipped)
   // 6.35 (was 6.2): admin-managed CTA alignment and translucent panel, footer copy wrapping, one-column intro (~0.1 KB gzipped).
   // 6.45 (was 6.35): plus the order review's smooth grow-down animation (~0.1 KB gzipped).
-  css: 6.45 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
+  // 6.65 (was 6.45): the phone-only bottom order button (~0.16 KB gzipped): fixed pill, slide-in, safe-area padding, reduced-motion rule.
+  css: 6.65 * 1024,     // 5.3 (was 5.1): picture-card + screenshot testimonial layout (~0.15 KB); the whole stylesheet (includes brand-motion.css keyframes)
   // 9.5 (was 9.0: the bot check restarts itself after an error or a stall, keeps its box visible when a tap failed, and finishes a recorded order by itself when the check returns late; was 8.9: connection warm-up and a safety-net start for the bot check; was 8.7: the order is never blocked by the bot check - sent with or without a token, finished later when it arrives; was 8.4; +error codes so a refusal is never a mystery; before that 7.8): the bot check now renders explicitly, refreshes expired/spent tokens, retries a dropped script load
   // and recovers from a refused token by itself (+0.6 KB gzipped). That is what stops orders failing on slow phones.
   // 10.0 (was 9.5): the bundle is now built for es2015 (Android 5-era WebViews, Chrome 49+; was es2019 = Chrome 73+), which turns async/await
@@ -267,7 +268,8 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Packages: the order form's package radios, the quantity stepper under them and one price card (the old quantity
 // price box is gone), so both customer bundles moved on purpose.
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
-const EXPECTED_CUSTOMER = { js: "site.488b9724.min.js", css: "site.8d186c18.min.css" };
+// Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
+const EXPECTED_CUSTOMER = { js: "site.26e96499.min.js", css: "site.e31fcd70.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
