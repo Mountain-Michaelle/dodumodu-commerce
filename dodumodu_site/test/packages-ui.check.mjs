@@ -133,7 +133,16 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
     } else {
       assert.equal(price.querySelector("s"), null, `${pkg.id}: NO crossed-out price when quantity 1 has no discount`);
       assert.equal(price.textContent, naira(pkg.price));
-      assert.equal(optionOf(doc, pkg.id).querySelector(".package-badge"), null, `${pkg.id}: and no badge`);
+      // No discount at quantity 1: the card shows the NEXT one it unlocks (the nearest higher tier that takes something off), or nothing.
+      const next = pkg.discountTiers.filter((t) => t.minQuantity > 1 && t.discountBps > 0 && Math.floor((pkg.price * t.discountBps + 5000) / 10000) > 0)
+        .sort((a, b) => a.minQuantity - b.minQuantity)[0];
+      const badge = optionOf(doc, pkg.id).querySelector(".package-badge");
+      if (next) {
+        assert.ok(badge && badge.classList.contains("package-badge--next"), `${pkg.id}: the unlockable discount is visible by default`);
+        assert.equal(badge.textContent, `Buy ${next.minQuantity}, save ${pct(next.discountBps)}%`, `${pkg.id}: exactly what it earns, and where`);
+      } else {
+        assert.equal(badge, null, `${pkg.id}: no discount to unlock, so no badge`);
+      }
     }
   }
   for (const pkg of PACKAGES) {
