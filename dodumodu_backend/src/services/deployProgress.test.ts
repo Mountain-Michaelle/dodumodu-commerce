@@ -83,3 +83,8 @@ test("a queued build is still waiting inside the first 5 minutes", async () => {
   const s = stub(build({ status: "queued", currentStep: null, lastEventAt: new Date(Date.now() - 60_000) }), []);
   try { assert.equal((await deployProgress({} as never, PUBLISH)).state, "running"); } finally { s.restore(); }
 });
+
+test("the progress carries who triggered the build, so admin can mark an automatic rebuild as internally triggered", async () => {
+  const s = stub(build({ triggeredBy: "system:internal" }));
+  try { assert.equal((await deployProgress({} as never, PUBLISH)).triggeredBy, "system:internal"); } finally { s.restore(); }
+});
