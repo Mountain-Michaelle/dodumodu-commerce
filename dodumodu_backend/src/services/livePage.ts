@@ -16,7 +16,7 @@ import { deliveryService } from "./deliveryService";
  *
  * The rendered page is kept in memory per isolate for a short time; `fresh` bypasses it (status checks).
  */
-export type LivePage = { html: string; etag: string; publishRef: string | null; source: "baked" | "database" };
+export type LivePage = { html: string; etag: string; publishRef: string | null; source: "baked" | "database"; botCheckEnabled: boolean };
 
 const TTL_MS = 30_000;
 const cache = new Map<string, { page: LivePage; expires: number }>();
@@ -34,14 +34,26 @@ async function etagOf(html: string): Promise<string> {
   return `"${[...new Uint8Array(digest)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
 }
 
-function baked(slug: string): { html: string; etag: string; publishRef?: string } | null {
-  const products = JSON.parse(site.PRODUCTS ?? "{}") as Record<string, { html: string; etag: string; publishRef?: string }>;
-  return products[slug] ?? null;
+type Baked = { html: string; etag: string; publishRef?: string; botCheckEnabled?: boolean };
+// The baked map is parsed ONCE per Worker instance. It used to be re-parsed (every page's HTML) on every single request.
+let bakedMap: Record<string, Baked> | null = null;
+function baked(slug: string): Baked | null {
+  bakedMap ??= JSON.parse(site.PRODUCTS ?? "{}") as Record<string, Baked>;
+  return bakedMap[slug] ?? null;
 }
+
+/**
+ * The database fallback (rendering a page from its saved snapshot) exists only for a slug this build did NOT bake, and
+ * STOREFRONT_DB_FALLBACK="off" removes it completely: then no page view, home page or sitemap ever reads the database.
+ * A page that IS baked never reaches it either way.
+ */
+export const dbFallbackAllowed = (env: Pick<Env, "STOREFRONT_DB_FALLBACK">): boolean => String(env.STOREFRONT_DB_FALLBACK ?? "").trim().toLowerCase() !== "off";
 
 export async function livePage(env: Env, slug: string, opts: { fresh?: boolean } = {}): Promise<LivePage | null> {
   const b = baked(slug);
-  if (b) return { html: b.html, etag: b.etag, publishRef: b.publishRef ?? null, source: "baked" };
+  if (b) return { html: b.html, etag: b.etag, publishRef: b.publishRef ?? null, source: "baked", botCheckEnabled: b.botCheckEnabled !== false };
+
+  if (!dbFallbackAllowed(env)) return null; // switched off: an unbaked slug is simply not served, and nothing here touches the database
 
   const hit = cache.get(slug);
   if (!opts.fresh && hit && hit.expires > Date.now()) return hit.page;
@@ -60,7 +72,7 @@ export async function livePage(env: Env, slug: string, opts: { fresh?: boolean }
     deliveryBase: p.deliveryBase, imageMode: p.imageMode, sprite: p.sprite, runtimeConfig: p.runtimeConfig,
     inlineScripts: p.inlineScripts, turnstileSiteKey: p.turnstileSiteKey, maxOrderQuantity: p.maxOrderQuantity,
   });
-  const page: LivePage = { html, etag: await etagOf(html), publishRef: row.publishRef, source: "database" };
+  const page: LivePage = { html, etag: await etagOf(html), publishRef: row.publishRef, source: "database", botCheckEnabled: (row.payload as { botCheckEnabled?: boolean }).botCheckEnabled !== false };
   cache.set(slug, { page, expires: Date.now() + TTL_MS });
   return page;
 }
@@ -69,7 +81,7 @@ export async function livePage(env: Env, slug: string, opts: { fresh?: boolean }
 export async function liveSlugs(env: Env): Promise<string[]> {
   const slugs = new Set(Object.keys(JSON.parse(site.PRODUCTS ?? "{}") as object));
   try {
-    if (env.DATABASE_URL) for (const s of await publishesRepo.liveSlugs(createDb(env.DATABASE_URL))) slugs.add(s);
+    if (env.DATABASE_URL && dbFallbackAllowed(env)) for (const s of await publishesRepo.liveSlugs(createDb(env.DATABASE_URL))) slugs.add(s);
   } catch { /* baked pages alone are still a correct sitemap */ }
   return [...slugs];
 }

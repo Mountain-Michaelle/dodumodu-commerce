@@ -16,7 +16,7 @@
 //     exist) so the keyboard and typing never wait on it. The challenge is EXECUTED when the whole form is valid, again only at a pause in typing.
 //     Staging is a deliberate, unmeasured bet: it moves the network part (frame + challenge page) into the time the customer
 //     spends filling the form, so the CPU-heavy solve starts when they finish. Rendering an iframe is not free on a low-memory
-//     phone; the trace below (window.__tsLog, open the page with #tsdebug) separates script load, render, execute and token
+//     phone; the trace below (private, sent only with error reports) separates script load, render, execute and token
 //     times so the bet can be checked on real devices instead of assumed.
 //  4. The token is stored in the form, and the widget (a whole cross-origin iframe) is REMOVED right after the callback returns,
 //     so token delivery and cleanup never race. A token stays reusable for TOKEN_FRESH_MS and works once: after the server has
@@ -113,21 +113,19 @@ const inputEl = () => document.querySelector('input[name="turnstileToken"]');
 const turnstileConfigured = () => { const h = hostEl(); return Boolean(h && h.dataset.sitekey); };
 
 /**
- * Timing trail (window.__tsLog), ONLY when the page was opened with #tsdebug: for everyone else this returns at once and keeps
- * nothing. Bounded to 60 rows of [ms since load, event, short detail]. Never given a name, address, phone, token or payload:
- * the only details passed are error codes, counters and states. Open with #tsdebug to see it printed under the form.
+ * Recent check events, kept in a private bounded list (40 rows of [ms since load, event, short detail]) and attached to error
+ * reports so a failure on a real phone can be understood. It is NOT on the page, NOT on window and NOT in the console: nobody
+ * can read it from the browser. Never given a name, address, phone, token or payload: only error codes, counters and states.
  */
+const trail = [];
 export function trace(event, detail) {
   try {
-    if (location.hash.indexOf("tsdebug") < 0) return;
-    const log = window.__tsLog || (window.__tsLog = []);
-    log.push([Math.round(performance.now() - T0), event, detail === undefined ? "" : String(detail).slice(0, 40)]);
-    if (log.length > 60) log.shift();
-    let pre = document.getElementById("ts-debug");
-    if (!pre) { pre = document.createElement("pre"); pre.id = "ts-debug"; pre.style.cssText = "font:11px monospace;white-space:pre-wrap;color:#555"; hostEl().parentNode.appendChild(pre); }
-    pre.textContent = log.map((r) => r.join(" ")).join("\n");
+    trail.push(`${Math.round(performance.now() - T0)} ${event}${detail === undefined ? "" : " " + String(detail).slice(0, 40)}`);
+    if (trail.length > 40) trail.shift();
   } catch { /* diagnostics must never break the check */ }
 }
+/** The last few events as one short string, for an error report. */
+export const traceTail = () => trail.slice(-8).join("; ");
 
 function formValid() {
   if (!isReady) return true;

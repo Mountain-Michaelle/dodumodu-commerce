@@ -99,6 +99,8 @@ export type Env = {
    * would confirm nothing about what is being served.
    */
   SITE_URL: string;
+  /** "off" = never render a page from the database: only pages baked into the build are served (no database read on any page view). Unset = unbaked slugs fall back to their saved snapshot. */
+  STOREFRONT_DB_FALLBACK?: string;
   MAX_ORDER_QUANTITY: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
@@ -198,4 +200,6 @@ export type Env = {
   // bindings — real R2/KV on the Worker, local shims under Node
   MEDIA_BUCKET: R2Bucket;
   RATE_LIMIT_KV: KVNamespace;
+  /** Cloudflare's free version_metadata binding: which deployed code version is running. Absent under Node and in tests. */
+  CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };

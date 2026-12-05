@@ -1,0 +1,117 @@
+name: move-db-to-frankfurt
+
+# Moves the production database from Neon us-east-2 (Ohio) to the Frankfurt project, with proof and an automatic way back.
+# Manual only. Two modes:
+#   rehearsal  Copies everything into the Frankfurt project and compares every table (row count + content checksum).
+#              Production is only READ (nothing frozen, nothing switched). Safe to run any time, as often as you like.
+#   cutover    1. freezes production writes (database-level read-only: a customer who orders in these ~2 minutes sees the normal
+#                 "could not send, retry" message and nothing is half-written),
+#              2. copies and requires OLD-before == OLD-after == NEW for every table,
+#              3. points the Worker's DATABASE_URL secret at Frankfurt,
+#              4. proves the live Worker now reads Frankfurt (and not Ohio) through its own /page-data route,
+#              5. if ANY step fails: restores the old Worker secret and unfreezes Ohio.
+#              On success Ohio stays frozen as a read-only backup, so nothing can ever diverge into it.
+# Secrets used (all already set): NEON_API_KEY, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, WORKER_URL.
+# Not changed by this workflow: wrangler.toml, placement, code. Deploy the placement change AFTER the cutover has succeeded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "rehearsal (read-only on production) or cutover (freezes production briefly, then switches)"
+        type: choice
+        options: [rehearsal, cutover]
+        default: rehearsal
+      confirm:
+        description: "For cutover only: type SWITCH TO FRANKFURT"
+        default: ""
+
+concurrency:
+  group: move-db
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  OLD_PROJECT: odd-voice-95134833          # production, Neon aws-us-east-2 (Ohio)
+  NEW_PROJECT: holy-salad-41912446          # "Dodumo", Neon aws-eu-central-1 (Frankfurt)
+  NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check inputs
+        run: |
+          if [ "${{ inputs.mode }}" = "cutover" ] && [ "${{ inputs.confirm }}" != "SWITCH TO FRANKFURT" ]; then
+            echo "::error::A cutover needs the confirmation text SWITCH TO FRANKFURT"; exit 1; fi
+          for v in NEON_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!v}" ] || { echo "::error::missing secret $v"; exit 1; }; done
+
+      - name: Install the Postgres 18 client (production runs Postgres 18; an older pg_dump refuses it)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+
+      - name: Get the two connection strings from Neon (direct, not pooled; masked)
+        run: |
+          get() { curl -fsS -H "Authorization: Bearer $NEON_API_KEY" "https://console.neon.tech/api/v2/projects/$1/connection_uri?database_name=neondb&role_name=neondb_owner&pooled=false" | jq -r .uri; }
+          OLD=$(get "$OLD_PROJECT"); NEW=$(get "$NEW_PROJECT")
+          [ -n "$OLD" ] && [ -n "$NEW" ] || { echo "::error::could not read a connection string from Neon"; exit 1; }
+          echo "::add-mask::$OLD"; echo "::add-mask::$NEW"
+          echo "OLD_URL=$OLD" >> "$GITHUB_ENV"; echo "NEW_URL=$NEW" >> "$GITHUB_ENV"
+          case "$OLD" in *us-east-2*) ;; *) echo "::error::OLD does not look like the Ohio database"; exit 1;; esac
+          case "$NEW" in *eu-central-1*) ;; *) echo "::error::NEW does not look like the Frankfurt database"; exit 1;; esac
+
+      - name: Refuse to overwrite Frankfurt once it is live
+        run: |
+          if [ "$(psql "$NEW_URL" -X -At -c "SELECT to_regclass('public.__live_marker') IS NOT NULL")" = t ]; then
+            echo "::error::Frankfurt is already live (marker present). Copying again would overwrite real orders. Nothing was changed."; exit 1; fi
+
+      - name: Rehearsal (production only read)
+        if: ${{ inputs.mode == 'rehearsal' }}
+        working-directory: dodumodu_backend
+        run: scripts/db-region-move.sh rehearsal | tee /tmp/rehearsal.txt
+
+      - name: Cutover
+        if: ${{ inputs.mode == 'cutover' }}
+        working-directory: dodumodu_backend
+        run: |
+          set -euo pipefail
+          OLD_PRE=$(psql "$OLD_URL" -X -At -c "SELECT sum(xact_commit) FROM pg_stat_database WHERE datname=current_database()")
+          rollback() { echo "::warning::rolling back"; printf '%s' "$OLD_URL" | npx wrangler@4 secret put DATABASE_URL || echo "::error::COULD NOT RESTORE THE WORKER SECRET - set DATABASE_URL to the Ohio URL by hand"; scripts/db-region-move.sh unfreeze || true; }
+          # 1-2: freeze, copy, prove identical (aborts and unfreezes by itself if the proof fails)
+          scripts/db-region-move.sh cutover
+          # 3: switch the Worker
+          trap rollback ERR
+          printf '%s' "$NEW_URL" | npx wrangler@4 secret put DATABASE_URL
+          sleep 25   # let every running copy of the Worker pick up the new secret
+          # 4: prove the live Worker reads Frankfurt
+          SLUG=$(psql "$NEW_URL" -X -At -c "SELECT slug FROM products ORDER BY id LIMIT 1")
+          N0=$(psql "$NEW_URL" -X -At -c "SELECT sum(xact_commit) FROM pg_stat_database WHERE datname=current_database()")
+          O0=$(psql "$OLD_URL" -X -At -c "SELECT sum(xact_commit) FROM pg_stat_database WHERE datname=current_database()")
+          for i in 1 2 3 4 5 6; do curl -fsS -o /dev/null "${{ secrets.WORKER_URL }}/page-data/$SLUG" ; sleep 1; done
+          N1=$(psql "$NEW_URL" -X -At -c "SELECT sum(xact_commit) FROM pg_stat_database WHERE datname=current_database()")
+          O1=$(psql "$OLD_URL" -X -At -c "SELECT sum(xact_commit) FROM pg_stat_database WHERE datname=current_database()")
+          echo "Frankfurt transactions: $N0 -> $N1 | Ohio transactions: $O0 -> $O1 (our own checks on Ohio add 1-2)"
+          [ "$((N1 - N0))" -ge 6 ] || { echo "::error::the Worker did not read Frankfurt"; false; }
+          [ "$((O1 - O0))" -le 5 ] || { echo "::error::the Worker is still reading Ohio"; false; }
+          trap - ERR
+          psql "$NEW_URL" -X -q -c "CREATE TABLE public.__live_marker (switched_at timestamptz NOT NULL DEFAULT now()); INSERT INTO public.__live_marker DEFAULT VALUES"
+          echo "SWITCHED. The Worker now uses Frankfurt. Ohio is frozen read-only as a backup."
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## move-db-to-frankfurt (${{ inputs.mode }}) — ${{ job.status }}"; echo; [ -f /tmp/rehearsal.txt ] && { echo '```'; cat /tmp/rehearsal.txt; echo '```'; } || true; } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -227,7 +227,19 @@ const wantSnapshots = process.argv.includes('--snapshots')
 let snapshots = []
 let bootstrap = null
 if (!wantSnapshots) {
-  bootstrap = 'this is the application build, which does not publish products'
+  // An application build (a Cloudflare git deploy) used to bake NOTHING, which is why a live page then had to be rendered from the
+  // database on request. When this build has WORKER_URL and DEPLOY_TRIGGER_SECRET it now bakes the published pages itself, so
+  // the store is fully static whichever way it was deployed. Best effort: without them, or if the Worker cannot be reached, it
+  // still builds (an unreachable Worker must not stop a code deploy) and says so loudly.
+  if (workerUrl && ciSecret) {
+    try {
+      snapshots = (await ci('/snapshots')).snapshots
+    } catch (err) {
+      bootstrap = `the published pages could not be fetched for baking (${String(err?.message ?? err).slice(0, 160)})`
+    }
+  } else {
+    bootstrap = 'this is the application build and it has no WORKER_URL / DEPLOY_TRIGGER_SECRET, so it cannot bake the published pages'
+  }
 } else {
   if (!workerUrl || !ciSecret) {
     throw new Error('the publish build needs WORKER_URL and DEPLOY_TRIGGER_SECRET (GitHub Actions secrets) to fetch the published snapshots from the Worker')
@@ -236,8 +248,9 @@ if (!wantSnapshots) {
 }
 if (bootstrap) {
   console.warn(
-    `\nbuild-site: ${bootstrap}. Rendering the empty catalog; no credentials are used.\n` +
-    '  Products are published only from the admin (Publish). Already-published products keep being served from their saved snapshots, so this build never removes them.\n',
+    `\nbuild-site: ${bootstrap}. Rendering the empty catalog.\n` +
+    '  Already-published products keep being served from their saved snapshots ONLY while STOREFRONT_DB_FALLBACK is not "off".\n' +
+    '  To make every build fully static, give the build WORKER_URL and DEPLOY_TRIGGER_SECRET, then set STOREFRONT_DB_FALLBACK = "off".\n',
   )
 }
 
@@ -326,6 +339,7 @@ for (const row of products) {
     publishId,
     publishRef,
     etag: etag(html),
+    botCheckEnabled: snapshot.botCheckEnabled !== false, // a snapshot older than the field keeps the check ON, as before
   }
 
   if (slug === flagshipSlug) flagshipHtml = html

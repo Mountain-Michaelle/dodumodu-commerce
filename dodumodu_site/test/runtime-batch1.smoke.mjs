@@ -22,18 +22,27 @@ async function boot({ mutate, respond } = {}) {
   let html = readFileSync(new URL("products/glow-serum/index.html", DIST), "utf8");
   const js = readFileSync(new URL(html.match(/site\.[a-f0-9]+\.min\.js/)[0], DIST), "utf8");
   html = html.replace(/<script data-role="preview">[\s\S]*?<\/script>/g, ""); // a published page does not carry them
-  const warnings = [];
+  const warnings = []; // what the page REPORTED (silently, to the server), worded like the old console line so the checks below read the same
+  const consoleOut = []; // what the page wrote to the browser console: must stay empty
   const navigations = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => {
     if (/Not implemented: navigation/.test(e.message)) navigations.push(e.message);
     else warnings.push(`jsdomError ${e.message}`);
   });
-  vc.on("warn", (m) => warnings.push(m));
-  vc.on("error", (m) => warnings.push(m));
+  vc.on("warn", (m) => consoleOut.push(m));
+  vc.on("error", (m) => consoleOut.push(m));
+  vc.on("log", (m) => consoleOut.push(m));
   const dom = new JSDOM(html, { url: "https://shop.example/products/glow-serum/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc });
   const { window } = dom;
   const posts = [];
+  window.navigator.sendBeacon = (url, blob) => { // the silent error reporter
+    const r = JSON.parse(blob.__text ?? "{}");
+    if (r.kind === "stage") warnings.push(`[storefront] ${r.critical ? "critical" : "optional"} ${r.stage}: ${r.message}`);
+    else warnings.push(`[report] ${r.kind}: ${r.message}`);
+    return true;
+  };
+  window.Blob = class { constructor(parts, o) { this.__text = parts.join(""); this.type = o && o.type; } };
   window.fetch = async (url, o) => {
     if (String(url).includes("/page-data/")) return { ok: true, json: async () => DATA };
     if (String(url).includes("/create-order") || String(url).includes("rfdgttddj_fggfghhjh")) { const body = JSON.parse(o.body); posts.push(body); (window.__orderUrls ??= []).push(String(url)); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
@@ -51,7 +60,7 @@ async function boot({ mutate, respond } = {}) {
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
-  return { window, doc: window.document, posts, warnings, navigations };
+  return { window, doc: window.document, posts, warnings, consoleOut, navigations };
 }
 
 function fill(doc) {
@@ -82,8 +91,9 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
     },
   });
   const bar = doc.querySelector("[data-stick]");
-  const benefits = doc.getElementById("benefits");
-  assert.ok(bar && benefits, "the page has the sticky header and the benefits anchor");
+  const benefits = doc.querySelector("[data-stick-sentinel]");
+  assert.ok(bar && benefits, "the page has the sticky header and the intro-end sentinel it anchors to");
+  assert.ok(doc.getElementById("benefits"), "the benefits section is still present on this page");
   assert.equal(bar.getAttribute("data-stick-ready"), "1", "stick.js took the bar");
   assert.equal(doc.querySelectorAll("[data-stick]").length, 1, "one header in the markup, nothing cloned");
 
@@ -105,12 +115,12 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.equal(reads, 0, "no layout read happens inside an event handler");
   runFrames();
   assert.equal(reads, 1, "one read of the anchor for the whole burst");
-  assert.equal(bar.classList.contains("is-on"), false, "far from #benefits: the bar is not pinned");
+  assert.equal(bar.classList.contains("is-on"), false, "far from the sentinel: the bar is not pinned");
 
   // Crossing the threshold pins it; height is measured and written once, however many frames follow.
   benefitsTop = 50; writes = 0;
   window.dispatchEvent(new window.Event("scroll")); runFrames(); runFrames();
-  assert.equal(bar.classList.contains("is-on"), true, "within 100px of #benefits: pinned");
+  assert.equal(bar.classList.contains("is-on"), true, "within 100px of the sentinel: pinned");
   assert.ok(doc.body.classList.contains("stick-on"));
   assert.equal(style.getPropertyValue("--stick-h"), "70px");
   for (let i = 0; i < 30; i++) { window.dispatchEvent(new window.Event("scroll")); runFrames(); }
@@ -137,12 +147,13 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
 /* ---------- 2. Ownership is declared only after critical init succeeded ---------- */
 {
   // Critical: the retry button the submit flow needs is missing -> init fails before any handler exists.
-  const { doc, window, warnings } = await boot({ mutate(w, d) { d.getElementById("manual-retry-button").remove(); }, respond: undefined });
+  const { doc, window, warnings, consoleOut } = await boot({ mutate(w, d) { d.getElementById("manual-retry-button").remove(); }, respond: undefined });
   const form = doc.getElementById("order-form");
   assert.notEqual(form.dataset.enhanced, "true", "a failed start must not claim the form");
   assert.ok(warnings.some((w) => /critical init/.test(w)), `the failure is reported, once, as critical (${JSON.stringify(warnings)})`);
   assert.equal(warnings.filter((w) => /critical init/.test(w)).length, 1);
   assert.ok(!warnings.join(" ").includes("Chioma"), "diagnostics carry no customer data");
+  assert.deepEqual(consoleOut, [], "a failure writes nothing to the browser console");
   // The page's guard is still in charge: no reload through the browser's own submit, and the customer is told.
   fill(doc);
   const ev = new window.Event("submit", { bubbles: true, cancelable: true });

@@ -61,15 +61,20 @@ export function arrangeSections(html, page, escapeHtml, { productName = '' } = {
   let sentinelWritten = false;
   for (const id of ordered) {
     if (id === 'gallery' || id === 'summary') {
-      if (!introWritten && introHtml.trim()) output.push(introHtml);
+      if (!introWritten && introHtml.trim()) {
+        // stick.js pins the header once this marker scrolls past: the end of the product intro, which is
+        // where Benefits starts by default. Anchoring here (not to #benefits) keeps it working when Benefits
+        // is hidden, empty or moved.
+        output.push(introHtml, SENTINEL);
+        sentinelWritten = true;
+      }
       introWritten = true;
       continue;
     }
     if (!blocks[id]?.trim()) continue;
     output.push(blocks[id]);
-    if (id === 'benefits') { output.push(SENTINEL); sentinelWritten = true; }
   }
-  // The sticky script needs a real target even when Benefits is hidden or empty.
+  // No intro block at all: fall back to the end of the first section so the sticky script still has a target.
   if (!sentinelWritten) output.splice(Math.min(1, output.length), 0, SENTINEL);
   const remainder = main.replace(/<!--[\s\S]*?-->/g, '').trim();
   let result = html.replace(mainWrapper[0], `${remainder}${output.join('\n')}`);

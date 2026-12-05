@@ -60,6 +60,8 @@ export const publishService = {
     return {
       slug: product.slug,
       publishedAt: new Date().toISOString(),
+      // Whether the order form carries the bot check. Decided HERE, at publish, so a page view never has to ask the database.
+      botCheckEnabled: product.botCheckEnabled !== false,
       product: {
         id: product.id,
         slug: product.slug,

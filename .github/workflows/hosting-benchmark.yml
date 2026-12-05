@@ -1,0 +1,149 @@
+name: hosting-benchmark
+
+# Benchmarks Neon region x Cloudflare placement on YOUR real Cloudflare account and the real Neon regions, using
+# THROWAWAY resources only: it creates 3 (optionally 4) new Neon projects with synthetic data and deploys 12 (16)
+# Workers named dodumodu-bench-*, measures, then deletes everything it created (the last step runs even if the run fails).
+# It never reads or writes your production database and never sends a POST to your live site.
+#
+# Manual only (Actions -> hosting-benchmark -> Run workflow). It is never triggered by a push or a pull request.
+#
+# Secrets used (Settings -> Secrets and variables -> Actions):
+#   NEON_API_KEY            NEW - a Neon API key (Neon console -> Account settings -> API keys). Needed to create the test projects.
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   already set for deploy-storefront
+#   WORKER_URL              already set; used only by the optional read-only probe of the live site
+# Your DB_URL secret is deliberately NOT used: a fair comparison needs identical empty databases in each region.
+#
+# WHERE THIS RUNS MATTERS. The default runner (GitHub-hosted, in the US) is not in Nigeria. Worker->Neon time of the
+# explicit-region variants is still valid, but default and Smart Placement depend on where the CLIENT is, so for those
+# run it on a self-hosted runner in Lagos (set the "runner" input to its label) or run bench-client.mjs from a Lagos
+# phone or laptop. The job summary says plainly which case it was.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Rounds (each round measures every variant; more rounds = steadier percentiles)"
+        default: "3"
+      sequential:
+        description: "Sequential requests per variant per test per round"
+        default: "20"
+      include_ohio:
+        description: "Also test Neon us-east-2 (Ohio), where production is today, as the control"
+        type: boolean
+        default: true
+      probe_prod:
+        description: "Also run the READ-ONLY probe of the live site (GETs only; may appear in visitor analytics)"
+        type: boolean
+        default: false
+      runner:
+        description: "Runner label. ubuntu-latest = US datacentre. Use your self-hosted Lagos runner's label to measure from Nigeria."
+        default: "ubuntu-latest"
+
+concurrency:
+  group: hosting-benchmark
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  INCLUDE_OHIO: ${{ inputs.include_ohio && '1' || '0' }}
+
+jobs:
+  benchmark:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: dodumodu_backend/bench/hosting
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the secrets this needs
+        run: |
+          missing=""
+          for v in NEON_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!v}" ] || missing="$missing $v"; done
+          if [ -n "$missing" ]; then echo "::error::Missing repository secret(s):$missing. Add them under Settings -> Secrets and variables -> Actions (NEON_API_KEY: Neon console -> Account settings -> API keys)."; exit 1; fi
+
+      - name: Self-test the measuring code (no cloud)
+        run: |
+          npm install --no-audit --no-fund
+          node selftest.mjs
+
+      - name: Create the throwaway Neon projects (one per region, identical settings)
+        run: node setup-neon.mjs
+
+      - name: Deploy the benchmark Workers
+        run: |
+          # connection strings are secrets: mask them before anything can print them
+          for u in $(jq -r '.[] | .DATABASE_URL, .POOLER_URL' .bench-env.json); do echo "::add-mask::$u"; done
+          (cd worker && npm install --no-audit --no-fund)
+          node make-configs.mjs > deploy.sh
+          cd worker
+          source ../retry.sh
+          for cfg in generated/*.toml; do
+            name=$(basename "$cfg" .toml); db=$(echo "$name" | cut -d- -f3)
+            retry 4 npx --yes wrangler@4 deploy -c "$cfg"
+            retry 4 put_secret DATABASE_URL "$cfg" "$(jq -r ".$db.DATABASE_URL" ../.bench-env.json)"
+            retry 4 put_secret POOLER_URL "$cfg" "$(jq -r ".$db.POOLER_URL" ../.bench-env.json)"
+            sleep 3
+          done
+
+      - name: Find the workers.dev address and wait until every Worker answers
+        id: addr
+        run: |
+          sub=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r .result.subdomain)
+          [ -n "$sub" ] && [ "$sub" != "null" ] || { echo "::error::could not read the workers.dev subdomain"; exit 1; }
+          echo "domain=$sub.workers.dev" >> "$GITHUB_OUTPUT"
+          for cfg in worker/generated/*.toml; do
+            name=$(basename "$cfg" .toml); ok=0
+            for i in $(seq 1 24); do
+              if curl -sf "https://$name.$sub.workers.dev/read" | jq -e '.rows == 1' >/dev/null; then ok=1; break; fi
+              sleep 5
+            done
+            [ "$ok" = 1 ] || { echo "::error::$name never answered a database read (is aws:eu-west-2 accepted as a placement region?)"; exit 1; }
+          done
+
+      - name: Run the benchmark
+        timeout-minutes: 75 # a slow run ends HERE, so the summary, artifact and teardown still run with whatever rounds finished
+        run: |
+          net="GitHub runner (${{ inputs.runner }})"
+          [ "${{ inputs.runner }}" = "ubuntu-latest" ] && net="GitHub-hosted runner (US datacentre, not Nigeria)"
+          only="london,frankfurt,virginia"; [ "$INCLUDE_OHIO" = "1" ] && only="$only,ohio"
+          node bench-client.mjs --domain "${{ steps.addr.outputs.domain }}" --network "$net" --only "$only" \
+            --rounds "${{ inputs.rounds }}" --seq "${{ inputs.sequential }}" --conc 10,25 --out results/run
+
+      - name: Read-only probe of the live site (optional)
+        if: ${{ inputs.probe_prod }}
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+        run: node prod-readonly.mjs "$WORKER_URL" 20 | tee results/prod-readonly.json
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          # also printed in the log, so the numbers can be read without opening the summary page or downloading the artifact
+          if [ -f results/run.json ]; then node summarize.mjs results/run.json | tee -a "$GITHUB_STEP_SUMMARY"; echo "::group::raw rows (JSON)"; cat results/run.json; echo "::endgroup::"; else echo "No results were produced." | tee -a "$GITHUB_STEP_SUMMARY"; fi
+          [ -f results/prod-readonly.json ] && { echo; echo '### Live site, read-only probe'; echo '```json'; cat results/prod-readonly.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosting-benchmark-results
+          path: |
+            dodumodu_backend/bench/hosting/results/
+          if-no-files-found: ignore
+
+      # Always runs. Deletes only what THIS run created: the Workers named by the generated configs and the Neon
+      # projects recorded in .bench-env.json (written incrementally by setup-neon.mjs, so a half-finished setup is cleaned too).
+      - name: Tear down every throwaway Worker and Neon project
+        if: always()
+        run: |
+          (cd worker && shopt -s nullglob && for cfg in generated/*.toml; do npx --yes wrangler@4 delete -c "$cfg" --force || echo "::warning::could not delete $cfg"; done) || true
+          if [ -f .bench-env.json ]; then node setup-neon.mjs --teardown || echo "::warning::Neon teardown failed: delete projects named dodumodu-bench-* in the Neon console"; fi
