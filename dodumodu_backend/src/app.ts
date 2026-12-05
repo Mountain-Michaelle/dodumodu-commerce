@@ -7,7 +7,7 @@ import { isSchemaBehind } from "./shared/schemaDrift";
 import { Hono, type Context, type Next } from "hono";
 import { cors } from "hono/cors";
 import { isOriginAllowed } from "./originAllowed";
-import { resolveOrderApi, injectOrderApi } from "./config/orderApi";
+import { resolveOrderApi, injectOrderApi, isOrderPath } from "./config/orderApi";
 import type { Env } from "./env";
 import { apiRateLimit, adminRateLimit, adminWriteRateLimit } from "./middleware/rateLimit";
 import { catalogRoute } from "./routes/catalog";
@@ -27,6 +27,7 @@ import { ADMIN_CONSOLE_HTML } from "./generated/adminPages";
 import { getSidToken } from "./auth/ctx";
 import { monthlyKpiSnapshotsRoute } from "./routes/monthlyKpiSnapshots";
 import { clientErrorRoute } from "./routes/clientError";
+import { orderTimingRoute } from "./routes/orderTiming";
 import { visitorAnalyticsRoute } from "./routes/visitorAnalytics";
 import { visitorRetentionRoute } from "./routes/visitorRetention";
 import * as site from "./generated/site";
@@ -100,6 +101,14 @@ app.route("/", catalogRoute);
 // Order-form abuse is handled by orderGuard (src/middleware/orderGuard.ts),
 // which checks idempotency FIRST and judges activity on correlated multi-signal
 // evidence rather than a request count.
+// The Worker's own time for an order request, as a Server-Timing header. The storefront reads it (same origin) and reports it with the
+// order's network timings (POST /order-timing), so "network" and "server" can be told apart. A number only; never changes the answer.
+app.use("*", async (c, next) => {
+  if (c.req.method !== "POST" || !isOrderPath(new URL(c.req.url).pathname, resolveOrderApi(c.env))) return next();
+  const t0 = Date.now();
+  await next();
+  try { c.res.headers.set("Server-Timing", `app;dur=${Date.now() - t0}`); } catch { /* an immutable response simply goes without */ }
+});
 app.route("/", ordersRoute);
 
 // Webhook + reconcile are authenticated by signature/shared secret, not the
@@ -111,6 +120,7 @@ app.use("/paystack/callback", apiRateLimit);
 app.route("/", paymentsRoute);
 app.route("/", monthlyKpiSnapshotsRoute);
 app.route("/", clientErrorRoute);
+app.route("/", orderTimingRoute);
 app.route("/", visitorAnalyticsRoute);
 app.route("/", visitorRetentionRoute);
 // Deploy pipeline (GitHub Actions) <-> Worker. Bearer-secret only and outside the admin namespace.

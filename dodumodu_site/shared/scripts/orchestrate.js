@@ -1,4 +1,4 @@
-import { getPageData, createOrder } from "./apiClient.js";
+import { getPageData, createOrder, sendOrderTiming } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
@@ -603,14 +603,29 @@ export function initProductPage({ slug, productId }) {
 
   /** Worth sending again: a dropped connection, a busy service, a plain rate limit. An intentional refusal (ORDER_NOT_ACCEPTED)
    *  and every validation or business-rule answer are final. */
-  const isTransient = (err) => !err.status || err.status === 503 || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
+  // Gateway/timeout answers from a weak network or Cloudflare's edge (408, 502, 504, 52x) are as transient as a dropped connection; the
+  // same key makes every retry the SAME order. A plain 500 is a server fault: not retried here (the retry button still offers it).
+  const isTransient = (err) => !err.status || err.status === 503 || err.status === 408 || err.status === 502 || err.status === 504 || (err.status >= 520 && err.status <= 524)
+    || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
+  // Each try gets a little longer than the one before: a slow 2G reply is allowed to finish, a dead connection is not waited on forever.
+  const ATTEMPT_MS = [12000, 16000, 22000];
+  /** Resolves when the browser is back online, or after ms (whichever is first). Only used when the browser says it is offline. */
+  const backOnline = (ms) => new Promise((resolve) => {
+    let t; const done = () => { clearTimeout(t); window.removeEventListener("online", done); resolve(); };
+    window.addEventListener("online", done); t = setTimeout(done, ms);
+  });
 
   async function runSubmit(payload, idempotencyKey, ui) {
     let lastErr = null; // why the last attempt failed, so the final message is the true one
+    // The browser knows it has no connection at all: say so and send the moment it is back, instead of spending a try on a certain failure.
+    if (navigator.onLine === false) {
+      say(ui.statusEl, "You are offline. Your order will be sent as soon as you are back online.", "loading");
+      await backOnline(30000);
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       let result;
       try {
-        result = await createOrder(payload, idempotencyKey);
+        result = await createOrder(payload, idempotencyKey, { timeoutMs: ATTEMPT_MS[attempt] });
       } catch (err) {
         lastErr = err;
         if (err.code === "PAYMENT_RATE_LIMITED") return say(ui.statusEl, ""), offerRetry(err.retryAfterSeconds);
@@ -643,10 +658,13 @@ export function initProductPage({ slug, productId }) {
         if (attempt < 2) {
           say(ui.statusEl, "Connection problem. Trying again...", "loading");
           const backoff = [800, 1600, 3200][attempt];
-          await new Promise((resolve) => setTimeout(resolve, Math.max(backoff, (err.retryAfterSeconds || 0) * 1000)));
+          const pause = Math.max(backoff, (err.retryAfterSeconds || 0) * 1000);
+          if (navigator.onLine === false) await backOnline(8000); // no point retrying into nothing: go as soon as the connection is back
+          else await new Promise((resolve) => setTimeout(resolve, pause));
         }
         continue;
       }
+      sendOrderTiming(result && result.reference, attempt + 1, payload.paymentMethod); // numbers only, silent, once per accepted order
       // A Pay now order that is saved but has no payment page yet: the thank-you page is for a finished (or being-verified) payment,
       // so the customer stays here. Same key kept: Try again can only ever be the SAME order, and the server resumes its checkout.
       if (result.paymentMethod === "pay_now" && !result.checkoutUrl) {

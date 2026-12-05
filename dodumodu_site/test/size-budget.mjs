@@ -71,7 +71,7 @@ const BUDGETS = {
   // 13.0 (was 12.9): an abandoned bot check now also removes Cloudflare's script and global and is never loaded again by Pay now (~0.1 KB gzipped).
   // 14.3 (was 13.7): the silent client error reporter (errorReport.js: scrubbing, de-duplication, beacon send; ~0.5 KB gzipped), less the
   // on-page #tsdebug trail that was removed. It lets real-phone failures reach the server logs instead of nowhere.
-  js: 14.6 * 1024,     // 14.6 (was 14.45): default 'Buy N, save X%' teaser on package cards (~0.1 KB gzipped); earlier: 14.45 (was 14.3): quantity guard + older-Android-safe review list on top of the bottom order button (~0.1 KB); earlier: the whole customer bundle
+  js: 14.9 * 1024,     // 14.9 (was 14.6): order-timing beacon (Resource Timing numbers, ~0.4 KB gzipped); earlier: 14.6 (was 14.45): default 'Buy N, save X%' teaser on package cards (~0.1 KB gzipped); earlier: 14.45 (was 14.3): quantity guard + older-Android-safe review list on top of the bottom order button (~0.1 KB); earlier: the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
@@ -85,7 +85,7 @@ const BUDGETS = {
   // 30.9 (was 30.25): the same +0.55 KB of JavaScript (error reporter).
   // 31.0 (was 30.9): the phone-only bottom order button's CSS (~0.2 KB gzipped, translucent pill + landscape rule) and its ~0.1 KB of markup.
   // 31.3 (was 31.2): the same review-card CSS (~0.1 KB gzipped).
-  criticalPath: 31.5 * 1024,  // 31.5 (was 31.3): the package-card teaser JS+CSS (~0.15 KB gzipped); earlier: 31.2 (was 31.0): the CSS and JS above (~0.15 KB); earlier: 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  criticalPath: 31.9 * 1024,  // 31.9 (was 31.5): the order-timing beacon above (~0.4 KB gzipped); earlier: 31.5 (was 31.3): the package-card teaser JS+CSS (~0.15 KB gzipped); earlier: 31.2 (was 31.0): the CSS and JS above (~0.15 KB); earlier: 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -273,7 +273,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
 // css pin moved again: no underline on the header button (+1 declaration).
-const EXPECTED_CUSTOMER = { js: "site.cc379c06.min.js", css: "site.b058dc78.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.6592e3b1.min.js", css: "site.b058dc78.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
