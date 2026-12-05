@@ -439,110 +439,49 @@ console.log("PASS  diagnostics: private (not on window or the page), bounded, to
 }
 console.log("PASS  idle: the widget is drawn from an idle slot (500 ms bound) or the 500 ms timer fallback");
 
-// ---- 10. waitForToken: never throws, never waits when it cannot help, and is released by a token / failure / disposal ------------
+// ---- 10. Place order never waits: there is no wait API; a fresh token is used as-is; a late token is stored, never replayed ----------
 {
-  const t = await page("wait-have", () => true);
+  const t = await page("nowait-have", () => true);
   t.phone(); window.__turnstileLoaded(); await wait(30);
   cf.opts.callback("tok-A"); await wait(30);
   const rendersBefore = cf.renders, scriptsBefore = scripts.length;
-  const t0 = Date.now();
-  assert.equal(await t.mod.waitForToken(10000), "tok-A", "a fresh token resolves at once");
-  assert.ok(Date.now() - t0 < 50);
+  assert.equal(t.mod.freshToken(), "tok-A", "a fresh token is read synchronously: nothing to await");
   t.phone(); t.fire("focusin"); t.fire("input"); await wait(60);
-  assert.equal(await t.mod.waitForToken(10000), "tok-A");
   assert.equal(cf.renders, rendersBefore, "a customer who holds a fresh token is never given another widget, so never a challenge");
   assert.equal(scripts.length, scriptsBefore);
   assert.equal(cf.executes, 0, "and no execute() is issued: the widget (drawn running, form valid) is not touched");
 }
 {
-  const t = await page("wait-token", () => true);
-  t.phone(); window.__turnstileLoaded(); await wait(30);
-  scrolls = 0;
-  const w1 = t.mod.waitForToken(5000), w2 = t.mod.waitForToken(5000);
-  assert.equal(scrolls, 0, "no interactive box, no scrolling");
-  await wait(20);
-  cf.opts.callback("tok-B");
-  assert.deepEqual(await Promise.all([w1, w2]), ["tok-B", "tok-B"], "every waiting submit gets the token");
+  for (const gone of ["waitForToken", "canAwaitToken"]) {
+    const t = await page("nowait-api-" + gone, () => true);
+    assert.equal(t.mod[gone], undefined, `${gone} no longer exists: no wait, no countdown, no second window`);
+  }
 }
 {
-  const t = await page("wait-timeout", () => true);
+  // the order goes out at once with no token; a token that arrives afterwards is only stored
+  const t = await page("nowait-late", () => true);
   t.phone(); window.__turnstileLoaded(); await wait(30);
-  const t0 = Date.now();
-  const got = await t.mod.waitForToken(150);
-  const took = Date.now() - t0;
-  assert.equal(got, "", "no token in time: resolves with an empty string, never throws or rejects");
-  assert.ok(took >= 140 && took < 400, `waited about the timeout (${took} ms)`);
+  assert.equal(t.mod.freshToken(), "", "no token yet: the order form sends without one, immediately");
   cf.opts.callback("late"); await wait(20);
-  assert.equal(t.mod.freshToken(), "late", "a token that arrives after the wait is simply stored (the order form never uses it for that order)");
+  assert.equal(t.mod.freshToken(), "late", "a token that arrives later is simply stored (the order form never replays it for a sent order)");
 }
 {
-  // Cloudflare asks the customer to tick while Place order waits: the box is brought into view
-  const t = await page("wait-box", () => true);
+  // a box shown while the form is being filled never scrolls the page from under the customer
+  const t = await page("nowait-box", () => true);
   t.phone(); window.__turnstileLoaded(); await wait(30);
   scrolls = 0;
-  cf.opts["before-interactive-callback"](); // while the customer is still filling the form: no scrolling
-  assert.equal(scrolls, 0, "the page is never scrolled from under a customer who is still typing");
-  const w = t.mod.waitForToken(5000);
-  assert.equal(scrolls, 1, "a submit that starts while the box is up scrolls to it");
-  cf.opts.callback("tok-C"); await w;
-  const t2 = await page("wait-box2", () => true);
-  t2.phone(); window.__turnstileLoaded(); await wait(30);
-  scrolls = 0;
-  const w2 = t2.mod.waitForToken(5000);
   cf.opts["before-interactive-callback"]();
-  assert.equal(scrolls, 1, "the box appears while a submit waits: scrolled into view once");
-  cf.opts.callback("tok-D"); await w2;
+  assert.equal(scrolls, 0, "the page is never scrolled from under a customer who is still typing");
 }
 {
-  // a permanent failure releases the wait at once and never starts a wait it cannot satisfy
-  const t = await page("wait-fail", () => true);
-  t.phone(); window.__turnstileLoaded(); await wait(30);
-  const w = t.mod.waitForToken(5000); const t0 = Date.now();
-  cf.opts["error-callback"]("110200");
-  assert.equal(await w, "");
-  assert.ok(Date.now() - t0 < 100, "a configuration error releases the wait immediately");
-  assert.equal(t.mod.canAwaitToken(), false);
-  const t1 = Date.now();
-  assert.equal(await t.mod.waitForToken(5000), "");
-  assert.ok(Date.now() - t1 < 50, "and later submits do not wait at all");
-}
-{
-  // no trigger ever fired (autofill that raised no change event, or a form with no phone): Place order starts the check itself, with no idle delay
-  const t = await page("wait-start", () => true);
-  assert.equal(scripts.length, 0);
-  const w = t.mod.waitForToken(5000);
-  assert.equal(scripts.length, 1, "the wait starts the script");
-  window.__turnstileLoaded(); await wait(2);
-  assert.equal(cf.renders, 1, "and, with a customer waiting, the widget is drawn without the idle delay");
-  assert.equal(cf.opts.execution, "render", "the form is valid: the challenge runs straight away");
-  cf.opts.callback("tok-E");
-  assert.equal(await w, "tok-E");
-}
-{
-  // script that never loads: bounded, then empty
-  const t = await page("wait-noscript", () => true);
-  const w = t.mod.waitForToken(200);
-  assert.equal(await w, "", "a script that never arrives costs the customer at most the timeout");
-}
-{
-  // not configured (no site key): nothing to wait for, nothing requested
+  // not configured (no site key): nothing requested
   host.dataset.sitekey = "";
-  const t = await page("wait-off", () => true);
-  assert.equal(t.mod.canAwaitToken(), false);
-  assert.equal(await t.mod.waitForToken(5000), "");
+  const t = await page("nowait-off", () => true);
+  assert.equal(t.mod.freshToken(), "");
   assert.equal(scripts.length, 0);
   host.dataset.sitekey = "0x4AAAAAAAtestkey";
 }
-{
-  // the page is leaving: waiters are released, nothing is drawn
-  const t = await page("wait-dispose", () => true);
-  t.phone(); window.__turnstileLoaded(); await wait(30);
-  const w = t.mod.waitForToken(5000);
-  t.mod.disposeTurnstile();
-  assert.equal(await w, "");
-  assert.equal(t.mod.canAwaitToken(), false);
-}
-console.log("PASS  waitForToken: immediate when fresh, released by token/failure/disposal, bounded, scrolls only for a waiting submit");
+console.log("PASS  Place order never waits: no wait API, a fresh token is used as-is, a late token is stored and never replayed");
 // ---- 11. checkSignal + the box window: what really happened, accurately -------------------------------------------------------
 const startPage = async (tag) => { const t = await page(tag, () => true); t.phone(); window.__turnstileLoaded(); for (let i = 0; i < 100 && !(cf.opts && cf.opts.callback); i++) await wait(20); return t; }; // waits for the idle-drawn widget (slow machines too)
 const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); }; // a click inside Cloudflare's frame: the page loses focus to the frame
@@ -562,53 +501,25 @@ const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); };
   assert.equal(t.mod.checkSignal(), "none", "no box and no token yet: none");
 }
 {
-  // box shown while waiting: the 10 s wait is replaced by a fresh box window with a countdown; the timeout then means refused
+  // box shown and never touched when Place order is pressed: refused (no countdown, no window)
   const t = await startPage("sig-refused");
-  const ticks = [];
-  const t0 = Date.now();
-  const w = t.mod.waitForToken(120, { boxMs: 2300, onCountdown: (n) => ticks.push(n) });
-  await wait(60);
   cf.opts["before-interactive-callback"]();
-  assert.deepEqual(ticks, [3], "the countdown starts the moment the box appears (rounded up)");
-  await wait(150); // beyond the original 120 ms: the first timer was cancelled
-  assert.equal(ticks.length >= 1, true);
-  const got = await w;
-  assert.equal(got, "");
-  assert.ok(Date.now() - t0 >= 2300, "waited the whole box window, not just the first timeout");
-  assert.ok(ticks.length >= 2 && ticks.every((n, i) => i === 0 || n <= ticks[i - 1]), `countdown only goes down (${ticks})`);
-  assert.equal(t.mod.checkSignal(), "refused", "box shown, never touched, countdown over");
-}
-{
-  // box already up when Place order is tapped: the box window starts at once
-  const t = await startPage("sig-box-first");
-  cf.opts["before-interactive-callback"]();
-  const ticks = [];
-  const w = t.mod.waitForToken(5000, { boxMs: 150, onCountdown: (n) => ticks.push(n) });
-  assert.deepEqual(ticks, [1]);
-  assert.equal(await w, "");
-  assert.equal(t.mod.checkSignal(), "refused");
+  assert.equal(t.mod.checkSignal(), "refused", "box shown, never touched");
 }
 {
   // a click that Cloudflare then reports as failed: no reload, no retry, released at once, and it is called a failed click
   const t = await startPage("sig-failed");
   cf.opts["before-interactive-callback"]();
-  const w = t.mod.waitForToken(5000, { boxMs: 5000 });
   await clickBox();
-  const rendersBefore = cf.renders, scriptsBefore = scripts.length, resetsBefore = cf.resets, t0 = Date.now();
+  const rendersBefore = cf.renders, scriptsBefore = scripts.length, resetsBefore = cf.resets;
   const r = cf.opts["error-callback"]("300030");
   assert.equal(r, true, "handled: Cloudflare's own auto-retry is not allowed to run");
-  assert.equal(await w, "");
-  assert.ok(Date.now() - t0 < 100, "released at once");
   assert.equal(t.mod.checkSignal(), "failed_click");
-  assert.equal(t.mod.canAwaitToken(), false, "nothing waits for another try");
   t.fire("input"); t.phone(); await wait(40);
   assert.equal(cf.renders, rendersBefore, "no new widget is drawn after a failed click (no reload)");
   assert.equal(cf.resets, resetsBefore);
   assert.equal(scripts.length, scriptsBefore);
   assert.equal(cf.removes >= 1, true, "the failed box is removed");
-  const t1 = Date.now();
-  assert.equal(await t.mod.waitForToken(5000), "");
-  assert.ok(Date.now() - t1 < 50, "a second tap does not wait");
   t.mod.resetTurnstile();
   assert.equal(t.mod.checkSignal(), "none", "a reset (e.g. a rejected order) starts a clean check state");
 }
@@ -630,8 +541,6 @@ const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); };
   // interacted with the box but no token in time
   const t = await startPage("sig-stalled");
   cf.opts["before-interactive-callback"](); await clickBox();
-  const w = t.mod.waitForToken(50, { boxMs: 100 });
-  assert.equal(await w, "");
   assert.equal(t.mod.checkSignal(), "stalled");
 }
 {
@@ -643,7 +552,7 @@ const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); };
   host.dataset.sitekey = "0x4AAAAAAAtestkey";
 }
 {
-  // the script request is still in flight when the wait ends: slow, not "no challenge"
+  // the script request is still in flight when Place order is pressed: slow, not "no challenge"
   const t = await page("sig-slow", () => true);
   t.phone();
   assert.equal(t.mod.checkSignal(), "slow");
@@ -655,15 +564,7 @@ const clickBox = async () => { activeEl = frame; blurWindow(); await wait(5); };
   assert.equal(t.mod.checkSignal(), "");
   host.dataset.sitekey = "0x4AAAAAAAtestkey";
 }
-{
-  // a customer who is holding a fresh token never sees the box window nor a countdown
-  const t = await startPage("sig-have");
-  cf.opts.callback("tok"); await wait(5);
-  const ticks = [];
-  assert.equal(await t.mod.waitForToken(5000, { onCountdown: (n) => ticks.push(n) }), "tok");
-  assert.deepEqual(ticks, []);
-}
-console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_click / none / error, box window + countdown, no reload after a failed click");
+console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_click / none / error, no reload after a failed click");
 // ---- 12. A form that arrives filled starts the check once; running out of time takes the widget away -----------------------------
 {
   const t = await page("prefilled", () => true);
@@ -685,16 +586,14 @@ console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_clic
   const t = await startPage("abandon");
   const removes = cf.removes, renders = cf.renders;
   cf.opts["before-interactive-callback"]();
-  const w = t.mod.waitForToken(50, { boxMs: 80 });
-  assert.equal(await w, "");
   assert.equal(t.mod.checkSignal(), "refused", "read before abandoning");
   t.mod.abandonCheck();
-  assert.ok(cf.removes > removes, "the widget is removed once the wait is over");
-  assert.equal(t.mod.canAwaitToken(), false);
+  assert.ok(cf.removes > removes, "the widget is removed when the order goes without a token");
   t.fire("input"); t.phone(); await wait(40);
   assert.equal(cf.renders, renders, "nothing redraws it while the order is being sent");
   t.mod.resetTurnstile();
-  assert.equal(t.mod.canAwaitToken(), true, "a rejected order resets: the next interaction can start a fresh check");
+  t.phone(); t.fire("input"); await wait(40);
+  assert.ok(scripts.length >= 1, "a rejected order resets: the next interaction can start a fresh check");
 }
 {
   // Pay now (or an out-of-time Pay on delivery) lets the check go: the widget AND Cloudflare's script go too, after the request starts,
@@ -718,8 +617,8 @@ console.log("PASS  checkSignal: auto / clicked / refused / stalled / failed_clic
   cf.opts.callback("tok"); await wait(5);
   const removes = cf.removes;
   t.mod.abandonCheck();
-  assert.equal(await t.mod.waitForToken(50), "tok", "a held token is never thrown away");
+  assert.equal(t.mod.freshToken(), "tok", "a held token is never thrown away");
   assert.equal(cf.removes, removes);
 }
-console.log("PASS  syncTurnstile starts a prefilled form once; abandonCheck removes the widget after the wait and never discards a token");
+console.log("PASS  syncTurnstile starts a prefilled form once; abandonCheck removes the widget when the order goes without a token and never discards a token");
 process.exit(0);

@@ -314,100 +314,72 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4b. NO token yet on Pay on Delivery: retain the existing bounded challenge window, then submit without a token.
+// 4b. NO token yet on Pay on Delivery: the order goes out at once without one, exactly like Pay Now. No waiting words, no countdown.
 {
   const t = await withCheck();
   fill(t.doc);
-  submit(t.doc); await sleep(5);
-  assert.equal(t.button.dataset.loading, "true", "the tap is acknowledged at once (loading state)");
-  assert.equal(t.status(), "Placing your order...", "the existing instant words stay; the waiting words only replace them if the token is not instant");
-  await sleep(60);
-  assert.equal(t.posts.length, 0, "no request yet: the order is waiting for the check");
-  assert.equal(t.status(), "Securing your details...");
-  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "loading");
-  assert.equal(t.button.disabled, false, "the human check never disables Place order: it stays live while the check is waited for");
-  assert.equal(t.button.dataset.loading, "true");
-  submit(t.doc); submit(t.doc); // a second tap or Enter while waiting starts nothing
-  await sleep(400);
-  assert.equal(t.posts.length, 1, "exactly one request, sent when the wait ran out");
+  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true, attributes: true });
+  const t0 = performance.now();
+  submit(t.doc); await sleep(60);
+  assert.equal(t.posts.length, 1, "exactly one request, sent in the same tap: nothing is waited for");
+  assert.ok(performance.now() - t0 < 200, "no multi-second window");
   assert.equal(t.posts[0].turnstileToken, "", "...without a token (the server classifies it)");
   assert.equal(t.posts[0].checkSignal, "slow", "evidence: Cloudflare's script never finished loading (a slow network), so no challenge could appear");
+  assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), `no waiting message: ${JSON.stringify(seen)}`);
+  submit(t.doc); submit(t.doc); await sleep(30); // taps while the order is on its way start nothing
+  assert.equal(t.posts.length, 1);
   assert.ok(t.last()?.reference, "the thank-you page is reached as soon as the server accepted the order");
   assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false", "no retry banner for a check that did not finish");
   assert.notEqual(t.doc.querySelector(".form-status").dataset.tone, "error", "never an error banner");
   t.window.close();
 }
 
-// 4b2. a token that arrives while Place order is waiting goes out WITH the order, at once (no waiting out the rest)
+// 4b2. the check ran while the form was filled and issued a token: it goes out with the order, straight away
 {
   const t = await withCheck();
   fill(t.doc);
-  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60); // the check is already running when the customer taps
+  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
+  t.solve("tok-in-time"); await sleep(30);
   submit(t.doc); await sleep(30);
-  assert.equal(t.posts.length, 0);
-  t.solve("tok-in-time"); await sleep(60);
-  assert.equal(t.posts.length, 1, "released by the token, not by the timeout");
+  assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].turnstileToken, "tok-in-time");
   assert.equal(t.posts[0].checkSignal, "auto", "evidence: a token with no box shown");
   t.window.close();
 }
 
-// 4b3. Cloudflare asks the customer to tick while the order waits: the box is scrolled into view, and the wait covers the tap
+// 4b3. Cloudflare's box is up when Place order is tapped: no scrolling, no countdown, the order goes at once as "refused"
 {
   const t = await withCheck();
   let scrolled = 0;
-  t.doc.getElementById("cf-turnstile").scrollIntoView = (o) => { scrolled += 1; assert.deepEqual(o, { behavior: "smooth", block: "center" }); };
+  t.doc.getElementById("cf-turnstile").scrollIntoView = () => { scrolled += 1; };
   fill(t.doc);
   await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
   t.window.__cfgs.at(-1)["before-interactive-callback"]();
-  assert.equal(scrolled, 0, "while the customer is still on the form, the page is left where it is");
-  submit(t.doc); await sleep(20);
-  assert.equal(scrolled, 1, "Place order while the box is up brings it into view");
-  assert.match(t.status(), /^Please tick the box above within \d+s$/, "and the countdown starts at once");
-  t.solve("tok-ticked"); await sleep(60);
-  assert.equal(t.posts.length, 1);
-  assert.equal(t.posts[0].turnstileToken, "tok-ticked");
-  assert.equal(t.posts[0].checkSignal, "clicked", "evidence: box shown, then a token");
+  submit(t.doc); await sleep(60);
+  assert.equal(scrolled, 0, "the page is never scrolled to the box");
+  assert.equal(t.posts.length, 1, "submitted at once");
+  assert.equal(t.posts[0].turnstileToken, "");
+  assert.equal(t.posts[0].checkSignal, "refused", "evidence: challenge shown, not completed");
+  assert.ok(t.window.__removed >= 1, "the widget is removed before the order goes out");
+  assert.ok(t.last()?.reference, "straight to the thank-you page");
+  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false");
   t.window.close();
 }
 
-// 4b4. nothing started the check (no phone change): Place order starts it itself, and a token that comes in time is sent
+// 4b4. nothing started the check (no phone change): Place order sends at once; it does not start a check it will not wait for
 {
   const t = await withCheck();
   const set = (n, v) => { if (n === "paymentMethod") t.doc.querySelector(`input[name='paymentMethod'][value='${v}']`).checked = true; else t.doc.querySelector(`[name='${n}']`).value = v; };
   set("customerName", "Chioma Adeyemi"); set("phone", "08012345678"); set("whatsapp", "08012345678");
   set("address", "12 Allen Avenue, Ikeja"); set("state", "Lagos"); set("deliveryDate", "tomorrow"); set("paymentMethod", "cod");
   assert.equal(t.window.__cfgs.length, 0);
-  submit(t.doc); await sleep(30);
-  t.window.__turnstileLoaded?.(); await sleep(60);
-  assert.equal(t.window.__cfgs.length, 1, "the check was started by Place order");
-  t.solve("tok-started-late"); await sleep(60);
-  assert.equal(t.posts[0].turnstileToken, "tok-started-late");
-  t.window.close();
-}
-
-// 4b5. the box appears while waiting: a fresh window with a light countdown; not completed -> the order goes out as "refused"
-{
-  const t = await withCheck();
-  fill(t.doc);
-  await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
-  submit(t.doc); await sleep(70);
-  assert.equal(t.status(), "Securing your details...");
-  t.window.__cfgs.at(-1)["before-interactive-callback"](); await sleep(20);
-  assert.match(t.status(), /^Please tick the box above within \d+s$/, "a light countdown, nothing else");
-  assert.equal(t.doc.querySelector(".form-status").dataset.tone, "info");
-  assert.equal(t.posts.length, 0, "still waiting for the customer");
-  await sleep(450);
-  assert.equal(t.posts.length, 1, "countdown over: the order is submitted");
+  submit(t.doc); await sleep(60);
+  assert.equal(t.posts.length, 1, "sent in the same tap");
   assert.equal(t.posts[0].turnstileToken, "");
-  assert.equal(t.posts[0].checkSignal, "refused", "evidence: challenge shown, not completed");
-  assert.ok(t.window.__removed >= 1, "out of time: the widget is removed before the order goes out");
-  assert.ok(t.last()?.reference, "straight to the thank-you page");
-  assert.equal(t.doc.querySelector("#retry-banner").dataset.visible, "false");
   t.window.close();
 }
 
-// 4b6. a click that fails: no reload, no retry, "Stay calm, submitting your order...", straight to the order, recorded as failed_click
+// 4b6. a click that fails before Place order: no reload, no retry, recorded as failed_click, the order goes at once
 {
   const t = await withCheck();
   fill(t.doc);
@@ -416,15 +388,10 @@ async function withCheck(opts = {}) {
   const host = t.doc.getElementById("cf-turnstile");
   const frame = t.doc.createElement("iframe"); host.appendChild(frame);
   t.window.__cfgs.at(-1)["before-interactive-callback"]();
-  submit(t.doc); await sleep(20);
-  assert.match(t.status(), /^Please tick the box above/);
-  const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true, attributes: true });
   frame.focus(); t.window.dispatchEvent(new t.window.Event("blur")); await sleep(10); // the customer clicked inside Cloudflare's frame
   t.window.__cfgs.at(-1)["error-callback"]("300030");
-  await sleep(40);
-  assert.ok(seen.some((m) => m.startsWith("Stay calm, submitting your order")), `messages: ${JSON.stringify(seen)}`);
-  await sleep(100);
-  assert.equal(t.posts.length, 1, "submitted at once, not after the countdown");
+  submit(t.doc); await sleep(60);
+  assert.equal(t.posts.length, 1, "submitted at once");
   assert.equal(t.posts[0].checkSignal, "failed_click");
   assert.equal(t.posts[0].turnstileToken, "");
   assert.equal(t.window.__cfgs.length, drawn, "the widget was NOT drawn again (no reload)");
@@ -439,7 +406,7 @@ async function withCheck(opts = {}) {
   await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
   t.window.__cfgs.at(-1)["before-interactive-callback"]();
   t.window.__cfgs.at(-1)["error-callback"]("300030");
-  submit(t.doc); await sleep(450);
+  submit(t.doc); await sleep(60);
   assert.equal(t.posts.length, 1);
   assert.notEqual(t.posts[0].checkSignal, "failed_click");
   assert.equal(t.posts[0].checkSignal, "error");
@@ -469,30 +436,28 @@ async function withCheck(opts = {}) {
   t.window.close();
 }
 
-// 4b8. the script loaded and the widget ran, but no token and no box came within the wait: "none"
+// 4b8. the script loaded and the widget ran, but no token and no box existed at the tap: "none"
 {
   const t = await withCheck();
   fill(t.doc);
   await sleep(100); t.window.__turnstileLoaded?.(); await sleep(60);
-  submit(t.doc); await sleep(450);
+  submit(t.doc); await sleep(60);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].checkSignal, "none", "evidence: nothing was shown and nothing was issued");
   t.window.close();
 }
 
-// 4d2. a tokenless order that ran out of time is rejected: the next tap gets a FRESH check (not a dead one that mislabels the evidence)
+// 4d2. a tokenless order that is rejected: the next tap is again instant, and its evidence is what really happened
 {
   let n = 0;
   const t = await withCheck({ respond: () => (++n === 1 ? { ok: false, status: 400, json: async () => ({ error: "Bad", fields: { phone: ["Check this number"] } }) } : { ok: true, status: 200, json: async () => OK }) });
   fill(t.doc);
-  submit(t.doc); await sleep(450);
+  submit(t.doc); await sleep(60);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].checkSignal, "slow");
-  const t1 = Date.now();
-  submit(t.doc); await sleep(450);
-  assert.equal(t.posts.length, 2, "the corrected order is sent");
+  submit(t.doc); await sleep(60);
+  assert.equal(t.posts.length, 2, "the corrected order is sent at once too");
   assert.equal(t.posts[1].checkSignal, "slow", "evidence of the second attempt is what really happened, not an error left over from the first");
-  assert.ok(Date.now() - t1 >= 250, "and it waited for a fresh check like any first tap");
   t.window.close();
 }
 
@@ -503,7 +468,7 @@ async function withCheck(opts = {}) {
   await sleep(1500); t.window.__turnstileLoaded?.(); await sleep(60);
   t.solve("tok-auto"); await sleep(30);
   const seen = []; new t.window.MutationObserver(() => seen.push(t.status())).observe(t.doc.querySelector(".form-status"), { childList: true, characterData: true, subtree: true });
-  submit(t.doc); await sleep(700);
+  submit(t.doc); await sleep(300);
   assert.equal(t.posts.length, 1);
   assert.equal(t.posts[0].checkSignal, "auto");
   assert.ok(!seen.some((m) => /Securing|Please tick|Stay calm/.test(m)), `no waiting message: ${JSON.stringify(seen)}`);

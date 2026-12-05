@@ -10,7 +10,7 @@ import { deliveryChoices } from "./deliveryOptions.js";
 import { deliveryNote } from "./deliveryNote.js";
 import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, waitForToken, canAwaitToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstile.js";
+import { armTurnstile, freshToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstile.js";
 import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 
@@ -507,10 +507,9 @@ export function initProductPage({ slug, productId }) {
     busy = true;
     clearTimeout(draftTimer); saveDraft(form, slug);
 
-    // Pay Now is conversion-sensitive: never hold checkout for a Turnstile challenge.
-    // Use a fresh token already available at click time, otherwise send immediately without one.
-    // Pay on Delivery retains its existing short anti-abuse interaction window. In both cases
-    // the order is sent only once; a token arriving after submission is never replayed.
+    // Checkout is conversion-sensitive: no payment method ever waits for the bot check. The order goes out in this tap with a fresh
+    // token if the form already holds one (the check ran while the form was filled) and without one otherwise; a token that arrives
+    // after the request started is never replayed.
     await attempt(async () => {
       // The same details keep the same key (so Place order again after a cancel resumes the SAME order); any change is a new order.
       // @ts-ignore -- the form here is the order form element looked up by id
@@ -518,19 +517,10 @@ export function initProductPage({ slug, productId }) {
       try { if (sessionStorage.getItem("dds") !== sig) { clearIdempotencyKey(); sessionStorage.setItem("dds", sig); } } catch { /* storage unavailable */ }
       const idempotencyKey = getOrCreateIdempotencyKey();
       const paymentMethod = form.elements["paymentMethod"].value;
-      if (paymentMethod !== "pay_now" && !freshToken() && canAwaitToken()) {
-        // The button is already in its loading state. Show the waiting hint only if the token is not immediate.
-        const hint = setTimeout(() => say(statusEl, "Securing your details...", "loading"), 600);
-        // COD keeps the bounded challenge window; Pay Now never waits for it.
-        const waited = await waitForToken(10000, { onCountdown: (n) => { clearTimeout(hint); say(statusEl, `Please tick the box above within ${n}s`, "info"); } });
-        clearTimeout(hint);
-        if (checkSignal() === "failed_click") say(statusEl, "Stay calm, submitting your order...", "loading");
-        else if (!waited) say(statusEl, "Submitting order...", "loading");
-      }
       const payload = collectPayload();
       payload.turnstileToken = freshToken();
       payload.checkSignal = checkSignal(); // what really happened with the check, for the evidence tab (a note; the server never trusts it)
-      if (!payload.turnstileToken) abandonCheck(); // out of time: the widget and its timers go before the request, nothing competes with it
+      if (!payload.turnstileToken) abandonCheck(); // no token yet: the widget and its timers go before the request, nothing competes with it
       lastAttemptPayload = payload;
       trace("submit-start", payload.turnstileToken ? "token" : "no-token");
       submitButton.disabled = true; // the order is on its way

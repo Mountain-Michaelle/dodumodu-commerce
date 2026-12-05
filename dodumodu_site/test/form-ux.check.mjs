@@ -568,7 +568,7 @@ ok("turnstile: api.js is appended at once (no delay) when started, and loaded th
     && /render=explicit&onload=__turnstileLoaded/.test(turnstileCode) && !/turnstile\.ready\(/.test(turnstileCode));
 ok("turnstile: render/execute wait for a pause in typing and for a valid form; ONE scheduler, one timer, no polling",
   /QUIET_MS/.test(turnstileCode) && /function pump\(/.test(turnstileCode) && /execution: staged \? "execute" : "render"/.test(turnstileCode)
-    && (turnstileCode.match(/setInterval\(/g) || []).length === 1 && /tick = setInterval\(say, 1000\)/.test(turnstileCode) // the ONLY interval: the 1 s countdown while a Place order waits on the box
+    && !/setInterval\(/.test(turnstileCode) // no interval at all: Place order never waits, so there is no countdown
     && (turnstileCode.match(/let timer\b/g) || []).length === 1
     && !/later\(|runQueued|goUrgent|scheduleRestart|restartSolve|rebuild\(/.test(turnstileCode));
 ok("turnstile: Cloudflare owns retrying (retry:auto), and none of the old custom retry machinery is left",
@@ -586,10 +586,9 @@ ok("turnstile: diagnostics are private (no #tsdebug switch, no window global, no
 ok("storefront: nothing is written to the browser console (failures go to the silent reporter)",
   !/console\.(log|warn|error|info|debug)/.test(orchestrateSource) && !/console\.(log|warn|error|info|debug)/.test(turnstileCode));
 ok("orders: no 'Draft restored' message (the customer sees their details and needs no announcement)", !/Draft restored/.test(orchestrateSource));
-ok("turnstile: the page only scrolls to the box for a Place order that is waiting on it (never from under a customer who is typing)",
-  (turnstileCode.match(/behavior:\s*"smooth"/g) || []).length === 1 && /function scrollToBox/.test(turnstileCode)
-    && /if \(interactive\) box\(\)/.test(turnstileCode) && /w\.box\(\)/.test(turnstileCode)
-    && (turnstileCode.match(/scrollToBox\(\)/g) || []).length === 2); // the definition and the one call inside the waiter's box window
+ok("turnstile: Place order never waits for the check: no wait API, no countdown, no scrolling to the box",
+  !/waitForToken|canAwaitToken|scrollToBox|onCountdown|boxMs|releaseWaiters/.test(turnstileCode) && !/scrollIntoView/.test(turnstileCode)
+    && !/waitForToken|canAwaitToken|onCountdown|Securing your details|Please tick the box|Stay calm/.test(orchestrateSource));
 ok("orders: the page never reads a bot-check status from the response and never asks for a second submit",
   !/botCheck|turnstile_failed|Tap Place order|once more/.test(orchestrateSource));
 ok("orders: one idempotency key per order, chosen before the wait and reused by every retry and by a reload in the same tab",
