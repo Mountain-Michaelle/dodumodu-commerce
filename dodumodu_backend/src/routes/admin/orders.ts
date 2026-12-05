@@ -21,6 +21,7 @@ import * as spamRepo from "../../abuse/spamRepo";
 import { maskPhone } from "../../abuse/spamRepo";
 import { normalizePhone } from "../../shared/normalizePhone";
 import * as orderEvidence from "../../abuse/orderEvidence";
+import { orderTimingsRepo } from "../../data/orderTimingsRepo";
 import type { Principal } from "../../auth/adminAuth";
 
 // Orders: the lightweight CRM surface. Delivery state is kept deliberately
@@ -262,7 +263,7 @@ export function orderRoutes() {
     // matches however this particular order happened to be typed. A null identity shows no flag - it
     // never means "not flagged by accident".
     const phoneNorm = normalizePhone(order.phone);
-    const [productLabel, history, assignments, spamFlag, item, abuse] = await Promise.all([
+    const [productLabel, history, assignments, spamFlag, item, abuse, timing] = await Promise.all([
       ordersRepo.productLabelFor(db, order.productId),
       ordersRepo.statusHistoryForOrder(db, order.id),
       // Assignment history: who this order has been assigned to, newest first, so the order modal can
@@ -285,6 +286,8 @@ export function orderRoutes() {
         quantity: order.quantity,
       }),
       orderEvidence.abuseObservationForIp(db, order.createdFromIp),
+      // How the order request went on the customer's phone (numbers only; null when none was reported). A failed read never hides the order.
+      orderTimingsRepo.findByReference(db, order.reference).catch(() => null),
     ]);
     return c.json({
       order: { ...order, ...productLabel, actions: availableActions(order) },
@@ -316,6 +319,7 @@ export function orderRoutes() {
           : null,
       },
       abuse: abuse && { ...abuse, ipMasked: orderEvidence.maskIp(order.createdFromIp) },
+      timing,
     });
   });
 
