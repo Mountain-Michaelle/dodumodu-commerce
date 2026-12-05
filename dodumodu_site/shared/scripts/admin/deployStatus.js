@@ -76,7 +76,12 @@ export function stateDetail(status) {
   return "Published, but no build is running. Use Retry Deployment to start one.";
 }
 
+/** Marks the build the Worker queued by itself after a new code build went live (services/internalRebuildService.ts). */
+export const INTERNAL_TRIGGER = "system:internal";
+
 export function renderDeploymentStatus(status, { onRetry } = {}) {
+  const building = status.state === "DEPLOYING" || status.build?.state === "running";
+  const internal = status.build?.triggeredBy === INTERNAL_TRIGGER;
   const publishRow = el("div", { class: "deploy-version" },
     el("span", { class: "deploy-label", text: "Published version" }),
     el("code", { class: "reference", text: status.publishVersion ?? "—" }));
@@ -122,11 +127,25 @@ export function renderDeploymentStatus(status, { onRetry } = {}) {
         title: "Rebuild with the latest storefront code. Content is unchanged and the live page keeps serving meanwhile.",
         onclick: onRetry,
       })
+      : null,
+    // While a build is in flight (including the automatic one that follows a new code build) the control STAYS where it
+    // was, disabled and saying why, instead of vanishing. A button that disappears reads as "the feature broke".
+    building && onRetry
+      ? el("button", {
+        class: "button", type: "button", text: "Rebuild in progress…", disabled: true,
+        title: "A build is already running. This button returns when it finishes; there is nothing to retry meanwhile.",
+      })
       : null);
 
   return el("div", { class: "deploy-panel" },
     el("h3", { class: "detail-heading", text: "Storefront" }),
     banner,
+    // Always says so when the build was not started by a person: this is what "internally triggered" looks like in admin.
+    internal
+      ? el("p", { class: "muted deploy-origin", text: building
+        ? "Internally triggered: a new code build went live, so every published page is being rebuilt automatically."
+        : "The last build was internally triggered: a new code build went live and every published page was rebuilt automatically." })
+      : null,
     renderSteps(status.build),
     status.deployError && status.state !== "LIVE"
       ? el("div", { class: "deploy-error" },

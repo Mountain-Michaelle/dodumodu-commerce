@@ -16,6 +16,8 @@ export type StepState = { step: string; label: string; status: "running" | "ok" 
 
 export type BuildProgress = {
   buildId: string | null;
+  /** Who or what started this build: an admin's email, "ci@deploy", or "system:internal" (the automatic rebuild after a new code build). */
+  triggeredBy: string | null;
   /** none: nothing was ever queued. running: in flight. verified / failed: terminal. */
   state: "none" | "running" | "verified" | "failed";
   currentStep: string | null;
@@ -27,7 +29,7 @@ export type BuildProgress = {
 };
 
 export const NO_BUILD: BuildProgress = {
-  buildId: null, state: "none", currentStep: null, failedStep: null, error: null, stalled: false, runUrl: null, steps: [],
+  buildId: null, triggeredBy: null, state: "none", currentStep: null, failedStep: null, error: null, stalled: false, runUrl: null, steps: [],
 };
 
 export async function deployProgress(
@@ -69,7 +71,7 @@ export async function deployProgress(
   const state: BuildProgress["state"] =
     status === "verified" ? "verified" : status === "failed" ? "failed" : "running";
   return {
-    buildId: build.buildId, state,
+    buildId: build.buildId, triggeredBy: build.triggeredBy || null, state,
     currentStep: state === "running" ? build.currentStep ?? null : null,
     failedStep: state === "failed" ? failedStep : null,
     error: state === "failed" ? error ?? "The build failed." : null,
