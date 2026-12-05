@@ -39,15 +39,21 @@ export function renderReview(sectionEl, listEl, rows) {
     const key = JSON.stringify(rows);
     if (listEl.dataset.key !== key) { // typing in a valid form must not rebuild the list on every keystroke
       listEl.dataset.key = key;
-      listEl.replaceChildren(...rows.flatMap((r) => {
+      // No replaceChildren / flatMap / toggleAttribute: Chrome 69 to 86 on older Android lacks them and the panel would never fill.
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      const fragment = document.createDocumentFragment();
+      rows.forEach((r) => {
         const dt = document.createElement("dt");
         dt.textContent = r.label;
         const dd = document.createElement("dd");
         dd.textContent = r.value; // textContent: a product or package name is admin text, never markup
         if (r.tone) dd.className = `review-${r.tone}`; // a class, not data-tone: data-tone is the site's message styling
-        return [dt, dd];
-      }));
+        fragment.appendChild(dt);
+        fragment.appendChild(dd);
+      });
+      listEl.appendChild(fragment);
     }
   }
-  sectionEl.toggleAttribute("data-open", rows.length > 0);
+  if (rows.length > 0) sectionEl.setAttribute("data-open", "");
+  else sectionEl.removeAttribute("data-open");
 }

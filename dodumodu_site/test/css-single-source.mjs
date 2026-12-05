@@ -49,6 +49,8 @@ const { outputFiles } = await build({
   stdin: { contents: concatenated, loader: "css" },
   write: false,
   minify: true,
+  // Must match build/bundle.mjs exactly (the older-device floor), or the expected sheet is a different file.
+  target: ["chrome51", "safari10"],
 });
 const canonical = outputFiles[0].text;
 
@@ -128,7 +130,7 @@ const CONTRACT = [
   [".field[data-invalid=true] input", "border-color"],
   [".quantity-stepper input[name=quantity]", "text-align:center"],
   [".submit-button[data-loading=true]:after", "animation:"],
-  [".radio-option:has(input:checked)", "border-color"],
+  ['.radio-option[data-checked="true"]', "border-color"],
   [".price-breakdown-tier[data-active=true]", "font-weight:700"],
 ];
 

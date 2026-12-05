@@ -223,9 +223,12 @@ export function syncPackagePrices(container, packages, count, fallbackPrice = 0)
 export function renderPackageSelector(container, fieldEl, packages, fallbackPrice = 0, count = 1) {
   if (!container || !fieldEl) return;
   fieldEl.classList.toggle("field--hidden", packages.length === 0);
-  container.innerHTML = packages.map((pkg) => `
-    <label class="package-option">
-      <input class="package-radio" type="radio" name="packageId" value="${escapeHtml(pkg.id)}">
+  // The radio comes BEFORE its label (a sibling, tied by id), not inside it: "the chosen card" is then `input:checked + label`,
+  // a selector every browser has had for fifteen years. Styling the card from the radio inside it needs :has(), which an
+  // older Android browser ignores, so the dot would light up but the card around it would not.
+  container.innerHTML = packages.map((pkg, i) => `
+    <input class="package-radio" type="radio" name="packageId" id="package-${i}" value="${escapeHtml(pkg.id)}">
+    <label class="package-option" for="package-${i}">
       <span class="package-dot" aria-hidden="true"></span>
       <span class="package-text">
         <span class="package-name">${escapeHtml(pkg.label)}</span>

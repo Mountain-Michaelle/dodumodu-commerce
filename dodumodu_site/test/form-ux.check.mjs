@@ -39,7 +39,7 @@ for (const sel of [
   ".quantity-stepper{", ".quantity-stepper-btn{", ".quantity-stepper-btn:disabled",
   '.quantity-stepper input[name="quantity"]{', ".price-breakdown{", ".price-breakdown:empty",
   '.submit-button[data-loading="true"]::after', ".field textarea{", '.field[data-invalid="true"]',
-  ".radio-option:has(input:checked)", ".order-form{", ".field-error{",
+  '.radio-option[data-checked="true"]', ".order-form{", ".field-error{",
   ".quantity-row{", ".price-breakdown-badge{", '.price-breakdown-tier[data-active="true"]',
   ".package-option", ".package-dot",
 ]) {
@@ -307,7 +307,10 @@ ok("shared pricing.css: active discount tier is marked", pricingCss.includes('.p
 ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success\)/.test(pricingCss));
 ok("shared pricing.css: the old price box rules are gone", !pricingCss.includes(".quantity-price"));
 ok("shared pricing.css: a checked package radio fills its dot with the radio colour",
-  /\.package-radio:checked \+ \.package-dot \{[^}]*var\(--color-radio\)/.test(pricingCss));
+  /\.package-radio:checked \+ \.package-option \.package-dot \{[^}]*var\(--color-radio\)/.test(pricingCss));
+ok("shared pricing.css: the chosen package CARD is styled from the checked sibling radio, never :has()",
+  /\.package-radio:checked \+ \.package-option \{[^}]*border-color: var\(--color-radio\)[^}]*background: rgba\(127, 154, 26, 0\.08\)[^}]*box-shadow: 0 0 0 1px var\(--color-radio\) inset/.test(pricingCss)
+  && !pricingCss.replace(/\/\*[\s\S]*?\*\//g, "").includes(":has("));
 ok("shared pricing.css: long package names wrap and the price never does",
   /\.package-name \{[^}]*overflow-wrap: anywhere/.test(pricingCss) && /\.package-price \{[^}]*white-space: nowrap/.test(pricingCss));
 

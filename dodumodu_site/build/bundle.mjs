@@ -117,6 +117,10 @@ async function bundleCss(fileNames, outBaseName) {
     stdin: { contents: concatenated, loader: "css" },
     write: false,
     minify: true,
+    // The same older-device floor the JS is built for (ES2015 ~ Chrome 51). Without a target esbuild writes for the newest
+    // browsers and turns every rgba() tint into an 8-digit hex colour (#7f9a1a14), which Chrome before 62 cannot parse: the
+    // declaration is dropped and the tint, shadow or background simply is not there. With one they stay rgba().
+    target: ["chrome51", "safari10"],
   });
   const minified = result.outputFiles[0].text;
   const filename = `${outBaseName}.${hashOf(minified)}.min.css`;

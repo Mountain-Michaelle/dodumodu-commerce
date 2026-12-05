@@ -136,6 +136,16 @@ export function initProductPage({ slug, productId }) {
 
   const collectPayload = () => collectOrderPayload(form, productId);
 
+  const quantityFieldEl = form.querySelector('[data-field="quantity"]');
+  // Deferred one tick: typing into the box also fires the form's own "clear the mark on input", which would wipe this message
+  // at the same instant. The package list is marked too, so the customer sees WHERE to go.
+  function askForPackage() {
+    setTimeout(() => {
+      setFieldError(quantityFieldEl, "Choose a package first.");
+      setFieldError(packageField, "Choose a package");
+    }, 0);
+  }
+
   function rerenderPricing() {
     const pkg = hasPackages() ? chosenPackage() : null;
     // The ceiling counts items and a package holds several, so the most of THIS package that fits is lower.
@@ -151,7 +161,18 @@ export function initProductPage({ slug, productId }) {
     }
     // Every card shows what one of ITS package costs at this quantity, from the same number the price card uses.
     if (hasPackages()) syncPackagePrices(packageList, pricing.packageOptions, pricing.quantity, pricing.product.price);
+    // Until a package is chosen there is nothing to count: the stepper is dimmed (not disabled: a dead button explains nothing)
+    // and any attempt to use it is answered below.
+    quantityStepper.dataset.idle = hasPackages() && !pkg ? "true" : "false";
     renderQuantityStepper(quantityStepper, pricing.quantity, maxQuantity, (newQuantity) => {
+      // A quantity set before choosing a package is a quantity for nothing, and would silently carry over to whichever package
+      // is chosen next. So it is refused: the box goes back to 1 and the customer is told what to do first.
+      if (hasPackages() && !chosenPackage()) {
+        pricing.quantity = 1;
+        rerenderPricing();
+        askForPackage();
+        return;
+      }
       // A different quantity is a different order: an earlier attempt's idempotency key must not travel with it.
       if (newQuantity !== pricing.quantity) clearIdempotencyKey();
       pricing.quantity = newQuantity;
@@ -239,6 +260,11 @@ export function initProductPage({ slug, productId }) {
     packageList.addEventListener("change", (event) => {
       if (!event.target || event.target.name !== "packageId") return;
       pricing.packageId = event.target.value;
+      // Every choice starts at ONE. A quantity left over from the previous choice (or typed before choosing) was never decided
+      // for THIS package, so the customer raises it deliberately, from 1, for the package they actually picked.
+      pricing.quantity = 1;
+      setFieldError(quantityFieldEl, "");
+      setFieldError(packageField, "");
       // A different choice is a different intent. The idempotency key of an earlier attempt must not travel with it:
       // replayed, it would hand back the OLD order while the screen shows the new choice.
       clearIdempotencyKey();
@@ -321,7 +347,15 @@ export function initProductPage({ slug, productId }) {
     say(codHintEl, !bulk && unavailable && chosenState ? decision.message : "", "info");
 
     if (paymentField?.dataset.invalid === "true" && !unavailable && pay.value) setFieldError(paymentField, "");
+    markCheckedPayment(); // after the fall-back above, which changes the value without firing `change`
     refreshReview(); // the payment method may just have been chosen for the customer
+  }
+
+  // Mirror which payment option is chosen onto its label, so the CSS can tint the whole card without :has().
+  function markCheckedPayment() {
+    for (const input of form.querySelectorAll('input[name="paymentMethod"]')) {
+      input.closest(".radio-option")?.setAttribute("data-checked", input.checked ? "true" : "false");
+    }
   }
 
   // ---- Delivery note and order review --------------------------------------------
@@ -355,8 +389,10 @@ export function initProductPage({ slug, productId }) {
     radio.addEventListener("change", () => {
       autoPicked = false; // the customer chose: it stays chosen
       if (paymentField?.dataset.invalid === "true") setFieldError(paymentField, "");
+      markCheckedPayment();
     });
   }
+  markCheckedPayment();
 
   // ---- Validation: take the customer to what needs fixing ------------------------
   /**

@@ -113,5 +113,6 @@ export function computePackageBreakdown(pkg, count) {
 export function formatBps(bps) {
   const whole = Math.floor(bps / 100);
   const frac = bps % 100;
-  return frac === 0 ? String(whole) : `${whole}.${String(frac).padStart(2, "0").replace(/0$/, "")}`;
+  // No padStart: it is ES2017, past this site's ES2015 floor, and an older browser would throw here and lose the whole card.
+  return frac === 0 ? String(whole) : `${whole}.${(frac < 10 ? "0" : "") + frac}`.replace(/0$/, "");
 }

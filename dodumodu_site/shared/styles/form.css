@@ -142,7 +142,9 @@
   padding: 0;
 }
 
-.radio-option:has(input:checked) {
+/* The chosen payment option. Marked by the page script (data-checked on the label), not by :has(input:checked): a browser that
+   predates :has() would light the radio but leave the card around it plain. */
+.radio-option[data-checked="true"] {
   border-color: var(--color-primary);
   background: rgba(207, 127, 0, 0.06);
 }
@@ -274,7 +276,9 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 /* Payment explainer, delivery note and order review (checkout UX). Text only. */
 .optional-tag,.radio-copy small,.order-review-list dt{color:var(--color-text-muted)}
 .optional-tag{font-weight:400}
-.radio-option:has(.radio-copy){align-items:flex-start}
+/* Both payment options carry two lines of copy: top-align the radio with the first line. A plain scope, not :has(.radio-copy), so
+   a browser that predates :has() (Chrome < 105) lays them out the same way. */
+.field .radio-option{align-items:flex-start}
 .radio-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .radio-copy small{font-size:.78rem;line-height:1.4}
 .field .radio-option{padding:12px 14px}
