@@ -56,6 +56,20 @@ try {
   const back = await dock();
   check("returns when scrolling back up above the form", back.visible);
 
+  // Header button: no underline, and every part of the pill (all four corners and the centre) is the link, not just the words.
+  await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+  const hdr = await page.evaluate(() => {
+    const a = document.querySelector(".site-header .nav-cta"), r = a.getBoundingClientRect(), cs = getComputedStyle(a);
+    const pts = [[6, r.height / 2], [r.width - 6, r.height / 2], [r.width / 2, 3], [r.width / 2, r.height - 3], [r.width / 2, r.height / 2]]; // the pill is rounded: probe its four edges, not its (empty) corners
+    const hits = pts.map(([x, y]) => { const e = document.elementFromPoint(r.left + x, r.top + y); return !!e && (e === a || a.contains(e)); });
+    return { underline: cs.textDecorationLine, text: a.textContent.trim(), hits };
+  });
+  check("header button has no underline", hdr.underline === "none", hdr.underline);
+  check("header button reads exactly 'Order Now'", hdr.text === "Order Now", JSON.stringify(hdr.text));
+  check("every part of the header button is the link (left, right, top, bottom edge + centre)", hdr.hits.every(Boolean), hdr.hits.join());
+  await scrollTo("#benefits", 300);
+  const dockText = await page.evaluate(() => document.querySelector(".order-dock-btn").textContent.trim());
+  check("bottom button reads 'Place your order now'", dockText === "Place your order now", JSON.stringify(dockText));
   const href = await page.evaluate(() => document.querySelector(".order-dock-btn").getAttribute("href"));
   // Contrast, worst case: the translucent fill composited over pure white (the lightest thing that can sit behind it).
   const col = await page.evaluate(() => { const c = getComputedStyle(document.querySelector(".order-dock-btn")); return { bg: c.backgroundColor, fg: c.color }; });
