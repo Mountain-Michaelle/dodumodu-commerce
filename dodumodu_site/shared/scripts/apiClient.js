@@ -14,6 +14,41 @@ export async function getPageData(slug) {
 // The order address is written into the page by the Worker (ORDER_PUBLIC_API) as <meta name="rt">. Absent = the default.
 const orderPath = () => document.querySelector('meta[name="rt"]')?.content || "/create-order";
 
+// How the last successful order request went (numbers only), read from the browser's own Resource Timing record. Used once, by
+// sendOrderTiming(), so speed work can be decided from real orders. Never throws and never affects the order.
+let lastNet = null;
+function readNet(url) {
+  try {
+    const list = performance.getEntriesByName(new URL(url, location.href).href, "resource");
+    const e = list[list.length - 1];
+    if (!e) return null;
+    const r = (n) => (n > 0 ? Math.round(n) : 0);
+    const st = (e.serverTiming || []).find((t) => t.name === "app");
+    const c = navigator.connection || {};
+    return {
+      dns: r(e.domainLookupEnd - e.domainLookupStart), connect: r(e.connectEnd - e.connectStart),
+      tls: e.secureConnectionStart > 0 ? r(e.connectEnd - e.secureConnectionStart) : 0,
+      ttfb: r(e.responseStart - e.requestStart), total: r(e.duration), ...(st ? { server: r(st.duration) } : {}),
+      ...(e.nextHopProtocol ? { proto: String(e.nextHopProtocol).slice(0, 12) } : {}),
+      ...(c.effectiveType ? { net: String(c.effectiveType).slice(0, 12) } : {}),
+      ...(Number.isFinite(c.rtt) ? { rtt: Math.round(c.rtt) } : {}), ...(Number.isFinite(c.downlink) ? { down: c.downlink } : {}),
+      ...(typeof c.saveData === "boolean" ? { save: c.saveData } : {}),
+    };
+  } catch { return null; }
+}
+
+/** Sends the numbers for an ACCEPTED order, once, as a silent beacon (no preflight, survives the page change). */
+export function sendOrderTiming(reference, attempts, payment) {
+  try {
+    if (!lastNet || !reference) return;
+    const body = JSON.stringify({ ref: String(reference).slice(0, 40), attempts, pay: payment === "pay_now" ? "pay_now" : "cod", ...lastNet });
+    lastNet = null;
+    const url = `${API_BASE}/order-timing`;
+    if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) return;
+    fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+  } catch { /* measuring must never matter */ }
+}
+
 export async function createOrder(payload, idempotencyKey, opts) {
   // A stalled connection (a dead zone, a captive Wi-Fi) never fails by itself: without a limit the customer would watch "Placing
   // your order..." forever and no retry would ever run. The limit aborts the attempt; the caller sends the SAME order (same key) again,
@@ -49,5 +84,6 @@ export async function createOrder(payload, idempotencyKey, opts) {
     err.contactUrl = data?.contactUrl;
     throw err;
   }
+  lastNet = readNet(`${API_BASE}${orderPath()}`);
   return data;
 }

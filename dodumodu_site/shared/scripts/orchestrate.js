@@ -1,4 +1,4 @@
-import { getPageData, createOrder } from "./apiClient.js";
+import { getPageData, createOrder, sendOrderTiming } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
@@ -664,6 +664,7 @@ export function initProductPage({ slug, productId }) {
         }
         continue;
       }
+      sendOrderTiming(result && result.reference, attempt + 1, payload.paymentMethod); // numbers only, silent, once per accepted order
       // A Pay now order that is saved but has no payment page yet: the thank-you page is for a finished (or being-verified) payment,
       // so the customer stays here. Same key kept: Try again can only ever be the SAME order, and the server resumes its checkout.
       if (result.paymentMethod === "pay_now" && !result.checkoutUrl) {

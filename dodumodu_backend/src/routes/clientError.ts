@@ -54,15 +54,15 @@ function allow(visitor: string, now: number): boolean {
   return true;
 }
 
-async function visitorKey(ip: string, ua: string): Promise<string> {
+export async function visitorKey(ip: string, ua: string): Promise<string> {
   const data = new TextEncoder().encode(`${ip}|${ua}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return Array.from(digest.slice(0, 6), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function boundedText(request: Request): Promise<string | null> {
+export async function boundedText(request: Request, maxBytes = MAX_BYTES): Promise<string | null> {
   const declared = request.headers.get("content-length");
-  if (declared !== null && !(Number(declared) >= 0 && Number(declared) <= MAX_BYTES)) return null;
+  if (declared !== null && !(Number(declared) >= 0 && Number(declared) <= maxBytes)) return null;
   const reader = request.body?.getReader();
   if (!reader) return null;
   const chunks: Uint8Array[] = [];
@@ -72,7 +72,7 @@ async function boundedText(request: Request): Promise<string | null> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) { await reader.cancel(); return null; }
+      if (size > maxBytes) { await reader.cancel(); return null; }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }

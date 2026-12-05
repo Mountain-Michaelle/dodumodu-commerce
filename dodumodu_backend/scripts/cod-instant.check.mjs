@@ -17,7 +17,9 @@ try {
     document.addEventListener("click", () => { sessionStorage.setItem("tc", String(performance.timeOrigin + performance.now())); }, true);
     const f = window.fetch; window.fetch = function (u, o) { if (/create-order/.test(String(u))) { sessionStorage.setItem("tf", String(performance.timeOrigin + performance.now())); sessionStorage.setItem("tb", String(o && o.body)); } return f.apply(this, arguments); };
   });
-  await page.route("**/create-order", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ reference: "R1", checkoutUrl: "" }) }));
+  await page.route("**/create-order", (r) => r.fulfill({ status: 200, contentType: "application/json", headers: { "Server-Timing": "app;dur=42" }, body: JSON.stringify({ reference: "R1", checkoutUrl: "" }) }));
+  const timings = [];
+  await page.route("**/order-timing", (r) => { timings.push(r.request().postData()); r.fulfill({ status: 204 }); });
   await page.goto(`${srv.base}/p/`, { waitUntil: "load" }); await sleep(500);
   const hasForm = await page.evaluate(() => !!document.getElementById("order-form"));
   check("order form present", hasForm);
@@ -34,6 +36,9 @@ try {
   const gap = t.fetch - t.click;
   check("click to request is far under the old 10 s wait", gap < 100, `${gap.toFixed(1)} ms (no token, Cloudflare hanging)`);
   check("sent without a token", JSON.parse(t.body).turnstileToken === "");
+  check("one timing report was beaconed", timings.length === 1, String(timings.length));
+  const tm = timings[0] ? JSON.parse(timings[0]) : {};
+  check("report has numbers only and the right keys", tm.ref === "R1" && tm.attempts === 1 && tm.pay === "cod" && typeof tm.ttfb === "number" && typeof tm.total === "number" && tm.server === 42 && !/name|phone|address|token/i.test(JSON.stringify(Object.keys(tm))), JSON.stringify(tm));
   check("no script errors", errors.length === 0, errors.join("|"));
 } finally { await browser.close(); srv.server.close(); }
 const bad = results.filter((r) => !r).length; console.log(`\n${results.length - bad}/${results.length} passed`); process.exit(bad ? 1 : 0);

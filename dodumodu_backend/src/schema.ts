@@ -1,7 +1,7 @@
 // Single source of truth for the DB shape. Mirrors §4 of the build spec exactly.
 // Run `npm run db:generate` after any change here, then apply the migration.
 import {
-  pgTable, serial, text, integer, boolean, timestamp, jsonb, pgEnum, bigint, primaryKey, date, smallint,
+  pgTable, serial, text, integer, boolean, timestamp, jsonb, pgEnum, bigint, primaryKey, date, smallint, real, index,
 } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -605,6 +605,28 @@ export const storefrontInternalRebuilds = pgTable("storefront_internal_rebuilds"
   lastAttemptAt: timestamp("last_attempt_at"),
   note: text("note"),
 });
+
+// How each order request went on the customer's phone (numbers only). See migrations/0048_order_timings.sql.
+export const orderTimings = pgTable("order_timings", {
+  id: serial("id").primaryKey(),
+  reference: text("reference").notNull().unique(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  attempts: smallint("attempts").notNull().default(1),
+  dnsMs: integer("dns_ms"),
+  connectMs: integer("connect_ms"),
+  tlsMs: integer("tls_ms"),
+  ttfbMs: integer("ttfb_ms"),
+  totalMs: integer("total_ms"),
+  serverMs: integer("server_ms"),
+  protocol: text("protocol"),
+  netType: text("net_type"),
+  rttMs: integer("rtt_ms"),
+  downlink: real("downlink"),
+  saveData: boolean("save_data"),
+  colo: text("colo"),
+  country: text("country"),
+  payment: text("payment"),
+}, (t) => ({ createdIdx: index("order_timings_created_idx").on(t.createdAt) }));
 
 export const visitorAnalyticsMeta = pgTable("visitor_analytics_meta", {
   id: smallint("id").primaryKey(),
