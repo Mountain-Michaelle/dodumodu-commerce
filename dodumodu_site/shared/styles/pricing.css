@@ -274,6 +274,14 @@
   font-weight: 700;
 }
 
+/* A discount this package unlocks at a higher quantity ("Buy 2, save 25%"): visible by default, drawn as an outline so it
+   reads as an offer to earn, while the filled pill above means "you already have it". Colours chosen for >= 4.5:1. */
+.package-badge--next {
+  background: transparent;
+  border: 1px solid var(--color-success);
+  padding: 0 7px;
+}
+
 /* The original price, clearly crossed out, beside what it costs now. Only ever rendered when a discount really applies. */
 .package-price { display: flex; flex-direction: column; align-items: flex-end; }
 .package-was, .price-was {

@@ -206,6 +206,15 @@ function packageOffer(pkg, count, fallbackPrice) {
   return { price, bps, now: price - off, discounted: bps > 0 && off > 0 };
 }
 
+// The nearest tier ABOVE the current quantity that really takes something off this package's price (same rounding as the
+// charge: a discount of under one kobo is no discount), or null. Drawn from the same tiers the server prices an order from.
+function nextDiscount(pkg, count, price) {
+  for (const t of packageTiers(pkg)) {
+    if (t.minQuantity > count && t.discountBps > 0 && discountAmountFor(price, t.discountBps) > 0) return t;
+  }
+  return null;
+}
+
 export function syncPackagePrices(container, packages, count, fallbackPrice = 0) {
   const cards = container ? container.querySelectorAll(".package-option") : [];
   packages.forEach((pkg, i) => {
@@ -215,8 +224,12 @@ export function syncPackagePrices(container, packages, count, fallbackPrice = 0)
     card.querySelector(".package-price").innerHTML = offer.discounted
       ? `<s class="package-was">${formatNaira(offer.price)}</s><span class="package-now">${formatNaira(offer.now)}</span>`
       : formatNaira(offer.price);
+    // Always say what this package earns: the discount it has NOW, or, when it has none yet, the next one it unlocks
+    // ("Buy 2, save 25%"), so the saving is visible at first glance instead of only after the quantity is changed.
+    const next = offer.discounted ? null : nextDiscount(pkg, count, offer.price);
     card.querySelector(".package-badge-slot").innerHTML = offer.discounted
-      ? `<span class="package-badge">${formatBps(offer.bps)}% off</span>` : "";
+      ? `<span class="package-badge">${formatBps(offer.bps)}% off</span>`
+      : next ? `<span class="package-badge package-badge--next">Buy ${next.minQuantity}, save ${formatBps(next.discountBps)}%</span>` : "";
   });
 }
 
