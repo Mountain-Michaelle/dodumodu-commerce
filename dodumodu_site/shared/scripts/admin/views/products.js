@@ -631,7 +631,7 @@ export function productsView({ shell, identity, onNavigate }) {
   /* ---- page content: draft, and the publish that makes it live ---- */
 
   function openPageContent(product) {
-    return openPageContentEditor(product);
+    return openPageContentEditor(product, { onPublish: openPublish });
   }
 
   /**
