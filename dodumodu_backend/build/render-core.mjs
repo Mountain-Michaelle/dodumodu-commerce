@@ -420,7 +420,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // Phone-only bottom order button, managed per product in the admin (storefront.dock). Shown by the same stick.js state
     // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
-      ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Order Now')}</a></div>` : '',
+      ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Place your order now')}</a></div>` : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
     CATEGORY_TEXT: escapeHtml(storefront.nav.categoryText),

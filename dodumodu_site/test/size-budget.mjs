@@ -270,7 +270,8 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // price box is gone), so both customer bundles moved on purpose.
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
-const EXPECTED_CUSTOMER = { js: "site.26e96499.min.js", css: "site.f58c95bb.min.css" };
+// css pin moved again: no underline on the header button (+1 declaration).
+const EXPECTED_CUSTOMER = { js: "site.26e96499.min.js", css: "site.4f1c0eb7.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
