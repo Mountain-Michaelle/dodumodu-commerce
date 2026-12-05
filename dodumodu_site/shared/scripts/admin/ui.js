@@ -879,24 +879,31 @@ export function fieldset({ legend, fields, columns = 2 }) {
  * scrolling a long page back down, and it disables itself while saving so a double
  * click cannot submit twice.
  */
-export function saveBar({ onSave, onCancel, saveLabel = "Save" }) {
+export function saveBar({ onSave, onCancel, saveLabel = "Save", secondaryLabel = "", onSecondary = null }) {
   const status = el("span", { class: "save-status", role: "status" });
-  const save = el("button", { class: "button button-primary", type: "submit", text: saveLabel });
-  save.addEventListener("click", (event) => {
+  const save = el("button", { class: secondaryLabel ? "button" : "button button-primary", type: "submit", text: saveLabel });
+  // Optional second action (e.g. "Save & publish"): runs its own handler, and both buttons are locked while either one works.
+  const second = secondaryLabel && onSecondary ? el("button", { class: "button button-primary", type: "button", text: secondaryLabel }) : null;
+  const run = (handler, word) => (event) => {
     event.preventDefault();
     save.disabled = true;
-    status.textContent = "Saving…";
-    Promise.resolve(onSave()).finally(() => {
+    if (second) second.disabled = true;
+    status.textContent = word;
+    Promise.resolve(handler()).finally(() => {
       save.disabled = false;
+      if (second) second.disabled = false;
       status.textContent = "";
     });
-  });
+  };
+  save.addEventListener("click", run(onSave, "Saving…"));
+  if (second) second.addEventListener("click", run(onSecondary, "Saving…"));
 
   return el("div", { class: "save-bar" },
     status,
     el("div", { class: "save-actions" },
       onCancel ? el("button", { class: "button", type: "button", text: "Cancel", onclick: onCancel }) : null,
-      save));
+      save,
+      second));
 }
 
 /** Collects a form's values, turning checkboxes into booleans. */

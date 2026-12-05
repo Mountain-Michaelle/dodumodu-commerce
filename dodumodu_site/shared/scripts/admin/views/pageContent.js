@@ -62,7 +62,8 @@ const footerLinkFields = [{ key: "label", label: "Link label", max: 80 }, { key:
 const SUMMARY_FLAGS = ["showRating", "showDeliveryBadge", "showSummary", "showTrustBadges", "showButton"];
 const words = (key) => key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 
-export function openPageContentEditor(product) {
+/** `onPublish(product)` (optional) is what "Save & publish" calls once the draft is saved; without it only Save draft is offered. */
+export function openPageContentEditor(product, { onPublish } = {}) {
   const body = el("div", { class: "table-state" },
     el("div", { class: "spinner", "aria-hidden": "true" }), el("p", { class: "muted", text: "Loading page content…" }));
   const modal = openModal({ title: `Page content — ${product.name}`, render: () => body });
@@ -102,7 +103,7 @@ export function openPageContentEditor(product) {
     const labelKeys = Object.keys(storefront.order.labels);
 
     const form = el("form", { class: "form", onsubmit: (event) => event.preventDefault() },
-      el("p", { class: "form-note" }, "This is a DRAFT. Nothing reaches customers until you publish. Lower position numbers appear first; the gallery and summary always stay side by side."),
+      el("p", { class: "form-note" }, "This is a DRAFT. Nothing reaches customers until you publish: use Save & publish, or Publish… from the product. Lower position numbers appear first; the gallery and summary always stay side by side."),
       group("Section visibility and order", sectionSettings, true),
       group("Header and breadcrumb", grid([
         adminField({ name: "nav_orderText", label: "Header order button", value: storefront.nav.orderText }),
@@ -146,7 +147,10 @@ export function openPageContentEditor(product) {
       ]), el("p", { class: "hint", text: "Allowed destinations: site paths (/page), anchors (#faq), tel:, mailto: and https:// links." }), footerLinks.node]),
       saveBar({
         saveLabel: "Save draft", onCancel: () => modal.close(),
-        onSave: async () => {
+        secondaryLabel: onPublish ? "Save & publish" : "", onSecondary: onPublish ? () => save(true) : null,
+        onSave: () => save(false),
+      }));
+    async function save(publishAfter) {
           const values = readForm(form);
           for (const id of SECTION_IDS) {
             storefront.sections[id].enabled = values[`section_${id}_enabled`];
@@ -176,14 +180,14 @@ export function openPageContentEditor(product) {
               benefits: benefits.getValue(), howToUse: steps.getValue(), faq: faqs.getValue(),
               trustBadges: badges.getValue(), storefront,
             });
-            toast("Draft saved. It is live once you publish.", "success", 5000);
+            toast(publishAfter ? "Draft saved. Opening publish…" : "Draft saved. It is live once you publish.", "success", 5000);
             modal.close();
+            if (publishAfter && onPublish) onPublish(product);
           } catch (err) {
             if (err instanceof ApiError && err.isValidation && err.fields) { applyFieldErrors(form, err.fields); toast("Some fields need attention.", "error", 6000); return; }
             toastError(err);
           }
-        },
-      }));
+    }
     mount(body, form);
   }).catch((err) => mount(body, errorState(err, () => modal.close())));
   return modal;
