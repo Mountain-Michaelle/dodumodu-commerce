@@ -14,15 +14,26 @@ export async function getPageData(slug) {
 // The order address is written into the page by the Worker (ORDER_PUBLIC_API) as <meta name="rt">. Absent = the default.
 const orderPath = () => document.querySelector('meta[name="rt"]')?.content || "/create-order";
 
-export async function createOrder(payload, idempotencyKey) {
-  const res = await fetch(`${API_BASE}${orderPath()}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, idempotencyKey }),
-  });
-
-  let data = null;
-  try { data = await res.json(); } catch { /* non-JSON error body */ }
+export async function createOrder(payload, idempotencyKey, opts) {
+  // A stalled connection (a dead zone, a captive Wi-Fi) never fails by itself: without a limit the customer would watch "Placing
+  // your order..." forever and no retry would ever run. The limit aborts the attempt; the caller sends the SAME order (same key) again,
+  // which the server answers from the order it may already have stored. Without AbortController (very old browsers) there is no limit.
+  const timeoutMs = (opts && opts.timeoutMs) || 0;
+  const ctl = timeoutMs && typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : 0;
+  let res, data = null;
+  try {
+    res = await fetch(`${API_BASE}${orderPath()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, idempotencyKey }),
+      signal: ctl ? ctl.signal : undefined,
+    });
+    try { data = await res.json(); } catch (e) { if (ctl && ctl.signal.aborted) throw e; /* non-JSON error body */ }
+  } catch (e) {
+    if (ctl && ctl.signal.aborted) { const t = new Error("The request took too long"); t.timedOut = true; throw t; } // no status: treated as a dropped connection
+    throw e;
+  } finally { clearTimeout(timer); }
 
   if (!res.ok) {
     // Two shapes: { error: "Sentence", fields? } and the refusal { error: "ORDER_NOT_ACCEPTED", message, retryAfterSeconds, contactUrl }.

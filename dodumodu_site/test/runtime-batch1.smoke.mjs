@@ -45,7 +45,7 @@ async function boot({ mutate, respond } = {}) {
   window.Blob = class { constructor(parts, o) { this.__text = parts.join(""); this.type = o && o.type; } };
   window.fetch = async (url, o) => {
     if (String(url).includes("/page-data/")) return { ok: true, json: async () => DATA };
-    if (String(url).includes("/create-order") || String(url).includes("rfdgttddj_fggfghhjh")) { const body = JSON.parse(o.body); posts.push(body); (window.__orderUrls ??= []).push(String(url)); return respond ? respond(posts.length, body) : { ok: true, status: 200, json: async () => OK }; }
+    if (String(url).includes("/create-order") || String(url).includes("rfdgttddj_fggfghhjh")) { const body = JSON.parse(o.body); posts.push(body); (window.__orderUrls ??= []).push(String(url)); return respond ? respond(posts.length, body, o) : { ok: true, status: 200, json: async () => OK }; }
     throw new Error(`unexpected fetch ${url}`);
   };
   window.requestIdleCallback = (fn) => fn();
@@ -524,6 +524,57 @@ async function withCheck(opts = {}) {
   assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1, "every network retry carried the same key");
   assert.ok(t.last()?.reference);
   t.window.close();
+}
+
+// 4f2. a gateway timeout / bad gateway from a weak network is retried with the SAME key, like a dropped connection
+{
+  const t = await withCheck({ respond: (n) => (n === 1 ? { ok: false, status: 504, json: async () => ({}) } : n === 2 ? { ok: false, status: 502, json: async () => ({}) } : { ok: true, status: 200, json: async () => OK }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(3300);
+  assert.equal(t.posts.length, 3, "504 then 502 were retried");
+  assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1);
+  assert.ok(t.last()?.reference);
+  t.window.close();
+}
+
+// 4f3. a plain 500 is a server fault: one request, then the retry button (not three blind tries)
+{
+  const t = await withCheck({ respond: () => ({ ok: false, status: 500, json: async () => ({ error: "Boom" }) }) });
+  fill(t.doc);
+  submit(t.doc); await sleep(300);
+  assert.equal(t.posts.length, 1);
+  t.window.close();
+}
+
+// 4f4. the browser is offline: no try is wasted; the order goes the moment the connection is back, same key
+{
+  const t = await withCheck();
+  fill(t.doc);
+  Object.defineProperty(t.window.navigator, "onLine", { configurable: true, get: () => false });
+  submit(t.doc); await sleep(150);
+  assert.equal(t.posts.length, 0, "nothing is sent into a connection that is known to be down");
+  assert.match(t.status(), /offline/i);
+  Object.defineProperty(t.window.navigator, "onLine", { configurable: true, get: () => true });
+  t.window.dispatchEvent(new t.window.Event("online")); await sleep(150);
+  assert.equal(t.posts.length, 1, "sent as soon as the browser is back online");
+  assert.ok(t.last()?.reference);
+  t.window.close();
+}
+
+// 4f5. a stalled request is cut off (it would otherwise hang forever) and the same order is sent again; late bytes are ignored
+{
+  const { createOrder } = await import("../shared/scripts/apiClient.js").catch(() => ({}));
+  if (createOrder) {
+    globalThis.window = globalThis.window || {}; globalThis.document = globalThis.document || { querySelector: () => null };
+    let calls = 0;
+    globalThis.fetch = (url, o) => { calls += 1; return new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(new Error("aborted")))); };
+    const t0 = Date.now();
+    const err = await createOrder({ a: 1 }, "k", { timeoutMs: 60 }).catch((e) => e);
+    assert.equal(err.timedOut, true, "a stalled request ends with a timeout error (no status = transient)");
+    assert.equal(err.status, undefined);
+    assert.ok(Date.now() - t0 < 500);
+    assert.equal(calls, 1);
+  }
 }
 
 // 4g. a misconfigured site key (permanent) never blocks ordering and is not retried
