@@ -53,3 +53,15 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 #testimonials{min-height:200px}
 @media (max-width:767px){#testimonials{min-height:220px}}
 @media (max-width:380px){#testimonials{min-height:240px}}
+/* ---- phone-only bottom order button. Not fixed in one place: it rides stick.js's header state (body.stick-on: past the intro,
+   before the form) and rests once the form has passed (body.dock-off). visibility:hidden while resting, so it cannot be tabbed
+   to or tapped, and it never reserves layout space (position:fixed, pointer-events only on the button itself). */
+.order-dock{display:none}
+@media (max-width:767px){
+  .order-dock{display:block;position:fixed;left:0;right:0;bottom:0;z-index:40;padding:0 16px calc(12px + env(safe-area-inset-bottom));pointer-events:none;visibility:hidden;transform:translateY(130%);transition:transform .25s ease,visibility 0s linear .25s}
+  body.stick-on:not(.dock-off) .order-dock{visibility:visible;transform:none;transition:transform .25s ease}
+  .order-dock-btn{display:flex;align-items:center;justify-content:center;max-width:420px;min-height:48px;margin:0 auto;padding:12px 20px;border-radius:999px;background:var(--color-primary-dark);color:#fff;font-size:1rem;font-weight:700;text-decoration:none;box-shadow:0 6px 20px rgba(43,35,32,.28);pointer-events:auto}
+  .order-dock-btn:active{transform:translateY(1px)}
+  .order-dock-btn:focus-visible{outline:3px solid rgba(207,127,0,.5)}
+}
+@media (prefers-reduced-motion:reduce){.order-dock,body.stick-on:not(.dock-off) .order-dock{transition:none}}
