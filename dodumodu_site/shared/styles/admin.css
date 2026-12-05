@@ -424,6 +424,15 @@ p:last-child { margin-bottom: 0; }
 .deploy-state.is-failed .deploy-icon, .deploy-state.is-failed strong { color: var(--danger); }
 .deploy-state.is-deploying .deploy-icon, .deploy-state.is-deploying strong { color: var(--warn, #b45309); }
 
+/* Saved but not published: the one state where a rebuild would silently serve OLD content, so it is loud. */
+.deploy-unpublished {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+  padding: .75rem .875rem; border: 1px solid var(--warn, #b45309); border-radius: .5rem; background: var(--surface-alt);
+}
+.deploy-unpublished .deploy-text { display: flex; flex-direction: column; gap: .125rem; flex: 1 1 14rem; }
+.deploy-unpublished strong { font-size: .8125rem; letter-spacing: .02em; color: var(--warn, #b45309); }
+.deploy-unpublished .muted { font-size: .75rem; }
+
 /* Published and currently live, side by side. The two are only ever shown together
    when they DIFFER, which is the state an operator most needs read at a glance. */
 .deploy-versions { display: flex; flex-direction: column; gap: .25rem; }

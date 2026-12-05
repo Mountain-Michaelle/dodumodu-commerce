@@ -731,6 +731,10 @@ adminRoute.get("/products/:id/status", async (c) => {
       : progress?.state === "running" || progress?.state === "verified" ? "triggered"
         : latest?.buildStatus ?? "pending";
 
+  // Edited since the last publish? Skipped while a build is running: the panel polls then, and the answer is not needed.
+  const unpublishedChanges = progress?.state === "running" ? null
+    : await publishService.hasUnpublishedChanges(db, c.env, product.slug, latest);
+
   const state = resolvePublishState({
     latestPublishRef: latest?.publishRef ?? null,
     buildStatus: effective,
@@ -748,6 +752,8 @@ adminRoute.get("/products/:id/status", async (c) => {
     liveVersion,
     buildStatus: latest?.buildStatus ?? null,
     build: progress,
+    // true: the draft differs from the newest publish, so a rebuild would still serve the OLD content. null: not checked.
+    unpublishedChanges,
     // Why the last dispatch or build failed, in one place for the panel.
     deployError: progress?.error ?? latest?.deployError ?? null,
     deployHttpStatus: latest?.deployHttpStatus ?? null,

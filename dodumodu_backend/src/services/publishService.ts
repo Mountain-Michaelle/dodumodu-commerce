@@ -255,6 +255,22 @@ export const publishService = {
   },
 
   /**
+   * Whether the product has been edited since its newest publish: the fingerprint of what a publish would capture RIGHT NOW,
+   * against the fingerprint stored with that publish (the same hash publish() uses to reuse an unchanged snapshot, so the two
+   * can never disagree). Read-only; null when it cannot be worked out, which the panel treats as "do not claim anything".
+   * A rebuild re-renders the last published snapshot, so without this an edit saved but never published looks like a bug.
+   */
+  async hasUnpublishedChanges(db: Db, env: Env, slug: string, latest: { contentHash: string | null } | null): Promise<boolean | null> {
+    if (!latest?.contentHash) return null; // never published, or published before fingerprints existed: no claim either way
+    try {
+      return (await contentHashOf(await publishService.assemble(db, env, slug))) !== latest.contentHash;
+    } catch (err) {
+      console.error(JSON.stringify({ event: "unpublished_check_failed", slug, error: err instanceof Error ? err.message : String(err) }));
+      return null;
+    }
+  },
+
+  /**
    * Retries the rebuild for an EXISTING snapshot: a new build, the SAME publish ref.
    * Publishes nothing and assembles nothing, so it cannot change what customers receive.
    */
