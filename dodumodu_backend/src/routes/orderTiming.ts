@@ -32,6 +32,7 @@ const schema = z.object({
   rtt: z.number().int().min(0).max(60_000).optional(),
   down: z.number().min(0).max(10_000).optional(),
   save: z.boolean().optional(),
+  warm: z.boolean().optional(),
   pay: z.enum(["cod", "pay_now"]).optional(),
 }).strict();
 
@@ -72,7 +73,7 @@ orderTimingRoute.post("/order-timing", async (c) => {
     await db.insert(orderTimings).values({
       reference: d.ref, attempts: d.attempts, dnsMs: d.dns ?? null, connectMs: d.connect ?? null, tlsMs: d.tls ?? null, ttfbMs: d.ttfb ?? null,
       totalMs: d.total ?? null, serverMs: d.server ?? null, protocol: d.proto || null, netType: d.net || null, rttMs: d.rtt ?? null,
-      downlink: d.down ?? null, saveData: d.save ?? null, colo: tag(cf?.colo), country: tag(cf?.country), payment: d.pay ?? null,
+      downlink: d.down ?? null, saveData: d.save ?? null, colo: tag(cf?.colo), country: tag(cf?.country), payment: d.pay ?? null, warm: d.warm ?? null,
     }).onConflictDoNothing();
   } catch (e) {
     logWarn("order_timing_failed", { message: e instanceof Error ? e.message.slice(0, 120) : "unknown" });

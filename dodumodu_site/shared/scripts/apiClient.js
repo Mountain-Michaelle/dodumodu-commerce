@@ -37,11 +37,24 @@ function readNet(url) {
   } catch { return null; }
 }
 
+// WARM-UP. Opening a connection to the site costs several round trips on a slow phone network (measured: ~0.9 s of a 1.75 s order on 3G).
+// Once the form is first complete, one tiny same-origin GET (the Worker's /health, ~15 bytes) opens it while the customer reads the
+// form over, so the order request finds a connection ready. Once per page, never when the customer asked to save data, never an error.
+let warm = false;
+export function warmConnection() {
+  try {
+    const c = /** @type {any} */ (navigator).connection;
+    if (warm || (c && c.saveData)) return;
+    warm = true;
+    fetch(`${API_BASE}/health`, { cache: "no-store" }).catch(() => {});
+  } catch { /* an optimisation, nothing more */ }
+}
+
 /** Sends the numbers for an ACCEPTED order, once, as a silent beacon (no preflight, survives the page change). */
 export function sendOrderTiming(reference, attempts, payment) {
   try {
     if (!lastNet || !reference) return;
-    const body = JSON.stringify({ ref: String(reference).slice(0, 40), attempts, pay: payment === "pay_now" ? "pay_now" : "cod", ...lastNet });
+    const body = JSON.stringify({ ref: String(reference).slice(0, 40), attempts, pay: payment === "pay_now" ? "pay_now" : "cod", warm, ...lastNet });
     lastNet = null;
     const url = `${API_BASE}/order-timing`;
     if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) return;

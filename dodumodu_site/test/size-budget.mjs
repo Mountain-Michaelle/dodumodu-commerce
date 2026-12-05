@@ -71,7 +71,7 @@ const BUDGETS = {
   // 13.0 (was 12.9): an abandoned bot check now also removes Cloudflare's script and global and is never loaded again by Pay now (~0.1 KB gzipped).
   // 14.3 (was 13.7): the silent client error reporter (errorReport.js: scrubbing, de-duplication, beacon send; ~0.5 KB gzipped), less the
   // on-page #tsdebug trail that was removed. It lets real-phone failures reach the server logs instead of nowhere.
-  js: 14.9 * 1024,     // 14.9 (was 14.6): order-timing beacon (Resource Timing numbers, ~0.4 KB gzipped); earlier: 14.6 (was 14.45): default 'Buy N, save X%' teaser on package cards (~0.1 KB gzipped); earlier: 14.45 (was 14.3): quantity guard + older-Android-safe review list on top of the bottom order button (~0.1 KB); earlier: the whole customer bundle
+  js: 15.0 * 1024,     // 15.0 (was 14.9): connection warm-up, one tiny GET once the form is complete (~0.1 KB gzipped); earlier: 14.9 (was 14.6): order-timing beacon (Resource Timing numbers, ~0.4 KB gzipped); earlier: 14.6 (was 14.45): default 'Buy N, save X%' teaser on package cards (~0.1 KB gzipped); earlier: 14.45 (was 14.3): quantity guard + older-Android-safe review list on top of the bottom order button (~0.1 KB); earlier: the whole customer bundle
   // Everything the first paint needs, excluding the hero image (which is a
   // separate, cacheable, content-negotiated request). This is the number that
   // decides whether a customer on a poor connection sees the product.
@@ -273,7 +273,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
 // css pin moved again: no underline on the header button (+1 declaration).
-const EXPECTED_CUSTOMER = { js: "site.6592e3b1.min.js", css: "site.b058dc78.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.f9d749eb.min.js", css: "site.b058dc78.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

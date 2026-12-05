@@ -626,6 +626,7 @@ export const orderTimings = pgTable("order_timings", {
   colo: text("colo"),
   country: text("country"),
   payment: text("payment"),
+  warm: boolean("warm"), // true = the connection warm-up had been sent before this order
 }, (t) => ({ createdIdx: index("order_timings_created_idx").on(t.createdAt) }));
 
 export const visitorAnalyticsMeta = pgTable("visitor_analytics_meta", {
