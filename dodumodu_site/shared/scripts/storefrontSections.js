@@ -33,7 +33,9 @@ export const DEFAULT_STOREFRONT = {
     howToUse: section(70), order: section(80), faq: section(90),
     finalCta: section(100), footer: section(110),
   },
-  nav: { orderText: 'Order Now ↓', homeText: 'Home', categoryText: 'Serums' },
+  nav: { orderText: 'Order Now', homeText: 'Home', categoryText: 'Serums' },
+  // Phone-only bottom order button. A stored {} keeps it ON, reading 'Place your order now'.
+  dock: { enabled: true, text: 'Place your order now' },
   summary: {
     showRating: true, showDeliveryBadge: true, showSummary: true,
     showTrustBadges: true, showButton: true,

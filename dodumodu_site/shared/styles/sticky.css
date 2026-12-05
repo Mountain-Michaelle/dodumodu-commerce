@@ -53,3 +53,18 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 #testimonials{min-height:200px}
 @media (max-width:767px){#testimonials{min-height:220px}}
 @media (max-width:380px){#testimonials{min-height:240px}}
+/* ---- phone-only bottom order button. Translucent dark green (88% alpha): white text is >= 7.3:1 even over a pure-white page (the worst
+   case; checked in scripts/order-dock.check.mjs). No backdrop-filter on purpose: blur is GPU-heavy on low-end Android. Not fixed in one place: it rides stick.js's header state (body.stick-on: past the intro,
+   before the form) and rests once the form has passed (body.dock-off). visibility:hidden while resting, so it cannot be tabbed
+   to or tapped, and it never reserves layout space (position:fixed, pointer-events only on the button itself). */
+.order-dock{display:none}
+@media (max-width:767px){
+  .order-dock{display:block;position:fixed;left:0;right:0;bottom:0;z-index:40;padding:0 16px calc(12px + env(safe-area-inset-bottom));pointer-events:none;visibility:hidden;transform:translateY(130%);transition:transform .25s ease,visibility 0s linear .25s}
+  body.stick-on:not(.dock-off) .order-dock{visibility:visible;transform:none;transition:transform .25s ease}
+  .order-dock-btn{display:flex;align-items:center;justify-content:center;max-width:420px;min-height:48px;margin:0 auto;padding:12px 20px;border-radius:999px;background:rgba(8,77,2,.88);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:1rem;font-weight:700;text-decoration:none;text-shadow:0 1px 1px rgba(0,0,0,.35);box-shadow:0 4px 14px rgba(43,35,32,.2);pointer-events:auto;-webkit-tap-highlight-color:transparent}
+  .order-dock-btn:active{transform:translateY(1px)}
+  .order-dock-btn:focus-visible{outline:3px solid rgba(207,127,0,.5)}
+}
+/* a landscape phone has no height to spare: the bar would cover a third of the screen */
+@media (max-width:767px) and (max-height:430px){.order-dock{display:none}}
+@media (prefers-reduced-motion:reduce){.order-dock,body.stick-on:not(.dock-off) .order-dock{transition:none}}
