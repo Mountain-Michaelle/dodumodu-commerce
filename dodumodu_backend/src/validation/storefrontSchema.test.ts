@@ -38,3 +38,14 @@ test("a save patches only the submitted keys; arrays replace wholesale", () => {
   ]);
   assert.deepEqual(patchLeaves({}), []);
 });
+
+test("the bottom order button accepts on/off and short text, and rejects blank, long or unknown settings", () => {
+  const ok = (dock: unknown) => productPageUpsertSchema.safeParse({ storefront: { dock } }).success;
+  assert.equal(ok({ enabled: false }), true);
+  assert.equal(ok({ text: "Buy now, pay on delivery" }), true);
+  assert.equal(ok({ enabled: true, text: "Order Now" }), true);
+  assert.equal(ok({ text: "   " }), false, "blank text");
+  assert.equal(ok({ text: "x".repeat(41) }), false, "over 40 characters");
+  assert.equal(ok({ colour: "red" }), false, "no styling keys");
+  assert.equal(ok({ enabled: "no" }), false);
+});

@@ -57,6 +57,15 @@ try {
   check("returns when scrolling back up above the form", back.visible);
 
   const href = await page.evaluate(() => document.querySelector(".order-dock-btn").getAttribute("href"));
+  // Contrast, worst case: the translucent fill composited over pure white (the lightest thing that can sit behind it).
+  const col = await page.evaluate(() => { const c = getComputedStyle(document.querySelector(".order-dock-btn")); return { bg: c.backgroundColor, fg: c.color }; });
+  const num = (v) => v.match(/[\d.]+/g).map(Number);
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const [br, bg, bb, ba = 1] = num(col.bg), over = [br, bg, bb].map((v) => v * ba + 255 * (1 - ba));
+  const ratio = (1.05) / (lum(over) + 0.05);
+  check("translucent (see-through) background", ba < 1 && ba > 0.5, `alpha=${ba}`);
+  check("text contrast >= 7:1 even over a pure-white page", ratio >= 7, `${ratio.toFixed(2)}:1`);
   check("button points at the order form", href === "#order-form");
   await page.tap(".order-dock-btn");
   await sleep(800);
@@ -78,6 +87,31 @@ try {
   await dp.evaluate(() => window.scrollTo(0, 1500)); await sleep(450);
   const dshown = await dp.evaluate(() => getComputedStyle(document.querySelector(".order-dock")).display !== "none");
   check("never shown on desktop", !dshown);
+
+  // A landscape phone has no height to spare: the button must not exist there.
+  const land = await browser.newContext({ viewport: { width: 800, height: 390 }, isMobile: true, hasTouch: true });
+  const lp = await land.newPage();
+  await lp.goto(`${srv.base}/p/`, { waitUntil: "load" });
+  await lp.evaluate(() => window.scrollTo(0, 1500)); await sleep(450);
+  check("hidden on a landscape phone", await lp.evaluate(() => getComputedStyle(document.querySelector(".order-dock")).display === "none"));
+
+  // Low-end phone: 6x CPU slowdown, 60 quick scroll flicks. The page must stay responsive: no long task over 200 ms from
+  // the show/hide logic, and the button still shows afterwards.
+  const slow = await browser.newContext({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true });
+  const sp = await slow.newPage();
+  const cdp = await slow.newCDPSession(sp);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  await sp.goto(`${srv.base}/p/`, { waitUntil: "load" }); await sleep(800);
+  await sp.evaluate(() => { window.__long = []; new PerformanceObserver((l) => l.getEntries().forEach((e) => window.__long.push(e.duration))).observe({ entryTypes: ["longtask"] }); });
+  const t0 = Date.now();
+  for (let i = 0; i < 60; i++) { await sp.evaluate((y) => window.scrollTo(0, y), 400 + (i % 2 ? 900 : 0) + i * 20); await sleep(16); }
+  const flickMs = Date.now() - t0;
+  await sp.evaluate(() => window.scrollTo(0, document.querySelector("#benefits").getBoundingClientRect().top + scrollY + 300)); await sleep(700);
+  const long = await sp.evaluate(() => window.__long);
+  const worst = Math.max(0, ...long);
+  const stillOk = await sp.evaluate(() => getComputedStyle(document.querySelector(".order-dock")).visibility === "visible");
+  check("responsive on a 6x-slower CPU (no long task > 200 ms while scrolling)", worst <= 200, `worst long task ${Math.round(worst)} ms, 60 flicks in ${flickMs} ms`);
+  check("still shows correctly after rapid scrolling", stillOk);
 } finally {
   await browser.close(); srv.server.close();
 }

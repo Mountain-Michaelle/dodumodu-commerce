@@ -34,6 +34,8 @@ export const DEFAULT_STOREFRONT = {
     finalCta: section(100), footer: section(110),
   },
   nav: { orderText: 'Order Now ↓', homeText: 'Home', categoryText: 'Serums' },
+  // Phone-only bottom order button. A stored {} keeps it ON, reading 'Order Now'.
+  dock: { enabled: true, text: 'Order Now' },
   summary: {
     showRating: true, showDeliveryBadge: true, showSummary: true,
     showTrustBadges: true, showButton: true,

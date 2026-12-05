@@ -417,10 +417,10 @@ export function renderProductWith(template, snapshot, opts = {}) {
       ? '<a href="#order-form" class="skip-link">Skip to order form</a>'
       : '<a href="#main-content" class="skip-link">Skip to main content</a>',
     HEADER_STICK_ATTRS: ` data-stick data-stick-show="100" data-stick-hide="${stickTarget}" data-stick-hide-px="50"`,
-    // Phone-only bottom order button. Shown by the same stick.js state as the header (body.stick-on) and tucked away by
-    // CSS while the order form is on screen or already passed, so it never covers the form or the footer.
-    ORDER_DOCK: orderEnabled
-      ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.nav.orderText)}</a></div>` : '',
+    // Phone-only bottom order button, managed per product in the admin (storefront.dock). Shown by the same stick.js state
+    // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
+    ORDER_DOCK: orderEnabled && storefront.dock.enabled
+      ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Order Now')}</a></div>` : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
     CATEGORY_TEXT: escapeHtml(storefront.nav.categoryText),
