@@ -20,11 +20,11 @@ let lastNet = null;
 function readNet(url) {
   try {
     const list = performance.getEntriesByName(new URL(url, location.href).href, "resource");
-    const e = list[list.length - 1];
+    const e = /** @type {any} */ (list[list.length - 1]); // PerformanceResourceTiming
     if (!e) return null;
     const r = (n) => (n > 0 ? Math.round(n) : 0);
-    const st = (e.serverTiming || []).find((t) => t.name === "app");
-    const c = navigator.connection || {};
+    const st = (e.serverTiming || []).find((/** @type {any} */ t) => t.name === "app");
+    const c = /** @type {any} */ (navigator).connection || {};
     return {
       dns: r(e.domainLookupEnd - e.domainLookupStart), connect: r(e.connectEnd - e.connectStart),
       tls: e.secureConnectionStart > 0 ? r(e.connectEnd - e.secureConnectionStart) : 0,
@@ -66,7 +66,7 @@ export async function createOrder(payload, idempotencyKey, opts) {
     });
     try { data = await res.json(); } catch (e) { if (ctl && ctl.signal.aborted) throw e; /* non-JSON error body */ }
   } catch (e) {
-    if (ctl && ctl.signal.aborted) { const t = new Error("The request took too long"); t.timedOut = true; throw t; } // no status: treated as a dropped connection
+    if (ctl && ctl.signal.aborted) { const t = /** @type {any} */ (new Error("The request took too long")); t.timedOut = true; throw t; } // no status: treated as a dropped connection
     throw e;
   } finally { clearTimeout(timer); }
 
