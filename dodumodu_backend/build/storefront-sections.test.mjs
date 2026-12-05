@@ -154,3 +154,16 @@ test('partial merges keep unrelated settings and malformed values fall back to d
   assert.equal(bad.sections.faq.order, 90)
   assert.ok(!('rogue' in bad))
 })
+
+test('bottom order button: on by default, text and visibility come from the admin, text is escaped, never without an order form', () => {
+  const dock = (html) => (html.match(/<div class="order-dock">[\s\S]*?<\/div>/) || [''])[0]
+  const def = dock(render())
+  assert.ok(def.includes('href="#order-form"') && def.includes('>Order Now</a>'), 'default: on, "Order Now"')
+  assert.ok(dock(render({ dock: { text: 'Buy now - pay on delivery' } })).includes('>Buy now - pay on delivery</a>'), 'custom text')
+  const hostile = dock(render({ dock: { text: '<img src=x onerror=alert(1)>' } }))
+  assert.ok(!hostile.includes('<img') && hostile.includes('&lt;img'), 'escaped')
+  assert.equal(dock(render({ dock: { enabled: false } })), '', 'disabled in admin -> not in the page at all')
+  assert.equal(dock(render({ sections: { order: { enabled: false } } })), '', 'no order form -> no button pointing at it')
+  assert.ok(dock(render({ dock: { text: '   ' } })).includes('>Order Now</a>'), 'blank text falls back')
+  assert.ok(!render().match(/\{\{[A-Z_]+\}\}/), 'no placeholder leaks')
+})

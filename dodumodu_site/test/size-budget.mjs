@@ -82,7 +82,8 @@ const BUDGETS = {
   // 30.05 (was 29.9): the storefront section CSS above (~0.1 KB gzipped).
   // 30.25 (was 30.05): plus the animated order review (CSS ~0.1 KB, JS gate/animation toggle ~0.1 KB).
   // 30.9 (was 30.25): the same +0.55 KB of JavaScript (error reporter).
-  criticalPath: 30.9 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
+  // 31.0 (was 30.9): the phone-only bottom order button's CSS (~0.2 KB gzipped, translucent pill + landscape rule) and its ~0.1 KB of markup.
+  criticalPath: 31.0 * 1024,  // 27.3 (was 26.9): the bundle above (main allows 27.1); earlier: +0.2: the bundle above, less the inline Turnstile callback that was removed from the page (main allows 27.1);  // +0.5 JS and +0.2 CSS for the shared orange-red message banner;  // 25.2 + 0.4 with the bundle above (Batch 1 runtime corrections);  // 22.8 + 1.0 KB of bot-check logic (self-restart, late completion) + 0.6 KB es2015 lowering / received flow
 };
 
 // The built page carries NO inline CSS: the source page's <style> is generated
@@ -269,7 +270,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // price box is gone), so both customer bundles moved on purpose.
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
-const EXPECTED_CUSTOMER = { js: "site.26e96499.min.js", css: "site.e31fcd70.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.26e96499.min.js", css: "site.f58c95bb.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

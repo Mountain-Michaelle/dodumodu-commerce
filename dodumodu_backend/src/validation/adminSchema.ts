@@ -279,6 +279,7 @@ export const storefrontSchema = z.object({
   nav: z.object({
     orderText: labelText(120).optional(), homeText: labelText(80).optional(), categoryText: labelText(80).optional(),
   }).strict().optional(),
+  dock: z.object({ enabled: z.boolean().optional(), text: labelText(40).optional() }).strict().optional(),
   summary: z.object({
     showRating: z.boolean().optional(), showDeliveryBadge: z.boolean().optional(),
     showSummary: z.boolean().optional(), showTrustBadges: z.boolean().optional(),

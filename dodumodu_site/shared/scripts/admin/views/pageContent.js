@@ -109,6 +109,10 @@ export function openPageContentEditor(product) {
         adminField({ name: "nav_homeText", label: "Home breadcrumb label", value: storefront.nav.homeText }),
         adminField({ name: "nav_categoryText", label: "Category breadcrumb label", value: storefront.nav.categoryText }),
       ])),
+      group("Bottom order button (phones)", [grid([
+        adminField({ name: "dock_enabled", label: "Show the bottom order button on phones", type: "checkbox", value: storefront.dock.enabled }),
+        adminField({ name: "dock_text", label: "Button text", value: storefront.dock.text, hint: "Up to 40 characters. It appears after the visitor scrolls past the intro and rests while the order form is on screen." }),
+      ])]),
       group("Product gallery and summary", [
         grid([
           adminField({ name: "heroAlt", label: "Main image alt text", value: content.heroAlt || "" }),
@@ -149,6 +153,8 @@ export function openPageContentEditor(product) {
             storefront.sections[id].order = Number(values[`section_${id}_order`]);
           }
           for (const key of ["orderText", "homeText", "categoryText"]) storefront.nav[key] = values[`nav_${key}`];
+          storefront.dock.enabled = values.dock_enabled;
+          storefront.dock.text = values.dock_text;
           for (const key of SUMMARY_FLAGS) storefront.summary[key] = values[`summary_${key}`];
           storefront.summary.buttonText = values.summary_buttonText;
           for (const key of ["middleCta", "finalCta"]) {
