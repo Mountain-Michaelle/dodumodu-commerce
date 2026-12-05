@@ -9,6 +9,7 @@ import {
 } from "../ui.js";
 import { markAsSpam, revertSpamFlag } from "./spam.js";
 import { paymentSection } from "./paymentPanel.js";
+import { timingRows } from "./orderTiming.js";
 import { orderBadges, orderEvidenceSection, duplicateSummary, checkOutcome, reasonChip } from "./evidence.js";
 
 // Orders placed with packages carry what was chosen (orders.package_items). These two helpers are the only
@@ -892,6 +893,9 @@ export function ordersView({ shell, identity }) {
             el("span", { class: "muted", text: order.state }))],
           ["Notes from customer", order.questionNotes || el("span", { class: "muted", text: "None" })],
         ]),
+
+        el("h3", { class: "detail-heading", text: "Order speed" }),
+        definitionList(timingRows(data.timing)),
 
         el("h3", { class: "detail-heading", text: "What was ordered" }),
         definitionList([

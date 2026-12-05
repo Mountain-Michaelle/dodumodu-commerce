@@ -1345,3 +1345,8 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .payment-raw summary { cursor: pointer; font-size: .75rem; }
 .payment-raw pre { margin: .375rem 0 0; padding: .5rem; max-height: 12rem; overflow: auto; font-size: .75rem; background: var(--surface-alt); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .badge-neutral { background: var(--surface-alt); color: var(--text-muted); }
+
+/* Order speed on the order modal (views/orderTiming.js): the verdict word, readable on the modal's light background. */
+.speed-good { color: var(--ok); }
+.speed-fair { color: var(--warn); }
+.speed-slow { color: var(--danger); }
