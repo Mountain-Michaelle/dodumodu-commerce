@@ -1,4 +1,4 @@
-import { getPageData, createOrder, sendOrderTiming } from "./apiClient.js";
+import { getPageData, createOrder, sendOrderTiming, warmConnection } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
@@ -188,6 +188,24 @@ export function initProductPage({ slug, productId }) {
   optional("turnstile", () => armTurnstile(form, () => validateOrderForm(form, {
     maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages(),
   }).valid));
+
+  // Connection warm-up: the first time the form is complete (typing paused, or a restored draft), open the connection to the site now
+  // so Place order does not pay for it. One tiny request, once (see warmConnection).
+  optional("warmup", () => {
+    let t = 0, done = false;
+    const look = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (done || !validateOrderForm(form, { maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages() }).valid) return;
+        done = true;
+        form.removeEventListener("input", look); form.removeEventListener("change", look);
+        warmConnection();
+      }, 500);
+    };
+    form.addEventListener("input", look, { passive: true });
+    form.addEventListener("change", look, { passive: true });
+    look(); // a form restored from a saved draft is already complete
+  });
 
   // The gallery, testimonials, prices and delivery options are all printed into a published page, so rendering needs no
   // backend request. Only a page built without them (local dev, the source page) falls back to the API.
