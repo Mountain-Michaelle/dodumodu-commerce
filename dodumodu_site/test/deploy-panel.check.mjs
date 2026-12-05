@@ -46,5 +46,18 @@ ok("an automatic build says it was internally triggered (finished)",
 ok("a person's build carries no 'internally triggered' note",
   !/nternally triggered/.test(txt(renderDeploymentStatus({ ...base, state: "LIVE", build: { state: "verified", triggeredBy: "me@example.com", steps: [] } }, { onRetry: noop }))));
 
+// Saved but not published: say so, offer Publish, and never when a build is running or nothing differs.
+const unpub = (over, opts) => renderDeploymentStatus({ ...base, state: "LIVE", build: { state: "verified", steps: [] }, ...over }, opts);
+let published = 0;
+const withBtn = unpub({ unpublishedChanges: true }, { onRetry: noop, onPublish: () => { published++; } });
+ok("unpublished changes: a clear notice is shown", /Unpublished changes/.test(withBtn.textContent) && /last published version/.test(withBtn.textContent));
+const pubBtn = [...withBtn.querySelectorAll("button")].find((x) => x.textContent === "Publish changes");
+ok("unpublished changes: a 'Publish changes' button is offered", Boolean(pubBtn));
+pubBtn?.click();
+ok("and it calls the publish flow", published === 1);
+ok("no notice when nothing differs", !/Unpublished changes/.test(unpub({ unpublishedChanges: false }, { onRetry: noop, onPublish: noop }).textContent));
+ok("no claim when the check was skipped (null)", !/Unpublished changes/.test(unpub({ unpublishedChanges: null }, { onRetry: noop, onPublish: noop }).textContent));
+ok("no notice while a build is running", !/Unpublished changes/.test(unpub({ unpublishedChanges: true, build: { state: "running", steps: [] } }, { onRetry: noop, onPublish: noop }).textContent));
+
 console.log(failures === 0 ? "\nDEPLOY PANEL CHECKS PASSED" : `\n${failures} DEPLOY PANEL CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

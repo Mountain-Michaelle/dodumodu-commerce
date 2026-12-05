@@ -1,3 +1,4 @@
+import { contentHashOf } from "./publishRef";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { publishService } from "./publishService";
@@ -281,4 +282,20 @@ test("republishAffected for one product does nothing when that product was never
   } finally {
     publishesRepo.latestForProduct = saved.latest; productsRepo.findById = saved.find; publishService.publish = saved.pub;
   }
+});
+
+test("hasUnpublishedChanges compares what a publish would capture now with the newest publish's fingerprint", async () => {
+  const original = publishService.assemble;
+  const payload = { slug: "a", publishedAt: "t1", product: { price: 1900000 } };
+  try {
+    publishService.assemble = (async () => ({ ...payload, publishedAt: "t2" })) as never;
+    const hash = await contentHashOf(payload);
+    assert.equal(await publishService.hasUnpublishedChanges({} as never, {} as never, "a", { contentHash: hash }), false, "same content (publishedAt ignored)");
+    publishService.assemble = (async () => ({ ...payload, product: { price: 3000000 } })) as never;
+    assert.equal(await publishService.hasUnpublishedChanges({} as never, {} as never, "a", { contentHash: hash }), true, "an edited price");
+    assert.equal(await publishService.hasUnpublishedChanges({} as never, {} as never, "a", null), null, "never published: no claim");
+    assert.equal(await publishService.hasUnpublishedChanges({} as never, {} as never, "a", { contentHash: null }), null, "legacy publish without a fingerprint: no claim");
+    publishService.assemble = (async () => { throw new Error("db down"); }) as never;
+    assert.equal(await publishService.hasUnpublishedChanges({} as never, {} as never, "a", { contentHash: hash }), null, "a failed read makes no claim");
+  } finally { publishService.assemble = original; }
 });

@@ -79,7 +79,7 @@ export function stateDetail(status) {
 /** Marks the build the Worker queued by itself after a new code build went live (services/internalRebuildService.ts). */
 export const INTERNAL_TRIGGER = "system:internal";
 
-export function renderDeploymentStatus(status, { onRetry } = {}) {
+export function renderDeploymentStatus(status, { onRetry, onPublish } = {}) {
   const building = status.state === "DEPLOYING" || status.build?.state === "running";
   const internal = status.build?.triggeredBy === INTERNAL_TRIGGER;
   const publishRow = el("div", { class: "deploy-version" },
@@ -99,6 +99,15 @@ export function renderDeploymentStatus(status, { onRetry } = {}) {
     el("span", { class: "deploy-text" },
       el("strong", { text: stateLabel(status.state) }),
       el("span", { class: "muted", text: stateDetail(status) })));
+
+  // Saved but not published: customers (and any rebuild) still get the LAST PUBLISHED content, so say so and offer the step.
+  const unpublished = status.unpublishedChanges === true && !building
+    ? el("div", { class: "deploy-unpublished", role: "status" },
+      el("span", { class: "deploy-text" },
+        el("strong", { text: "Unpublished changes" }),
+        el("span", { class: "muted", text: "You edited this product after the last publish. The live page, and Rebuild, still use the last published version." })),
+      onPublish ? el("button", { class: "button button-primary", type: "button", text: "Publish changes", onclick: onPublish }) : null)
+    : null;
 
   const actions = el("div", { class: "deploy-actions" },
     // Always offered when the storefront URL is known: reading the real page is how
@@ -155,6 +164,7 @@ export function renderDeploymentStatus(status, { onRetry } = {}) {
           + `${status.deployAttempts ? `\nAttempts: ${status.deployAttempts}` : ""}`
           + `${status.deployAttemptedAt ? `\nAt: ${new Date(status.deployAttemptedAt).toLocaleString()}` : ""}` }))
       : null,
+    unpublished,
     el("div", { class: "deploy-versions" }, publishRow, liveRow),
     actions);
 }

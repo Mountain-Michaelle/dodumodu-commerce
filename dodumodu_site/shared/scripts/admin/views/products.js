@@ -752,7 +752,7 @@ async function loadDeploymentStatus(product, host) {
   const refresh = () => loadDeploymentStatus(product, host);
   try {
     const status = await api.get(`/products/${product.id}/status`);
-    mountDeploymentStatus(host, status, { onRetry: () => retryDeploy(product, refresh) });
+    mountDeploymentStatus(host, status, { onRetry: () => retryDeploy(product, refresh), onPublish: () => openPublish(product) });
     // While a build runs the panel keeps itself current: poll until it is live or failed, and stop as soon as
     // the panel is closed. A stale "deploying" is exactly what this exists to prevent.
     clearTimeout(host._pollTimer);
