@@ -20,8 +20,10 @@ export function timingRows(t) {
   return [
     ["Order speed", el("span", { class: v ? `strong speed-${v[0]}` : "", text: v ? `${v[1]} · ${ms(t.totalMs)} in total` : "—" })],
     ["Opening the connection", t.connectMs === null ? "—" : reused ? "None needed (connection was reused)" : `${ms(t.connectMs)} (secure handshake ${ms(t.tlsMs)})`],
+    ...(t.stallMs !== null && t.stallMs !== undefined ? [["Browser wait before sending", ms(t.stallMs)]] : []),
     ["Network travel", network === null ? "—" : ms(network)],
     ["Server work", ms(t.serverMs)],
+    ...(t.downloadMs !== null && t.downloadMs !== undefined ? [["Receiving the answer", ms(t.downloadMs)]] : []),
     ["Tries", t.attempts > 1 ? `${t.attempts} (the first ${t.attempts - 1} failed or timed out)` : "1 (first try)"],
     ["Connection warm-up", t.warm === true ? "Sent before the order" : t.warm === false ? "Not sent" : "Unknown (older page)"],
     ["Phone network", [t.netType ? t.netType.toUpperCase() : null, t.rttMs ? `${t.rttMs} ms round trip` : null, t.protocol ? t.protocol.toUpperCase() : null, t.saveData ? "data saver on" : null].filter(Boolean).join(" · ") || "—"],

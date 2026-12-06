@@ -626,6 +626,8 @@ export const orderTimings = pgTable("order_timings", {
   colo: text("colo"),
   country: text("country"),
   payment: text("payment"),
+  stallMs: integer("stall_ms"), // the browser's wait before the request could start
+  downloadMs: integer("download_ms"), // first byte -> last byte of the answer
   warm: boolean("warm"), // true = the connection warm-up had been sent before this order
 }, (t) => ({ createdIdx: index("order_timings_created_idx").on(t.createdAt) }));
 

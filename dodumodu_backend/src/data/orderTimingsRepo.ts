@@ -9,7 +9,7 @@ export const orderTimingsRepo = {
       attempts: orderTimings.attempts, dnsMs: orderTimings.dnsMs, connectMs: orderTimings.connectMs, tlsMs: orderTimings.tlsMs,
       ttfbMs: orderTimings.ttfbMs, totalMs: orderTimings.totalMs, serverMs: orderTimings.serverMs, protocol: orderTimings.protocol,
       netType: orderTimings.netType, rttMs: orderTimings.rttMs, downlink: orderTimings.downlink, saveData: orderTimings.saveData,
-      colo: orderTimings.colo, country: orderTimings.country, warm: orderTimings.warm,
+      colo: orderTimings.colo, country: orderTimings.country, warm: orderTimings.warm, stallMs: orderTimings.stallMs, downloadMs: orderTimings.downloadMs,
     }).from(orderTimings).where(eq(orderTimings.reference, reference)).limit(1);
     return row ?? null;
   },

@@ -28,7 +28,10 @@ function readNet(url) {
     return {
       dns: r(e.domainLookupEnd - e.domainLookupStart), connect: r(e.connectEnd - e.connectStart),
       tls: e.secureConnectionStart > 0 ? r(e.connectEnd - e.secureConnectionStart) : 0,
-      ttfb: r(e.responseStart - e.requestStart), total: r(e.duration), ...(st ? { server: r(st.duration) } : {}),
+      ttfb: r(e.responseStart - e.requestStart), total: r(e.duration),
+      // stall = the browser's own wait before the request could even start (queueing behind other requests, a connection race);
+      // dl = the response arriving after its first byte. With dns, connect and ttfb these add up to total.
+      stall: r(e.requestStart - e.startTime - (e.connectEnd - e.domainLookupStart)), dl: r(e.responseEnd - e.responseStart), ...(st ? { server: r(st.duration) } : {}),
       ...(e.nextHopProtocol ? { proto: String(e.nextHopProtocol).slice(0, 12) } : {}),
       ...(c.effectiveType ? { net: String(c.effectiveType).slice(0, 12) } : {}),
       ...(Number.isFinite(c.rtt) ? { rtt: Math.round(c.rtt) } : {}), ...(Number.isFinite(c.downlink) ? { down: c.downlink } : {}),
