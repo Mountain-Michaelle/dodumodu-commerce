@@ -659,8 +659,8 @@ ok("reference: the webhook's lookup folds case, or paid orders are never marked 
 const thankYou = readFileSync(new URL("../thank-you.html", import.meta.url), "utf8");
 // "/" and not /products/<slug>/: the Worker serves the flagship at "/" and product pages at /<slug>/,
 // it has no /products/ route, so the old target was a 404 in production.
-ok("thank-you: there is a real link back to the order page",
-  /<a class="back-link" href="\/">/.test(thankYou));
+ok("thank-you: the way back is the product page the order came from, never the homepage",
+  /id="home-back"/.test(thankYou) && !/<a class="back-link" href="\/"/.test(thankYou) && !/class="brand-bar" href="\/"/.test(thankYou) && /productPage/.test(thankYou));
 ok("thank-you: makes no stylesheet request (the /__SITE_CSS__ link 404'd from the Worker)",
   !/<link[^>]+rel="stylesheet"/.test(thankYou) && !thankYou.includes("__SITE_CSS__"));
 ok("thank-you: carries the current logo artwork, not the old 2030-wide one",
