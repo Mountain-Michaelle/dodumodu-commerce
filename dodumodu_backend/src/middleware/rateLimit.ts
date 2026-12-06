@@ -1,7 +1,6 @@
 import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import { ACCESS_EMAIL_HEADER } from "../auth/adminAuth";
-import { afterResponse } from "../auth/ctx";
 
 
 
@@ -18,37 +17,51 @@ import { afterResponse } from "../auth/ctx";
 // canonical phone identity, and atomic counters. Deleting it here is deliberate -
 // two limiters on one endpoint is how a block arrives from the wrong one.
 
-// Simple fixed-window counter in KV. Good enough for V1 — don't build anything
-// elaborate. Shared mobile networks put many legitimate customers behind one
-// IP, so these limits (env-configurable) will likely need tuning after real traffic.
-async function checkAndIncrement(kv: KVNamespace, key: string, limit: number, windowSeconds: number) {
-  const current = await kv.get(key);
-  const count = current ? parseInt(current, 10) : 0;
-  if (count >= limit) return false;
-  await kv.put(key, String(count + 1), { expirationTtl: windowSeconds });
+// Fixed-window counters kept in THIS instance's memory. They used to live in Workers KV, and that is what exhausted the KV quota: every
+// admin request (the console's 3 s build-status polling included), every payment-status poll and every callback cost one KV read plus
+// one KV write, and the free plan allows only 1,000 writes a day. These limits are a brake on a runaway script or a stolen session, not
+// an exact meter, so a per-instance count is the right tool: no KV, no network hop, nothing to run out of. The cost is that each
+// Worker instance counts for itself, so the ceiling is approximate across instances. Orders are NOT limited here: orderGuard
+// counts them atomically in Postgres.
+//
+// The KV binding object is used only as the IDENTITY of a store (a WeakMap key): it is never read or written. That keeps stores
+// separate per binding, so tests (which hand each case its own stub) do not share counters.
+type Window = { count: number; resetAt: number };
+const stores = new WeakMap<object, Map<string, Window>>();
+const looseStore = new Map<string, Window>();
+const MAX_KEYS = 5000;
+
+function storeFor(owner: unknown): Map<string, Window> {
+  if (!owner || typeof owner !== "object") return looseStore;
+  let s = stores.get(owner);
+  if (!s) { s = new Map(); stores.set(owner, s); }
+  return s;
+}
+
+/** Counts one hit for `key`; false when the window's limit is already used. Expired windows start afresh. */
+function hit(owner: unknown, key: string, limit: number, windowSeconds: number, now = Date.now()): boolean {
+  const s = storeFor(owner);
+  if (s.size >= MAX_KEYS) {
+    for (const [k, w] of s) if (w.resetAt <= now) s.delete(k);
+    if (s.size >= MAX_KEYS) s.clear(); // a flood of distinct keys: forget them rather than grow without bound
+  }
+  const w = s.get(key);
+  if (!w || now >= w.resetAt) { s.set(key, { count: 1, resetAt: now + windowSeconds * 1000 }); return true; }
+  if (w.count >= limit) return false;
+  w.count += 1;
   return true;
 }
 
+/** Test helper: the counter keys held for a binding. */
+export function rateLimitKeys(owner: unknown): string[] { return [...storeFor(owner).keys()]; }
 
-/**
- * The console variant. Same counter, but it never makes an operator wait on the slow part:
- *  - the counter WRITE goes to the background (Worker: waitUntil; Node: inline). KV writes are slow and capped at one per
- *    second per key, and the console opens with a burst of reads that all charge the same key - awaiting each write made
- *    every one of them wait, and a rejected write used to surface as an error page.
- *  - a KV failure lets the request through. These limits are a brake on a stolen session or a runaway script, and the
- *    session check has already authenticated the operator; a limiter outage must not lock the business out of its own console.
- */
-async function checkAndIncrementQuick(c: Context, kv: KVNamespace, key: string, limit: number, windowSeconds: number) {
-  let count = 0;
-  try {
-    const current = await kv.get(key);
-    count = current ? parseInt(current, 10) || 0 : 0;
-  } catch {
-    return true;
-  }
-  if (count >= limit) return false;
-  await afterResponse(c, kv.put(key, String(count + 1), { expirationTtl: windowSeconds }));
-  return true;
+async function checkAndIncrement(kv: KVNamespace, key: string, limit: number, windowSeconds: number) {
+  return hit(kv, key, limit, windowSeconds);
+}
+
+/** The console variant (same counter). It can never fail or wait: there is no KV to be slow, rejected or down. */
+async function checkAndIncrementQuick(_c: Context, kv: KVNamespace, key: string, limit: number, windowSeconds: number) {
+  return hit(kv, key, limit, windowSeconds);
 }
 
 /** General API rate limit — per IP. */
