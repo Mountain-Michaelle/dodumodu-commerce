@@ -7,7 +7,7 @@ import {
 import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
 import {
   normalizeStorefront, SECTION_IDS, SECTION_LABELS,
-  CTA_ALIGNMENTS, CTA_BACKGROUNDS, DEFAULT_TRUST_BADGES,
+  CTA_ALIGNMENTS, CTA_BACKGROUNDS, CTA_FONT_SIZES, DEFAULT_TRUST_BADGES,
 } from "../../storefrontSections.js";
 
 const grid = (fields) => el("div", { class: "field-grid field-grid-2" }, fields);
@@ -88,6 +88,8 @@ export function openPageContentEditor(product, { onPublish } = {}) {
           hint: "Use a blank line between paragraphs. Single line breaks are kept. HTML and CSS are not accepted." }),
         adminField({ name: `${key}_alignment`, label: "Description alignment", type: "select", value: c.alignment,
           options: CTA_ALIGNMENTS.map((value) => ({ value, label: words(value) })) }),
+        adminField({ name: `${key}_fontSize`, label: "Description font size", type: "select", value: c.fontSize,
+          options: CTA_FONT_SIZES.map((value) => ({ value, label: value === "default" ? "Default (about 14.7px)" : `${value}px` })) }),
         adminField({ name: `${key}_background`, label: "Description background", type: "select", value: c.background,
           options: CTA_BACKGROUNDS.map((value) => ({ value, label: value === "none" ? "None" : "Subtle translucent panel" })) }),
         adminField({ name: `${key}_showButton`, label: "Show button", type: "checkbox", value: c.showButton }),
@@ -163,7 +165,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
           storefront.summary.buttonText = values.summary_buttonText;
           for (const key of ["middleCta", "finalCta"]) {
             for (const flag of ["showHeading", "showDescription", "showButton", "showNote"]) storefront[key][flag] = values[`${key}_${flag}`];
-            for (const field of ["description", "alignment", "background", "buttonText", "note"]) storefront[key][field] = values[`${key}_${field}`];
+            for (const field of ["description", "alignment", "fontSize", "background", "buttonText", "note"]) storefront[key][field] = values[`${key}_${field}`];
           }
           storefront.order.intro = values.order_intro;
           storefront.order.submitNote = values.order_submitNote;

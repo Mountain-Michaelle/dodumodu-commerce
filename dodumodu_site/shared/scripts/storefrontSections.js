@@ -13,6 +13,8 @@ export const SECTION_LABELS = {
 };
 export const CTA_ALIGNMENTS = /** @type {const} */ (['left', 'center', 'right', 'justify']);
 export const CTA_BACKGROUNDS = /** @type {const} */ (['none', 'subtle']);
+// Description text size of a call-to-action: the site's own size (about 14.7px), or 16px or 20px.
+export const CTA_FONT_SIZES = /** @type {const} */ (['default', '16', '20']);
 export const DEFAULT_TRUST_BADGES = [
   { icon: 'shield', text: 'Dermatologist tested' },
   { icon: 'truck', text: 'Pay on delivery available' },
@@ -23,7 +25,7 @@ const section = (order) => ({ enabled: true, order });
 const cta = (description, buttonText, note) => ({
   showHeading: true, showDescription: true, description,
   showButton: true, buttonText, showNote: true, note,
-  alignment: 'center', background: 'none',
+  alignment: 'center', background: 'none', fontSize: 'default',
 });
 
 export const DEFAULT_STOREFRONT = {

@@ -10,6 +10,15 @@ test("a partial storefront save is accepted and leaves unsent groups absent", ()
   assert.equal(parsed.storefront?.footer, undefined);
 });
 
+test("CTA description font size is a closed set: default, 16 or 20", () => {
+  for (const fontSize of ["default", "16", "20"]) {
+    assert.equal(productPageUpsertSchema.safeParse({ storefront: { middleCta: { fontSize }, finalCta: { fontSize } } }).success, true, fontSize);
+  }
+  for (const fontSize of ["18", "20px", "huge", 20]) {
+    assert.equal(productPageUpsertSchema.safeParse({ storefront: { middleCta: { fontSize } } }).success, false, String(fontSize));
+  }
+});
+
 test("section ids, alignment and background are closed sets", () => {
   assert.equal(productPageUpsertSchema.safeParse({ storefront: { sections: { hero: { enabled: false } } } }).success, false);
   assert.equal(productPageUpsertSchema.safeParse({ storefront: { finalCta: { alignment: "middle" } } }).success, false);
