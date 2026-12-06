@@ -45,6 +45,12 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 /* Admin-chosen text size, in rem so a phone's own font setting still applies: 1rem = 16px and 1.25rem = 20px at the default setting. */
 .cta-copy--fs16{font-size:1rem}.cta-copy--fs20{font-size:1.25rem}
 .cta-copy--panel{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-cta-panel);color:var(--color-text);box-shadow:var(--shadow-card)}
+/* Justified text needs a long line: on a phone, 20px leaves only 3-4 words per line and the gaps stretch to several times a normal space.
+   So on phones a justified description is shown at 16px at most (the 20px choice still applies from 481px up) and its panel gives the
+   text a little more width. */
+@media (max-width:480px){.cta-copy--justify.cta-copy--fs20{font-size:1rem}.cta-copy--justify.cta-copy--panel{padding-left:12px;padding-right:12px}}
+@media (max-width:340px){.cta-copy--justify.cta-copy--panel{padding-left:8px;padding-right:8px}}
+.cta-copy--justify{text-wrap:pretty}
 .order-intro{margin:0;overflow-wrap:anywhere}.order-intro+.order-intro{margin-top:var(--space-2)}
 .cta-stack{display:grid;gap:var(--space-3);max-width:420px;margin:0 auto}
 .submit-note{margin:0 0 var(--space-3);font-size:.82rem;color:var(--color-text-muted);text-align:center}

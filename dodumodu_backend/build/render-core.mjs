@@ -262,10 +262,13 @@ function trustRow(page) {
 
 // Plain admin copy becomes escaped paragraphs: blank lines separate paragraphs and
 // single line breaks become <br>. No submitted HTML or inline CSS is accepted.
-export function textParagraphs(text, className) {
+export function textParagraphs(text, className, hyphenate) {
+  // hyphenate (optional): inserts soft hyphens (U+00AD) so justified lines can break inside long words. They are invisible unless a
+  // line actually breaks there, and escapeHtml leaves them alone. Supplied by the node-side entry (render-product.mjs) only.
+  const prepare = typeof hyphenate === 'function' ? (line) => hyphenate(line) : (line) => line
   return String(text ?? '').replace(/\r\n?/g, '\n').split(/\n\s*\n/)
     .map((paragraph) => paragraph.trim()).filter(Boolean)
-    .map((paragraph) => `<p class="${className}">${paragraph.split('\n').map((line) => escapeHtml(line.trim())).join('<br>')}</p>`)
+    .map((paragraph) => `<p class="${className}">${paragraph.split('\n').map((line) => escapeHtml(prepare(line.trim()))).join('<br>')}</p>`)
     .join('')
 }
 
@@ -273,13 +276,13 @@ const CTA_IDS = {
   middleCta: { section: 'cta-middle', title: 'cta-mid-title' },
   finalCta: { section: 'cta-final', title: 'cta-end-title' },
 }
-function ctaSection(key, page, storefront, orderEnabled) {
+function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
   const config = storefront[key]
   const ids = CTA_IDS[key]
   const title = sectionTitle(page, key, DEFAULT_SECTION_TITLES[key])
   const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
   const description = config.showDescription
-    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`)
+    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`, config.alignment === 'justify' ? hyphenate : undefined)
     : ''
   // A button only points at the order form while that form is on the page.
   const button = config.showButton && orderEnabled && config.buttonText.trim()
@@ -443,8 +446,8 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ORDER_SUBMIT_NOTE: storefront.order.submitNote.trim()
       ? `<p class="submit-note">${escapeHtml(storefront.order.submitNote.trim())}</p>` : '',
     ...orderLabelSlots,
-    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled),
-    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled),
+    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled, opts.hyphenate),
+    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled, opts.hyphenate),
     FOOTER_LINKS: footerLinks(storefront, orderEnabled),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
