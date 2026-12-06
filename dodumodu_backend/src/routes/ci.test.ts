@@ -634,3 +634,15 @@ test("the CI routes refuse a missing, wrong or placeholder secret", async () => 
   );
   assert.equal(res.status, 401);
 });
+
+test("runtime-config: needs the deploy secret, and returns only the public values the Worker writes into pages", async () => {
+  const app = makeApp(new FakeDatabase());
+  const e = { ...env, TURNSTILE_SITE_KEY: " 0x4AAAAAAAAAAAAAAA ", ORDER_PUBLIC_API: "rfdgttddj_fggfghhjh", ADMIN_BASE_PATH: "/xyz-admin", DATABASE_URL: "postgres://secret" } as unknown as Env;
+  assert.equal((await app.request("/ci/runtime-config", {}, e)).status, 401);
+  assert.equal((await app.request("/ci/runtime-config", { headers: { Authorization: "Bearer wrong-secret-value" } }, e)).status, 401);
+  const res = await app.request("/ci/runtime-config", { headers: { Authorization: "Bearer ci-secret-token" } }, e);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body, { turnstileSiteKey: "0x4AAAAAAAAAAAAAAA", orderPublicApi: "rfdgttddj_fggfghhjh", adminBasePath: "/xyz-admin" });
+  assert.ok(!JSON.stringify(body).includes("secret"));
+});

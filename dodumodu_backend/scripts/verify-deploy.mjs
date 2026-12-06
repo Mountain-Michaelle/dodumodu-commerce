@@ -54,6 +54,22 @@ function readMarker(html, name) {
   return direct.exec(html)?.[1] ?? reversed.exec(html)?.[1] ?? null
 }
 
+// Static pages carry what the Worker would have written into them (its Turnstile key, its order address). The build read those from the
+// Worker; this proves the live page still agrees, so a setting changed in the dashboard between build and deploy cannot go unnoticed.
+function settingsProblems(slug, html) {
+  const rt = meta.runtime
+  if (!meta.staticPages || !rt) return []
+  const out = []
+  const key = /id="cf-turnstile" data-sitekey="([^"]*)"/.exec(html)?.[1] ?? ''
+  const wantKey = meta.checks?.[slug] === false ? '' : rt.turnstileSiteKey
+  if (wantKey && key !== wantKey) out.push(`/${slug}/ has Turnstile key "${key}", expected the Worker's key`)
+  const active = rt.orderPublicApi ? `/${rt.orderPublicApi.split(',')[0].trim().replace(/^\//, '')}` : ''
+  const address = /<meta name="rt" content="([^"]*)">/.exec(html)?.[1] ?? ''
+  if (active && address !== active) out.push(`/${slug}/ has order address "${address}", expected "${active}"`)
+  if (!active && address) out.push(`/${slug}/ has an order address but the Worker has none`)
+  return out
+}
+
 async function problems() {
   const found = []
   for (const slug of slugs) {
@@ -68,6 +84,7 @@ async function problems() {
       const build = readMarker(html, 'storefront-build-id')
       if (ref !== expected[slug]) found.push(`/${slug}/ serves ${ref ?? '(no marker)'}, expected ${expected[slug]}`)
       else if (build !== buildId) found.push(`/${slug}/ is from build ${build ?? '(no marker)'}, expected ${buildId}`)
+      else found.push(...settingsProblems(slug, html))
     } catch (err) {
       found.push(`/${slug}/ could not be fetched (${err.name ?? err})`)
     }
@@ -85,6 +102,23 @@ for (let i = 1; i <= ATTEMPTS; i += 1) {
 }
 if (remaining.length > 0) {
   await fail(`the live storefront does not match this build after ${ATTEMPTS} checks: ${remaining.join('; ')}`)
+}
+
+// The Worker's page settings may have changed while this build ran (a variable edited in the dashboard): static pages would then
+// disagree with the Worker. Say so, rather than let it go live quietly.
+if (meta.staticPages && meta.runtime) {
+  try {
+    const res = await fetch(`${WORKER_URL}/ci/runtime-config`, { signal: AbortSignal.timeout(15_000), headers: { Authorization: `Bearer ${SECRET}` } })
+    if (res.ok) {
+      const now = await res.json()
+      const wantKey = (process.env.TURNSTILE_SITE_KEY ?? '').trim() || String(now.turnstileSiteKey ?? '')
+      if (wantKey !== meta.runtime.turnstileSiteKey || String(now.orderPublicApi ?? '') !== meta.runtime.orderPublicApi) {
+        await fail('the Worker\'s Turnstile key or order address changed while this build ran, so the static pages disagree with it. Run the deploy again.')
+      }
+    } else console.warn(`verify-deploy: could not re-read the Worker's page settings (HTTP ${res.status}); continuing.`)
+  } catch (err) {
+    console.warn(`verify-deploy: could not re-read the Worker's page settings: ${err.message}; continuing.`)
+  }
 }
 
 // Overtaken? Ask which publish each product is at NOW.

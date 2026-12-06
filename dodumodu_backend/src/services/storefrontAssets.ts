@@ -1,0 +1,93 @@
+// The storefront as STATIC ASSETS.
+//
+// Why: a request answered by the Worker counts against the Worker request quota; a request answered from Workers Static Assets does
+// not (it never starts the Worker), and it is served from the visitor's nearest Cloudflare location instead of being routed to the
+// Worker's pinned region. Every product page, the thank-you page, the JS bundle, robots.txt and sitemap.xml are fixed at build time,
+// so they are written to a directory that `[assets]` in wrangler.toml serves BEFORE the Worker runs. What is left for the Worker is
+// what must run code: the API, the order flow, payment callbacks, the admin, and the media route.
+//
+// This file is pure (no file system, no Cloudflare): scripts/build-site.mjs calls it and writes the result, and the tests call it
+// directly. The page a visitor gets from an asset MUST be the page the Worker would have produced, so `finalizePage` is the single
+// place that applies what the Worker used to apply per request (the Turnstile key, the order address), and the Worker's own page
+// handler is tested to give identical bytes.
+import { injectTurnstile, stripTurnstile } from "./turnstileInjection";
+import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderApi";
+import { robotsTxt, sitemapXml } from "../staticAssets";
+import { htmlCsp } from "../middleware/securityHeaders";
+
+/** What the Worker adds to a baked page at request time, from its own variables. Public values only. */
+export type PageRuntime = { turnstileSiteKey: string; orderPublicApi: string; adminBasePath?: string };
+
+/** The page exactly as the Worker serves it: the bot check on or off, the configured order address written in. */
+export function finalizePage(html: string, botCheckEnabled: boolean, runtime: PageRuntime): string {
+  const withCheck = botCheckEnabled ? injectTurnstile(html, runtime.turnstileSiteKey).html : stripTurnstile(html).html;
+  const orderApi: OrderApi = resolveOrderApi({ ORDER_PUBLIC_API: runtime.orderPublicApi, ADMIN_BASE_PATH: runtime.adminBasePath });
+  return injectOrderApi(withCheck, orderApi);
+}
+
+export type AssetPage = { slug: string; html: string; botCheckEnabled: boolean };
+export type AssetInput = {
+  pages: AssetPage[];                 // every published product page, as the build rendered it
+  flagshipSlug: string;               // served at "/"
+  thankYouHtml: string;
+  js: string;
+  jsPath: string;                     // "/site.<hash>.min.js"
+  siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
+  imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
+  runtime: PageRuntime;
+};
+
+const HTML_CACHE = "public, max-age=60, stale-while-revalidate=3600"; // what the Worker's page handler sent
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const NO_STORE_DRIFT = "no-cache";
+const ONE_HOUR = "public, max-age=3600";
+const FRAME_ONLY = "frame-ancestors 'none'";                         // pages carry their own <meta> CSP; this is the part a <meta> cannot set
+const LOCKED = "default-src 'none'; frame-ancestors 'none'";           // a body that is not a page
+
+/** A `_headers` rule block. One path per block, no two blocks overlap except `/*`, whose header names no other block uses. */
+function rule(path: string, headers: Record<string, string>): string {
+  return `${path}\n${Object.entries(headers).map(([k, v]) => `  ${k}: ${v}`).join("\n")}\n`;
+}
+
+/** Everything the Worker's securityHeaders middleware put on every response, for the assets that no longer reach it. */
+const COMMON_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+};
+
+export async function buildAssetFiles(input: AssetInput): Promise<Record<string, string>> {
+  const files: Record<string, string> = {};
+  const jsFile = input.jsPath.replace(/^\//, "");
+  const hashed = /\.[a-f0-9]{8}\.min\.js$/.test(input.jsPath);
+
+  for (const page of input.pages) {
+    files[`${page.slug}/index.html`] = finalizePage(page.html, page.botCheckEnabled, input.runtime);
+  }
+  const flagship = input.pages.find((p) => p.slug === input.flagshipSlug);
+  if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
+  files["thank-you.html"] = input.thankYouHtml;
+  files[jsFile] = input.js;
+  if (input.siteUrl) {
+    files["robots.txt"] = robotsTxt(input.siteUrl);
+    files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])));
+  }
+
+  const blocks = [
+    rule("/*", COMMON_HEADERS),
+    rule("/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }),
+    // The thank-you page has no <meta> policy of its own, so it gets the full one the Worker used to compute for it.
+    rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
+    rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),
+  ];
+  if (flagship) blocks.splice(2, 0, rule("/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+  if (input.siteUrl) {
+    blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    blocks.push(rule("/sitemap.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+  }
+  files["_headers"] = blocks.join("\n");
+  return files;
+}

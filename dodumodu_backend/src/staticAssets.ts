@@ -10,6 +10,7 @@ export function robotsTxt(siteUrl: string): string {
     "Allow: /products/",
     "Disallow: /admin/",
     "Disallow: /thank-you.html",
+    "Disallow: /thank-you",
     "",
   ];
   if (base) lines.push(`Sitemap: ${base}/sitemap.xml`);

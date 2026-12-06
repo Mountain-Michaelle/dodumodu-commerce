@@ -42,3 +42,19 @@ A new Worker deploy ships new storefront code, but the pages baked into the Work
 - The pipeline deploys with `--tag "$BUILD_ID"`; a `build_*` tagged version is recorded as `baked` and never rebuilt (no loop).
 - A failed build is retried up to 3 times, 10 minutes apart, then stays failed in admin.
 - Run `npm run db:migrate` (0047) before deploying; until then the tick logs an error and does nothing.
+
+## Static assets: page views cost no Worker request
+
+Product pages, the home page, `/thank-you`, the JS bundle, `robots.txt` and `sitemap.xml` are written by `scripts/build-site.mjs` into
+`dodumodu_backend/public-assets/` and served by Workers Static Assets (`[assets]` in `wrangler.toml`) BEFORE the Worker starts. A visit or
+a reload therefore costs no Worker request, no CPU and no database or KV read, and is answered from the visitor's nearest location. The
+Worker still runs for everything with no file: `/health`, `/create-order`, payments, `/order-timing`, the admin, `/media`, `/ci`.
+
+- The Worker keeps its own copy of every page as a fallback; if a file is ever missing the Worker serves the page as before.
+- The Turnstile key and order address the Worker used to write into each page are baked in at build time, read from the Worker itself
+  (`GET /ci/runtime-config`). `verify-deploy.mjs` re-reads them after the deploy and fails the run if a live page disagrees.
+  Changing `TURNSTILE_SITE_KEY` or `ORDER_PUBLIC_API` in the dashboard now needs a rebuild (publish, or re-run the deploy) to reach pages.
+- A build that cannot bake the pages or read those settings emits no page, `robots.txt` or `sitemap.xml`, so it can never hide the
+  Worker's pages behind an empty one. The first deploy that adds `/ci/runtime-config` is such a build: run the deploy a second time.
+- `/thank-you` is the canonical address (no redirect); `/thank-you.html` redirects to it and the Worker still answers it as a fallback.
+- Media (`/media/*`) is not an asset: if images are served by the Worker, serve them from a public R2 domain to take them off the quota too.
