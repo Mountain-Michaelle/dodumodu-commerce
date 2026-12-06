@@ -39,7 +39,7 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 .cta-line{margin:0 0 var(--space-4);color:var(--color-text-muted);font-size:.92rem}
 .cta-note{margin:var(--space-3) 0 0;font-size:.8rem;color:var(--color-text-muted)}
 /* Admin-managed CTA copy: readable measure, safe wrapping, a closed set of alignments and one optional panel. */
-.cta-copy{max-width:62ch;margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
+.cta-copy{margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
 .cta-copy+.cta-copy{margin-top:calc(-1 * var(--space-2))}
 .cta-copy--left{text-align:left}.cta-copy--center{text-align:center}.cta-copy--right{text-align:right}.cta-copy--justify{text-align:justify;hyphens:auto}
 /* Admin-chosen text size, in rem so a phone's own font setting still applies: 1rem = 16px and 1.25rem = 20px at the default setting. */
