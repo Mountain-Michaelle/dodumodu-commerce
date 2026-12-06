@@ -65,6 +65,7 @@ before(async () => {
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
+    else if (u === "/health") res.writeHead(200, { "content-type": "application/json" }).end("{\"ok\":true}"); // the connection warm-up GET
     else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
     else res.writeHead(404).end();
   }).listen(0);
