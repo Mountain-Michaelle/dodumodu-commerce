@@ -295,7 +295,7 @@ export const storefrontSchema = z.object({
     copyright: plainText(300).optional(), text: plainText(2000).optional(),
     links: z.array(z.object({
       label: labelText(80),
-      href: z.string().trim().min(1).max(300).refine(isSafeFooterHref, "Use a site path, #anchor, tel:, mailto: or https:// link"),
+      href: z.string().trim().min(1).max(300).refine(isSafeFooterHref, "Use a #anchor, tel: or mailto: link (this page is a lead funnel, so links cannot leave it)"),
     }).strict()).max(10).optional(),
   }).strict().optional(),
 }).strict();

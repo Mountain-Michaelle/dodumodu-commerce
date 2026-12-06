@@ -101,12 +101,12 @@ test('footer copy and links update; unsafe destinations are rejected and never r
     { label: 'Bad', href: 'javascript:alert(1)' }, { label: 'Site', href: 'https://dodumodu.com/about' },
   ] } })
   assert.ok(html.includes('<p class="footer-copyright">© Dodu Legal &lt;text&gt;</p>'))
-  assert.ok(html.includes('<li><a href="#faq">FAQ</a></li>') && html.includes('href="mailto:help@dodumodu.com"') && html.includes('href="https://dodumodu.com/about"'))
+  assert.ok(html.includes('<li><a href="#faq">FAQ</a></li>') && html.includes('href="mailto:help@dodumodu.com"') && !html.includes('dodumodu.com/about'), 'a link that leaves the page is not rendered')
   assert.ok(!html.includes('javascript:'))
-  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'http://x.com', '//evil.com', 'vbscript:x', 'https://user:pw@x.com', 'relative/path', 'https://localhost']) {
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'http://x.com', '//evil.com', 'vbscript:x', 'https://user:pw@x.com', 'relative/path', 'https://localhost', 'https://dodumodu.com', '/about']) {
     assert.equal(isSafeFooterHref(bad), false, bad)
   }
-  for (const good of ['/', '/about', '#faq', 'tel:+2348000000000', 'mailto:a@b.co', 'https://dodumodu.com']) assert.equal(isSafeFooterHref(good), true, good)
+  for (const good of ['/', '#faq', 'tel:+2348000000000', 'mailto:a@b.co']) assert.equal(isSafeFooterHref(good), true, good)
 })
 
 test('saved ordering decides the render order and the intro stays together', () => {

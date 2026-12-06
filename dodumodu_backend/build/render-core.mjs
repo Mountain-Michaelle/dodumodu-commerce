@@ -293,11 +293,18 @@ function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
   return `<section class="section cta-band" id="${ids.section}" ${label}>${heading}${description}${button}${note}</section>`
 }
 
-function footerLinks(storefront, orderEnabled) {
-  return storefront.footer.links.filter((link) => {
-    if (!link.label.trim() || !isSafeFooterHref(link.href)) return false
-    return orderEnabled || link.href.trim() !== '#order-form'
-  }).map((link) => `<li><a href="${escapeUrl(link.href.trim())}">${escapeHtml(link.label.trim())}</a></li>`).join('')
+// This page is a lead funnel: nothing on it may lead away from it. A footer link is kept only if it stays on the page (#anchor), is
+// customer care (tel:, mailto:), or is a site path, which is sent to THIS product page (so a saved "/" Home link cannot reach the homepage).
+// Any other destination (https://, another path) is dropped, even if an older save still holds it.
+function footerLinks(storefront, orderEnabled, home) {
+  return storefront.footer.links.flatMap((link) => {
+    const label = link.label.trim()
+    const href = String(link.href ?? '').trim()
+    if (!label || !isSafeFooterHref(href)) return []
+    if (href === '#order-form' && !orderEnabled) return []
+    const target = href.startsWith('/') ? (href === '/' ? home : '') : /^(#|tel:|mailto:)/i.test(href) ? href : ''
+    return target ? [`<li><a href="${escapeUrl(target)}">${escapeHtml(label)}</a></li>`] : []
+  }).join('')
 }
 
 /**
@@ -425,6 +432,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
       ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Place your order now')}</a></div>` : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
+    PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
     CATEGORY_TEXT: escapeHtml(storefront.nav.categoryText),
     BREADCRUMB_NAME: escapeHtml(p.name),
@@ -448,7 +456,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ...orderLabelSlots,
     MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled, opts.hyphenate),
     FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled, opts.hyphenate),
-    FOOTER_LINKS: footerLinks(storefront, orderEnabled),
+    FOOTER_LINKS: footerLinks(storefront, orderEnabled, `/${snapshot.slug}/`),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
     STATE_OPTIONS: stateOptions(),

@@ -59,6 +59,7 @@
   .confirm-next li+li{margin-top:10px}
   .confirm-actions{margin-top:32px;display:flex;flex-direction:column;align-items:center;gap:12px}
   .back-link{display:inline-flex;align-items:center;gap:9px;padding:14px 28px;border-radius:999px;background:#2f7d4f;color:#fff;font-size:1rem;font-weight:600;text-decoration:none;box-shadow:0 6px 18px rgba(47,125,79,.24)}
+  .back-link[hidden]{display:none}
   .back-link:hover{background:#27693f}
   .back-link:focus-visible{outline:3px solid #1d4d2f;outline-offset:3px}
   .back-hint{margin:0;font-size:0.85rem;color:#8a7b74}
@@ -119,7 +120,7 @@
 <!-- ICONS -->
 
 <main class="confirm-page">
-  <a class="brand-bar" href="/" aria-label="DODUMODU home"><svg class="dm dm-hero dm-run dm-once" viewBox="1 -16 2142 504" width="240" height="60" aria-hidden="true" focusable="false"><g transform="translate(750 441)"><g class="dm-b"><use href="#dm-b" x="-750" y="-441"/></g></g><g transform="translate(456 346)"><use class="dm-r" href="#dm-o"/></g><g transform="translate(1670 346)"><use class="dm-r" href="#dm-o"/></g><g class="dm-s" fill="none" stroke="url(#dm-f)" stroke-width="14" stroke-linecap="round"><g transform="translate(1710.5 207.5)"><path d="M0 0h390"/></g><g transform="translate(1805.5 262)"><path d="M0 0h200"/></g><g transform="translate(1812.5 324.5)"><path d="M0 0h320"/></g><g transform="translate(1812.5 390.5)"><path d="M0 0h250"/></g><g transform="translate(1784.5 456.5)"><path d="M0 0h140"/></g></g></svg></a>
+  <a class="brand-bar" id="home-brand" aria-label="DODUMODU"><svg class="dm dm-hero dm-run dm-once" viewBox="1 -16 2142 504" width="240" height="60" aria-hidden="true" focusable="false"><g transform="translate(750 441)"><g class="dm-b"><use href="#dm-b" x="-750" y="-441"/></g></g><g transform="translate(456 346)"><use class="dm-r" href="#dm-o"/></g><g transform="translate(1670 346)"><use class="dm-r" href="#dm-o"/></g><g class="dm-s" fill="none" stroke="url(#dm-f)" stroke-width="14" stroke-linecap="round"><g transform="translate(1710.5 207.5)"><path d="M0 0h390"/></g><g transform="translate(1805.5 262)"><path d="M0 0h200"/></g><g transform="translate(1812.5 324.5)"><path d="M0 0h320"/></g><g transform="translate(1812.5 390.5)"><path d="M0 0h250"/></g><g transform="translate(1784.5 456.5)"><path d="M0 0h140"/></g></g></svg></a>
   <svg class="confirm-icon" aria-hidden="true"><use href="#icon-check"></use></svg>
   <h1>We've received your order</h1>
   <p class="confirm-status" id="confirm-status" role="status" aria-live="polite" data-tone="pending"></p>
@@ -138,7 +139,7 @@
   </section>
 
   <div class="confirm-actions">
-    <a class="back-link" href="/">&larr; Back to the store</a>
+    <a class="back-link" id="home-back" hidden>&larr; Back to the product page</a>
     <p class="back-hint">Ordering again? Your form comes back empty and ready.</p>
   </div>
 
@@ -188,6 +189,14 @@
     var retryButton = document.getElementById("retry-payment");
     var callbackReference = new URLSearchParams(window.location.search).get("reference") || "";
     var order = raw ? JSON.parse(raw) : {};
+    // The way back is the product page this order came from, never the site homepage (the page is a lead funnel).
+    var productPage = order.page && order.page.charAt(0) === "/" && order.page.charAt(1) !== "/" ? order.page : "";
+    if (productPage) {
+      document.getElementById("home-brand").setAttribute("href", productPage);
+      var backEl = document.getElementById("home-back");
+      backEl.setAttribute("href", productPage);
+      backEl.hidden = false;
+    }
     var paymentReference = callbackReference || order.reference || "";
     if (!raw && !paymentReference) return;
 

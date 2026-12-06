@@ -146,7 +146,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
       group("Footer", [grid([
         adminField({ name: "footer_copyright", label: "Copyright", value: storefront.footer.copyright }),
         adminField({ name: "footer_text", label: "Additional descriptive or legal text", type: "textarea", rows: 4, value: storefront.footer.text }),
-      ]), el("p", { class: "hint", text: "Allowed destinations: site paths (/page), anchors (#faq), tel:, mailto: and https:// links." }), footerLinks.node]),
+      ]), el("p", { class: "hint", text: "Allowed destinations: anchors (#faq), tel: and mailto:. This page is a lead funnel, so links cannot leave it (a \"/\" link stays on this page)." }), footerLinks.node]),
       saveBar({
         saveLabel: "Save draft", onCancel: () => modal.close(),
         secondaryLabel: onPublish ? "Save & publish" : "", onSecondary: onPublish ? () => save(true) : null,

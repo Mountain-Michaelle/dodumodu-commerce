@@ -118,18 +118,14 @@ export function mergeStorefront(existing, patch) {
   return normalizeStorefront(merged(existing, patch));
 }
 
-/** Only local paths/anchors, telephone, email, and credential-free HTTPS links. */
+/** A funnel page links nowhere else: #anchors, telephone and email only, plus "/" (rendered as THIS product page, never the homepage). */
 export function isSafeFooterHref(href) {
   if (typeof href !== 'string') return false;
   const value = href.trim();
   if (!value || value.length > 300 || /[\u0000-\u0020\\]/.test(value) || /%0[0-9a-f]|%1[0-9a-f]|%7f/i.test(value)) return false;
   if (value.startsWith('#')) return /^#[A-Za-z][A-Za-z0-9_-]*$/.test(value);
-  if (value.startsWith('/')) return !value.startsWith('//');
+  if (value.startsWith('/')) return value === '/';
   if (/^tel:/i.test(value)) return /^tel:\+?[0-9(). -]{3,40}$/i.test(value);
   if (/^mailto:/i.test(value)) return /^mailto:[^\s@?<>]+@[^\s@?<>]+\.[^\s@?<>]+(?:\?[^\s<>]*)?$/i.test(value);
-  if (!/^https:/i.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password && url.hostname.includes('.');
-  } catch { return false; }
+  return false;
 }
