@@ -5,7 +5,7 @@ name: hosting-benchmark
 # Workers named dodumodu-bench-*, measures, then deletes everything it created (the last step runs even if the run fails).
 # It never reads or writes your production database and never sends a POST to your live site.
 #
-# Manual only (Actions -> hosting-benchmark -> Run workflow). It is never triggered by a push or a pull request.
+# Manual workflow_dispatch plus a one-off push trigger restricted to benchmark/lagos-* branches. This lets a test branch start the action without changing production code.
 #
 # Secrets used (Settings -> Secrets and variables -> Actions):
 #   NEON_API_KEY            NEW - a Neon API key (Neon console -> Account settings -> API keys). Needed to create the test projects.
@@ -19,6 +19,11 @@ name: hosting-benchmark
 # phone or laptop. The job summary says plainly which case it was.
 
 on:
+  push:
+    branches:
+      - 'benchmark/lagos-*'
+    paths:
+      - '.github/workflows/hosting-benchmark.yml'
   workflow_dispatch:
     inputs:
       rounds:
@@ -38,6 +43,9 @@ on:
       runner:
         description: "Runner label. ubuntu-latest = US datacentre. Use your self-hosted Lagos runner's label to measure from Nigeria."
         default: "ubuntu-latest"
+      network_label:
+        description: "Label the actual connection (for example Lagos MTN 4G); only use this on a runner connected through that network."
+        default: "auto-detected Actions runner"
 
 concurrency:
   group: hosting-benchmark
@@ -50,11 +58,11 @@ env:
   NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  INCLUDE_OHIO: ${{ inputs.include_ohio && '1' || '0' }}
+  INCLUDE_OHIO: ${{ github.event_name == 'workflow_dispatch' && inputs.include_ohio == false && '0' || '1' }}
 
 jobs:
   benchmark:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -112,12 +120,14 @@ jobs:
 
       - name: Run the benchmark
         timeout-minutes: 75 # a slow run ends HERE, so the summary, artifact and teardown still run with whatever rounds finished
+        env:
+          BENCH_NETWORK: ${{ inputs.network_label || 'auto-detected Actions runner' }}
+          BENCH_ROUNDS: ${{ inputs.rounds || '3' }}
+          BENCH_SEQUENTIAL: ${{ inputs.sequential || '20' }}
         run: |
-          net="GitHub runner (${{ inputs.runner }})"
-          [ "${{ inputs.runner }}" = "ubuntu-latest" ] && net="GitHub-hosted runner (US datacentre, not Nigeria)"
           only="london,frankfurt,virginia"; [ "$INCLUDE_OHIO" = "1" ] && only="$only,ohio"
-          node bench-client.mjs --domain "${{ steps.addr.outputs.domain }}" --network "$net" --only "$only" \
-            --rounds "${{ inputs.rounds }}" --seq "${{ inputs.sequential }}" --conc 10,25 --out results/run
+          node bench-client.mjs --domain "${{ steps.addr.outputs.domain }}" --network "$BENCH_NETWORK" --only "$only" \
+            --rounds "$BENCH_ROUNDS" --seq "$BENCH_SEQUENTIAL" --conc 10,25 --out results/run
 
       - name: Read-only probe of the live site (optional)
         if: ${{ inputs.probe_prod }}
