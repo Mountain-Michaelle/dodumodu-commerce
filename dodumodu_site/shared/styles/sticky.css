@@ -42,6 +42,8 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 .cta-copy{max-width:62ch;margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
 .cta-copy+.cta-copy{margin-top:calc(-1 * var(--space-2))}
 .cta-copy--left{text-align:left}.cta-copy--center{text-align:center}.cta-copy--right{text-align:right}.cta-copy--justify{text-align:justify;hyphens:auto}
+/* Admin-chosen text size, in rem so a phone's own font setting still applies: 1rem = 16px and 1.25rem = 20px at the default setting. */
+.cta-copy--fs16{font-size:1rem}.cta-copy--fs20{font-size:1.25rem}
 .cta-copy--panel{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-cta-panel);color:var(--color-text);box-shadow:var(--shadow-card)}
 .order-intro{margin:0;overflow-wrap:anywhere}.order-intro+.order-intro{margin-top:var(--space-2)}
 .cta-stack{display:grid;gap:var(--space-3);max-width:420px;margin:0 auto}

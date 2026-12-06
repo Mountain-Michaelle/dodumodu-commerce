@@ -279,7 +279,7 @@ function ctaSection(key, page, storefront, orderEnabled) {
   const title = sectionTitle(page, key, DEFAULT_SECTION_TITLES[key])
   const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
   const description = config.showDescription
-    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}`)
+    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`)
     : ''
   // A button only points at the order form while that form is on the page.
   const button = config.showButton && orderEnabled && config.buttonText.trim()

@@ -73,6 +73,18 @@ test('all four alignments work and the subtle background can be added and remove
   assert.ok(!render({ finalCta: { background: 'none' } }).includes('cta-copy--panel'))
 })
 
+test('the CTA description font size: 16px and 20px for either band, nothing added by default, an unknown value is ignored', () => {
+  for (const key of ['middleCta', 'finalCta']) {
+    assert.ok(render({ [key]: { fontSize: '16' } }).includes('cta-copy--fs16'), `${key} 16`)
+    assert.ok(render({ [key]: { fontSize: '20' } }).includes('cta-copy--fs20'), `${key} 20`)
+    assert.ok(!/cta-copy--fs/.test(render({ [key]: { fontSize: 'default' } })), `${key} default`)
+    assert.ok(!/cta-copy--fs/.test(render({ [key]: { fontSize: '99" onclick="x' } })), `${key} junk is never put in a class`)
+  }
+  const both = render({ middleCta: { fontSize: '20' }, finalCta: { fontSize: '16' } })
+  assert.ok(both.includes('cta-copy--fs20') && both.includes('cta-copy--fs16'), 'the two bands are independent')
+  assert.ok(!/cta-copy--fs/.test(render({})), 'an untouched page renders exactly as before')
+})
+
 test('CTA heading, description, button and note are independently configurable', () => {
   const html = render({ middleCta: { showHeading: false, showDescription: false, buttonText: 'Buy today', note: 'Note here' } })
   const band = html.match(/<section class="section cta-band" id="cta-middle"[^>]*>[\s\S]*?<\/section>/)[0]
