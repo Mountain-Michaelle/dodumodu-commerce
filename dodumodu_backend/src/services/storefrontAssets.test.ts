@@ -60,3 +60,24 @@ test("a JS bundle without a content hash is never cached as immutable", async ()
   const headers = (await buildAssetFiles(input({ jsPath: "/app.js" })))["_headers"];
   assert.match(headers, /\/app\.js\n  Content-Security-Policy: [^\n]*\n  Cache-Control: no-cache/);
 });
+
+import { collectMediaKeys } from "./storefrontAssets";
+
+test("collectMediaKeys: only this site's own uploaded images, as object keys", () => {
+  const html = [
+    '<img src="/media/uploads/2026/a-480.webp" srcset="/media/uploads/2026/a-480.webp 480w, /media/uploads/2026/a-768.webp 768w">',
+    '<meta property="og:image" content="https://shop.example.com/media/uploads/2026/a-1200.webp">',
+    '<img src="https://pub-abc.r2.dev/media/uploads/2026/other.webp">',          // someone else's host
+    '<img src="/media/uploads/2026/a-480.webp?v=2">',                              // same key again
+    '<img src="/media/branding/logo.png">',                                        // outside the uploads prefix: its name can be reused
+    '<img src="/media/uploads/../secret.png"><img src="/media/uploads/x.svg"><img src="/media/uploads/%E0%A4%A.webp">',
+  ].join("\n");
+  assert.deepEqual(collectMediaKeys([html], ["shop.example.com"], "uploads"), [
+    "uploads/2026/a-1200.webp", "uploads/2026/a-480.webp", "uploads/2026/a-768.webp",
+  ]);
+});
+
+test("the media prefix gets an immutable cache rule in _headers, and none when images are not shipped", async () => {
+  assert.match((await buildAssetFiles(input({ mediaPrefix: "uploads" })))["_headers"], /\/media\/uploads\/\*\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/);
+  assert.ok(!(await buildAssetFiles(input()))["_headers"].includes("/media/"));
+});

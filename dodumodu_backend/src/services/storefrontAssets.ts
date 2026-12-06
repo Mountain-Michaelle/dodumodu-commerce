@@ -25,6 +25,28 @@ export function finalizePage(html: string, botCheckEnabled: boolean, runtime: Pa
   return injectOrderApi(withCheck, orderApi);
 }
 
+/**
+ * The uploaded images the pages use that this Worker serves itself (`/media/<prefix>/...`, relative or on this site's own host), as
+ * object keys. Anything on another host (an R2 public domain, a CDN) is not ours to copy and is left alone. Uploaded photos have a
+ * unique name per upload, so a key never changes: that is what makes them safe to ship as immutable static files.
+ */
+export function collectMediaKeys(htmls: string[], ownHosts: string[], prefix: string): string[] {
+  const hosts = new Set(ownHosts.map((h) => h.toLowerCase()).filter(Boolean));
+  const clean = prefix.replace(/^\/+|\/+$/g, "") || "uploads";
+  const keys = new Set<string>();
+  for (const html of htmls) {
+    for (const m of html.matchAll(/(https?:\/\/([^/\s"'<>]+))?(\/media\/[^\s"'<>),]+)/g)) {
+      if (m[2] && !hosts.has(m[2].toLowerCase())) continue; // someone else's /media
+      let key: string;
+      try { key = decodeURIComponent(m[3].slice("/media/".length).split(/[?#]/)[0]); } catch { continue; }
+      if (!key.startsWith(`${clean}/`) || key.includes("..") || key.includes("\\") || key.includes("\0")) continue;
+      if (!/\.(jpe?g|png|webp|avif|gif)$/i.test(key)) continue; // a type Cloudflare serves with the right Content-Type from its extension
+      keys.add(key);
+    }
+  }
+  return [...keys].sort();
+}
+
 export type AssetPage = { slug: string; html: string; botCheckEnabled: boolean };
 export type AssetInput = {
   pages: AssetPage[];                 // every published product page, as the build rendered it
@@ -35,6 +57,7 @@ export type AssetInput = {
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
+  mediaPrefix?: string;               // set when uploaded images are shipped as assets under /media/<prefix>/
 };
 
 const HTML_CACHE = "public, max-age=60, stale-while-revalidate=3600"; // what the Worker's page handler sent
@@ -87,6 +110,11 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   if (input.siteUrl) {
     blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
     blocks.push(rule("/sitemap.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+  }
+  if (input.mediaPrefix) {
+    const prefix = input.mediaPrefix.replace(/^\/+|\/+$/g, "");
+    // Same cache the Worker's /media route gave uploads: a key never changes, so a year and immutable.
+    blocks.push(rule(`/media/${prefix}/*`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE }));
   }
   files["_headers"] = blocks.join("\n");
   return files;

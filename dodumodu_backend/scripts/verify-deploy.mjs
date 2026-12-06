@@ -104,6 +104,20 @@ if (remaining.length > 0) {
   await fail(`the live storefront does not match this build after ${ATTEMPTS} checks: ${remaining.join('; ')}`)
 }
 
+// Shipped images must really be served at the address the pages use: a page whose photos 404 is a broken page.
+for (const path of (meta.media ?? []).slice(0, 3)) {
+  let last = ''
+  for (let attempt = 1; attempt <= 4; attempt += 1) { // a new deployment can take a few seconds to reach every location
+    try {
+      const res = await fetch(`${SITE_URL}/${path}`, { signal: AbortSignal.timeout(20_000) })
+      if (res.ok && /^image\//i.test(res.headers.get('content-type') ?? '')) { last = ''; break }
+      last = `/${path} is not served as an image (HTTP ${res.status})`
+    } catch (err) { last = `/${path} could not be fetched: ${err.message}` }
+    await new Promise((r) => setTimeout(r, 5000))
+  }
+  if (last) await fail(last)
+}
+
 // The Worker's page settings may have changed while this build ran (a variable edited in the dashboard): static pages would then
 // disagree with the Worker. Say so, rather than let it go live quietly.
 if (meta.staticPages && meta.runtime) {

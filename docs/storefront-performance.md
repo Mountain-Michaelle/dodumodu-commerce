@@ -58,3 +58,11 @@ Worker still runs for everything with no file: `/health`, `/create-order`, payme
   Worker's pages behind an empty one. The first deploy that adds `/ci/runtime-config` is such a build: run the deploy a second time.
 - `/thank-you` is the canonical address (no redirect); `/thank-you.html` redirects to it and the Worker still answers it as a fallback.
 - Media (`/media/*`) is not an asset: if images are served by the Worker, serve them from a public R2 domain to take them off the quota too.
+
+### Uploaded images as static assets
+
+The build also copies the uploaded photos the pages use (`/media/<IMAGE_KEY_PREFIX>/...`, on this site's own host) from the live Worker into
+`public-assets/media/...`, at the same addresses, with an immutable cache rule (an upload's name never changes). A photo view then costs no
+Worker request and no R2 read, on `workers.dev` or on a custom domain. An image that cannot be fetched is left to the Worker. Images on
+another host (an R2 public domain) are not touched. After you buy a domain nothing changes here: set `SITE_URL`, `ALLOWED_ORIGINS` and
+`API_BASE`, add the hostname to the Turnstile widget, update the Paystack webhook address, and re-run the deploy.

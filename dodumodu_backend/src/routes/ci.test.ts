@@ -643,6 +643,6 @@ test("runtime-config: needs the deploy secret, and returns only the public value
   const res = await app.request("/ci/runtime-config", { headers: { Authorization: "Bearer ci-secret-token" } }, e);
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.deepEqual(body, { turnstileSiteKey: "0x4AAAAAAAAAAAAAAA", orderPublicApi: "rfdgttddj_fggfghhjh", adminBasePath: "/xyz-admin" });
+  assert.deepEqual(body, { turnstileSiteKey: "0x4AAAAAAAAAAAAAAA", orderPublicApi: "rfdgttddj_fggfghhjh", adminBasePath: "/xyz-admin", imageKeyPrefix: "uploads" });
   assert.ok(!JSON.stringify(body).includes("secret"));
 });

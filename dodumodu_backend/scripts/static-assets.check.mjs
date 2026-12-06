@@ -16,12 +16,19 @@ const snapshot = (slug) => ({
   productId: slug === 'glow-serum' ? 1 : 2, slug, publishId: slug === 'glow-serum' ? 11 : 12, publishRef: slug === 'glow-serum' ? 'pub_0123456789abcdef0123' : 'pub_abcdef01234567890123',
   name: slug, description: 'd', price: 1500000,
   payload: { publishRef: 'x', slug, product: { id: 1, slug, name: slug, description: 'd', price: 1500000, packageOptions: [] },
-    page: { benefits: [], faq: [], howToUse: [] }, images: [], testimonials: [], deliveryOptions: [], discountTiers: [], maxOrderQuantity: 20,
+    page: { benefits: [], faq: [], howToUse: [] }, images: slug === 'glow-serum' ? [{ r2Key: 'uploads/2026/abc.webp', alt: 'serum', width: 1200, height: 1500 }] : [], testimonials: [], deliveryOptions: [], discountTiers: [], maxOrderQuantity: 20,
     paymentRules: {}, freeDeliveryStates: [], botCheckEnabled: slug === 'glow-serum' },
 })
 let runtimeConfig = { turnstileSiteKey: '0x4AAAAAAAAAAAAAAA', orderPublicApi: 'rfdgttddj_fggfghhjh', adminBasePath: '/xyz-admin' }
 let runtimeStatus = 200
+const mediaHits = []
 const server = http.createServer((req, res) => {
+  // The Worker's /media route is public: uploaded photos exist, anything else is a 404.
+  if (req.url.startsWith('/media/')) {
+    mediaHits.push(req.url)
+    if (/^\/media\/uploads\/2026\/abc[^/]*\.webp$/.test(req.url)) return void res.writeHead(200, { 'content-type': 'image/webp' }).end(Buffer.from('RIFFfakewebp'))
+    return void res.writeHead(404).end('Not found')
+  }
   if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
   if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: [snapshot('glow-serum'), snapshot('night-cream')] }))
   if (/^\/ci\/builds\/[^/]+\/start$/.test(req.url)) { req.resume(); return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}') } // set when the workflow's BUILD_ID is present
@@ -33,6 +40,7 @@ const WORKER_URL = `http://127.0.0.1:${server.address().port}`
 
 // Async on purpose: the stand-in Worker lives in THIS process, so a blocking spawn would starve it and the build would hang.
 function build(extraArgs = [], env = {}) {
+  env = { IMAGE_MODE: 'derivative', ...env }
   const dir = mkdtempSync(join(tmpdir(), 'assets-'))
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
@@ -68,6 +76,15 @@ check('nothing links away: pages carry their own CSP meta and the markers the ve
   assert.match(glow, /name="storefront-publish-id" content="pub_0123456789abcdef0123"/)
 })
 check('sitemap lists every baked product', () => assert.match(readFileSync(join(a.assets, 'sitemap.xml'), 'utf8'), /shop\.example\.com\/night-cream\//))
+
+// 1b) uploaded photos the pages use are shipped as static files at the same /media/... address, and nothing else is
+check('the images the page uses are written under /media/ with an immutable cache rule', () => {
+  const imgs = files.filter((f) => f.startsWith('media/uploads/2026/'))
+  assert.ok(imgs.length >= 1, `no image shipped; page media refs: ${(glow.match(/\/media\/[^"\s,]+/g) ?? []).join(' ')}`)
+  for (const f of imgs) assert.equal(readFileSync(join(a.assets, f), 'utf8'), 'RIFFfakewebp')
+  assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\/media\/uploads\/\*\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/)
+})
+check('an image the Worker does not have is skipped, not fatal', () => assert.ok(a.log.includes('media:') && !/media: 0 image/.test(a.log) ))
 
 // 2) a repository Variable wins over the Worker's value (as it does at deploy time)
 const b = await build(['--snapshots'], { TURNSTILE_SITE_KEY: '0x4BBBBBBBBBBBBBBB' })
