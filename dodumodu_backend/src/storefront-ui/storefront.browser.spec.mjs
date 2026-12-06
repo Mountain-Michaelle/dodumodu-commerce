@@ -67,7 +67,7 @@ before(async () => {
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/order-timing") res.writeHead(204).end(); // the order-speed beacon
     else if (u === "/health") res.writeHead(200, { "content-type": "application/json" }).end("{\"ok\":true}"); // the connection warm-up GET
-    else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
+    else if ((u === "/thank-you" || u === "/thank-you.html")) res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
     else res.writeHead(404).end();
   }).listen(0);
   base = `http://localhost:${server.address().port}`;
@@ -155,7 +155,7 @@ test("CSP is enforced in this browser, and the storefront itself raises no viola
   await p.waitForTimeout(900);
   assert.deepEqual(await t.violations(), [], "no CSP violation from the storefront on the form page (read before leaving it)");
   await p.click("button[type=submit]");
-  await p.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await p.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.deepEqual(ownErrors(t.log), [], "no console error or warning from the storefront");
   await t.ctx.close();
 });
@@ -210,7 +210,7 @@ test("Turnstile: a real cross-origin iframe is allowed by frame-src, freed after
   assert.equal(await page.$eval("#cf-turnstile iframe", (f) => f.getAttribute("sandbox")), "allow-scripts allow-same-origin", "the sandbox attribute is Cloudflare's, set from outside the application's code");
   await page.waitForFunction(() => !document.querySelector("#cf-turnstile iframe") && document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.match(log.posts[0].turnstileToken, /^tok-/, "the order carries the token");
   assert.equal(log.requests.filter((r) => /\/frame/.test(r.url)).length, 1, "one challenge frame for the whole visit");
   assert.deepEqual(await violations().catch(() => []), []);
@@ -236,7 +236,7 @@ test("order button: an unexpected exception restores it in a real browser, and t
   assert.deepEqual(log.console.filter((m) => !/favicon/.test(m.text)), [], "nothing at all was written to the browser console");
   await page.evaluate(() => { window.__boom = false; });
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.ok(log.posts.length >= 1 && log.posts.length <= 2, "one send, or a quiet send plus the token send");
   assert.equal(log.orders.size, 1, "the retry is the same order");
   await ctx.close();
@@ -286,7 +286,7 @@ test("Pay on Delivery: an early tap never waits for the check: the order is sent
   await page.check('[name="paymentMethod"][value="cod"]');
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForURL("**/thank-you.html", { timeout: 3000 });
+  await page.waitForURL("**/thank-you**", { timeout: 3000 });
   const took = Date.now() - t0;
   assert.ok(took < 2500, `COD was not blocked on Turnstile (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
@@ -378,7 +378,7 @@ test("a reload while the order is in flight cannot create a second order: the sa
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   await fillForm(page, { keepKey: true });
   await page.click("button[type=submit]"); // no token yet after the reload: Place order holds for the check, then sends under the same key
-  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  await page.waitForURL("**/thank-you**", { timeout: 10000 });
   assert.equal(log.posts.length, 2, "the page did send again after the reload...");
   assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
   assert.equal(log.orders.size, 1, "so the server holds exactly one order");
@@ -502,7 +502,7 @@ test("a Pay on delivery order is a success: it still goes to the thank-you page"
   await page.selectOption("[name=state]", "Lagos");
   await page.check('[name="paymentMethod"][value="cod"]');
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await page.waitForURL("**/thank-you**", { timeout: 9000 });
   await ctx.close();
 });
 
@@ -611,7 +611,7 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value === "next_tomorrow"); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
   assert.equal((await review())["Delivery Day"], "Next Tomorrow");
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.equal(log.posts.length, 1, "exactly one order was sent");
   const sent = log.posts[0];
   assert.ok(!("whatsapp" in sent), "no WhatsApp number is sent when none is given");

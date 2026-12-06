@@ -1,0 +1,104 @@
+// End-to-end check of the static-assets build: a stand-in for the Worker's /ci routes feeds the REAL scripts/build-site.mjs, and the
+// files it writes are inspected. Proves: pages are emitted only when the build could bake them and read the Worker's settings;
+// the Turnstile key and order address are in the pages; the bundle, thank-you page and _headers are written; nothing else is.
+//   node scripts/static-assets.check.mjs
+import http from 'node:http'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const SECRET = 'test-secret-0123456789abcdef'
+const snapshot = (slug) => ({
+  productId: slug === 'glow-serum' ? 1 : 2, slug, publishId: slug === 'glow-serum' ? 11 : 12, publishRef: slug === 'glow-serum' ? 'pub_0123456789abcdef0123' : 'pub_abcdef01234567890123',
+  name: slug, description: 'd', price: 1500000,
+  payload: { publishRef: 'x', slug, product: { id: 1, slug, name: slug, description: 'd', price: 1500000, packageOptions: [] },
+    page: { benefits: [], faq: [], howToUse: [] }, images: [], testimonials: [], deliveryOptions: [], discountTiers: [], maxOrderQuantity: 20,
+    paymentRules: {}, freeDeliveryStates: [], botCheckEnabled: slug === 'glow-serum' },
+})
+let runtimeConfig = { turnstileSiteKey: '0x4AAAAAAAAAAAAAAA', orderPublicApi: 'rfdgttddj_fggfghhjh', adminBasePath: '/xyz-admin' }
+let runtimeStatus = 200
+const server = http.createServer((req, res) => {
+  if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
+  if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: [snapshot('glow-serum'), snapshot('night-cream')] }))
+  if (req.url === '/ci/runtime-config') return void res.writeHead(runtimeStatus, { 'content-type': 'application/json' }).end(JSON.stringify(runtimeConfig))
+  res.writeHead(404).end()
+})
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const WORKER_URL = `http://127.0.0.1:${server.address().port}`
+
+// Async on purpose: the stand-in Worker lives in THIS process, so a blocking spawn would starve it and the build would hang.
+function build(extraArgs = [], env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'assets-'))
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
+      env: { ...process.env, WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env },
+    })
+    let log = ''
+    child.stdout.on('data', (d) => { log += d }); child.stderr.on('data', (d) => { log += d })
+    child.on('close', (status) => resolve({ dir, assets: join(dir, 'assets'), status, log }))
+  })
+}
+const ls = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : [])
+let failures = 0
+const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`) } catch (e) { failures += 1; console.log(`FAIL  ${name}\n      ${String(e.message).split('\n')[0]}`) } }
+
+// 1) the publish build: everything is emitted and carries the Worker's settings
+const a = await build(['--snapshots'])
+check('publish build succeeds', () => assert.equal(a.status, 0, a.log.slice(-600)))
+const files = ls(a.assets)
+check('pages, home, thank-you, bundle, robots, sitemap and _headers are written', () => {
+  for (const f of ['_headers', 'index.html', 'glow-serum/index.html', 'night-cream/index.html', 'thank-you.html', 'robots.txt', 'sitemap.xml']) assert.ok(files.includes(f), `${f} missing from ${files.join(', ')}`)
+  assert.ok(files.some((f) => /^site\.[a-f0-9]{8}\.min\.js$/.test(f)), 'hashed JS bundle')
+})
+const glow = existsSync(join(a.assets, 'glow-serum/index.html')) ? readFileSync(join(a.assets, 'glow-serum/index.html'), 'utf8') : ''
+const cream = existsSync(join(a.assets, 'night-cream/index.html')) ? readFileSync(join(a.assets, 'night-cream/index.html'), 'utf8') : ''
+check("the Worker's Turnstile key and order address are baked in", () => {
+  assert.match(glow, /data-sitekey="0x4AAAAAAAAAAAAAAA"/)
+  assert.match(glow, /<meta name="rt" content="\/rfdgttddj_fggfghhjh">/)
+})
+check('a product with the bot check off has no key', () => assert.match(cream, /id="cf-turnstile" data-sitekey=""/))
+check('the home page is the flagship', () => assert.equal(readFileSync(join(a.assets, 'index.html'), 'utf8'), glow))
+check('nothing links away: pages carry their own CSP meta and the markers the verifier reads', () => {
+  assert.match(glow, /http-equiv="Content-Security-Policy"/)
+  assert.match(glow, /name="storefront-publish-id" content="pub_0123456789abcdef0123"/)
+})
+check('sitemap lists every baked product', () => assert.match(readFileSync(join(a.assets, 'sitemap.xml'), 'utf8'), /shop\.example\.com\/night-cream\//))
+
+// 2) a repository Variable wins over the Worker's value (as it does at deploy time)
+const b = await build(['--snapshots'], { TURNSTILE_SITE_KEY: '0x4BBBBBBBBBBBBBBB' })
+check('TURNSTILE_SITE_KEY from the environment wins', () => assert.match(readFileSync(join(b.assets, 'glow-serum/index.html'), 'utf8'), /data-sitekey="0x4BBBBBBBBBBBBBBB"/))
+
+// 3) the Worker's settings cannot be read: a publish build FAILS, an application build emits no pages
+runtimeStatus = 500
+const c = await build(['--snapshots'])
+check('publish build fails loudly when /ci/runtime-config is unreachable', () => { assert.notEqual(c.status, 0); assert.match(c.log, /runtime-config/) })
+const d = await build([])
+check('application build still succeeds but emits NO page, robots or sitemap (the Worker keeps serving them)', () => {
+  assert.equal(d.status, 0, d.log.slice(-400))
+  const f = ls(d.assets)
+  assert.ok(f.includes('thank-you.html') && f.includes('_headers'))
+  for (const p of ['index.html', 'glow-serum/index.html', 'robots.txt', 'sitemap.xml']) assert.ok(!f.includes(p), `${p} must not shadow the Worker`)
+})
+// 3b) a Worker that has no /ci/runtime-config yet (first deploy): even the strict publish build succeeds, and emits no page
+runtimeStatus = 404
+const c2 = await build(['--snapshots'])
+check('first deploy (route not there yet): the publish build succeeds but emits no page, so nothing is guessed', () => {
+  assert.equal(c2.status, 0, c2.log.slice(-400))
+  const f = ls(c2.assets)
+  assert.ok(f.includes('_headers') && !f.includes('index.html') && !f.includes('glow-serum/index.html'))
+})
+runtimeStatus = 200
+
+// 4) no Worker at all (no credentials): same as above
+const e = await build([], { WORKER_URL: '', DEPLOY_TRIGGER_SECRET: '' })
+check('a build with no Worker credentials emits no pages either', () => {
+  assert.equal(e.status, 0, e.log.slice(-400))
+  assert.ok(!ls(e.assets).includes('index.html'))
+})
+server.close()
+console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nall checks passed')
+process.exit(failures ? 1 : 0)

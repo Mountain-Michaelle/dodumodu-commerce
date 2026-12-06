@@ -57,6 +57,15 @@ ciRoute.get("/snapshots", async (c) => {
   });
 });
 
+// What the Worker itself writes into every page it serves (public values only). The storefront build bakes the SAME values into the
+// static pages, so a page answered from Workers Static Assets is byte-for-byte what this Worker would have produced. The verifier
+// reads this again after the deploy and fails the run if a live page disagrees.
+ciRoute.get("/runtime-config", (c) => c.json({
+  turnstileSiteKey: (c.env.TURNSTILE_SITE_KEY ?? "").trim(),
+  orderPublicApi: (c.env.ORDER_PUBLIC_API ?? "").trim(),
+  adminBasePath: (c.env.ADMIN_BASE_PATH ?? "").trim(),
+}));
+
 const buildIdSchema = z.string().min(1).max(120).regex(/^[A-Za-z0-9_.-]+$/);
 const intendedSchema = z.array(
   z.object({

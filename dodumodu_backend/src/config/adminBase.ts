@@ -23,6 +23,7 @@ export const RESERVED_ROUTES = [
   "/published",
   "/create-order",
   "/thank-you.html",
+  "/thank-you",
   "/robots.txt",
   "/sitemap.xml",
   "/media",

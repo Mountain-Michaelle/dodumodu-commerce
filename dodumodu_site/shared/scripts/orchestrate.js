@@ -593,7 +593,7 @@ export function initProductPage({ slug, productId }) {
   owned = true;
 
   function navigateAfterOrder(result) {
-    window.location.href = result.checkoutUrl || "/thank-you.html";
+    window.location.href = result.checkoutUrl || "/thank-you";
   }
 
   /** The order is already recorded; never send it again during response handling. */

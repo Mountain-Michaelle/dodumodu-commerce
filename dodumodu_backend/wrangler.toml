@@ -4,6 +4,17 @@ main = "src/index.ts"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
+# The storefront's pages, JS bundle, thank-you page, robots.txt and sitemap.xml are STATIC ASSETS: Cloudflare answers them before the Worker
+# starts, so a visit or a reload costs no Worker request, no CPU and no database or KV read, and is served from the visitor's nearest
+# location instead of the pinned region below. The directory is written by `npm run build:site` (scripts/build-site.mjs) and is not
+# committed. Anything with no file here (the API, orders, payments, the admin, /media, any slug that was not baked) still reaches the
+# Worker, exactly as before; the Worker also keeps its own copy of every page as a fallback.
+# html_handling: "/slug" redirects to "/slug/" (the canonical address in the sitemap and the page's own links).
+[assets]
+directory = "./public-assets"
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"
+
 [triggers]
 crons = ["*/5 * * * *"]
 

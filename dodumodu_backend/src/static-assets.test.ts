@@ -99,7 +99,7 @@ test("sitemap.xml returns XML listing root and any published products", async ()
 test("robotsTxt helper produces correct content", () => {
   const body = robotsTxt("https://yoursite.com");
   assert.ok(body.includes("Sitemap: https://yoursite.com/sitemap.xml"));
-  assert.ok(body.includes("Disallow: /thank-you.html"));
+  assert.ok(body.includes("Disallow: /thank-you.html") && body.includes("Disallow: /thank-you\n"));
   const local = robotsTxt("");
   assert.ok(!local.includes("Sitemap:"));
 });
