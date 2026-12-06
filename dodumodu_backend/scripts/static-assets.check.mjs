@@ -24,6 +24,7 @@ let runtimeStatus = 200
 const server = http.createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
   if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: [snapshot('glow-serum'), snapshot('night-cream')] }))
+  if (/^\/ci\/builds\/[^/]+\/start$/.test(req.url)) { req.resume(); return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}') } // set when the workflow's BUILD_ID is present
   if (req.url === '/ci/runtime-config') return void res.writeHead(runtimeStatus, { 'content-type': 'application/json' }).end(JSON.stringify(runtimeConfig))
   res.writeHead(404).end()
 })
@@ -35,7 +36,7 @@ function build(extraArgs = [], env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'assets-'))
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
-      env: { ...process.env, WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env },
+      env: { ...process.env, WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env },
     })
     let log = ''
     child.stdout.on('data', (d) => { log += d }); child.stderr.on('data', (d) => { log += d })
