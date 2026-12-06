@@ -5,7 +5,7 @@
 import { isStateInList } from "./codRules.js";
 
 export const FREE_DELIVERY_TEXT = "Free delivery.";
-export const WAYBILL_TEXT = "Waybill is paid separately to the delivery rider on arrival.";
+export const WAYBILL_TEXT = "Delivery may attract extra charges.";
 
 /** "free" | "waybill" | null (no state chosen, or the page carries no delivery rules). */
 export function deliveryKind(state, freeStates) {

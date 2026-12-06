@@ -388,7 +388,7 @@ export function initProductPage({ slug, productId }) {
       const ready = validateOrderForm(form, { maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages() }).valid;
       renderReview(reviewSection, reviewList, ready && pricing.product ? reviewRows({
         productName: pricing.product.name, packageLabel: chosenPackage()?.label || "", quantity: pricing.quantity, breakdown: lastBreakdown,
-        state, freeStates: freeDeliveryStates, deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
+        deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
       }) : []);
     });
   }

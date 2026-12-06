@@ -434,7 +434,7 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or a state ou
   assert.equal(await cod.isDisabled(), true, "6 items: Pay on delivery is switched off even though it was selected");
   assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now", "and Pay now is the one option");
   const text = await note.textContent();
-  assert.ok(/up to 5/.test(text) && /pay online/i.test(text), `friendly note: ${text}`);
+  assert.ok(/up to 5/.test(text) && /pay now/i.test(text), `friendly note: ${text}`);
   assert.equal(await note.getAttribute("data-tone"), "info", "uses the existing message design, as information, not an error");
   await qty.fill("5"); await qty.dispatchEvent("input");
   assert.equal(await cod.isDisabled(), false, "back to 5: offered again");
@@ -542,22 +542,22 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   await page.selectOption("[name=state]", "Ogun");
   assert.equal(await text("#delivery-note"), "Free delivery.");
   await page.selectOption("[name=state]", "Benue");
-  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(await text("#delivery-note"), "Delivery may attract extra charges.");
   await page.selectOption("[name=state]", "Abuja");
-  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(await text("#delivery-note"), "Delivery may attract extra charges.");
   // Every state the form offers, one by one: free delivery for exactly the backend's list (Lagos, Ogun), waybill for all the others.
   const offered = await page.$$eval("[name=state] option", (o) => o.map((x) => x.value).filter(Boolean));
   assert.equal(offered.length, 37);
   for (const st of offered) {
     await page.selectOption("[name=state]", st);
-    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Waybill is paid separately to the delivery rider on arrival.";
+    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Delivery may attract extra charges.";
     assert.equal(await text("#delivery-note"), want, `delivery note for ${st}`);
   }
   assert.equal(await page.locator('[name="paymentMethod"][value="pay_now"]').isDisabled(), false, "Pay Now is available in every state");
 
   // The payment explainer, and the review follows the choices without touching the amount.
   assert.ok((await text('[data-pay-option="pay_now"]')).includes("Secure online payment. Your order is confirmed only after we verify the payment."));
-  assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, if your state and quantity are eligible."));
+  assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, where available."));
   await page.selectOption("[name=state]", "Kano");
   assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
   // Complete the form (no WhatsApp number): the review now opens, growing downward rather than jumping.
@@ -579,8 +579,9 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(r.Subtotal, "₦15,000");
   assert.equal(r["Discount saved"], "None");
   assert.equal(r["Product amount"], undefined, "the Product amount row is not part of the review");
-  assert.equal(r.Payment, "Pay Now (secure online payment)", "Pay Now was chosen for the customer, and the review says so");
-  assert.equal(r.Delivery, "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(r.Payment, "Pay Now", "Pay Now was chosen for the customer, and the review says so");
+  assert.equal(r.Delivery, undefined, "the review has no Delivery row");
+  assert.equal(r["Total to pay"], "₦15,000");
   assert.equal(r["Delivery Day"], "Tomorrow");
   await page.locator("#order-review").screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/review-open.png` : "/tmp/review-open.png" });
   // Breaking the form closes it again.

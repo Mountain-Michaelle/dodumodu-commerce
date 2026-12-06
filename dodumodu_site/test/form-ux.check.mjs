@@ -463,9 +463,9 @@ ok("server and browser both compute the ceiling as threshold - 1",
   policySource.includes("rules.codBulkThreshold - 1") && browserSource.includes("rules.codBulkThreshold - 1"));
 for (const fragment of [
   "Pay on delivery isn't available in",
-  "Please pay online: quick, secure, ships today.",
+  "yet. Please pay now.",
   "Pay on delivery covers up to",
-  "Larger orders pay online: quick, secure, ships right away.",
+  "Please pay now for larger orders.",
 ]) {
   ok(`server and browser share the wording "${fragment.slice(0, 34)}..."`,
     policySource.includes(fragment) && browserSource.includes(fragment));
