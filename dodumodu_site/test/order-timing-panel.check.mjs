@@ -23,4 +23,7 @@ const retry = map(timingRows({ attempts: 3, connectMs: 0, tlsMs: 0, ttfbMs: 100,
 ok("retries are spelled out, a slow order is 'Slow', missing server time is a dash, data saver is shown", retry["Tries"].startsWith("3 ") && retry["Order speed"].startsWith("Slow") && retry["Network travel"] === "—" && retry["Phone network"] === "DATA SAVER ON".toLowerCase() || /data saver on/.test(retry["Phone network"]), JSON.stringify(retry));
 ok("no report: one honest line, never an empty or broken panel", timingRows(null).length === 1 && /Not reported/.test(text(timingRows(null)[0][1])));
 ok("verdict thresholds: <800 good, <2000 fair, else slow, none for no data", speedVerdict(799)[0] === "good" && speedVerdict(800)[0] === "fair" && speedVerdict(2000)[0] === "slow" && speedVerdict(null) === null);
+const split = map(timingRows({ attempts: 1, connectMs: 0, tlsMs: 0, ttfbMs: 400, totalMs: 5375, serverMs: 61, stallMs: 4600, downloadMs: 30, warm: true }));
+ok("stall and download are shown when reported, so a 5 s order can be explained", split["Browser wait before sending"] === "4.60 s" && split["Receiving the answer"] === "30 ms", JSON.stringify(split));
+ok("and left out for older reports", !("Browser wait before sending" in warm) && !("Receiving the answer" in warm));
 console.log(failures ? `\n${failures} FAILED` : "\nORDER TIMING PANEL OK"); process.exit(failures ? 1 : 0);
