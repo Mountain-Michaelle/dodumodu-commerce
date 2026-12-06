@@ -295,6 +295,7 @@ html:has(.retry-banner[data-visible="true"]) { overflow: hidden; }
 .order-review-list dt{color:#3f5f45}
 .order-review-list dd{margin:0;color:#12301a;font-weight:600;text-align:right;overflow-wrap:anywhere}
 .order-review-list .review-discount{color:#1b6b3a}
+.order-review-list .review-total{font-size:1rem;font-weight:800}
 /* one soft flash when the card opens, so the eye lands on it as the customer scrolls down to it */
 .order-review[data-open] .order-review-box{animation:review-flash 1.3s ease-out 1}
 @keyframes review-flash{0%{background:#cdeed4;border-color:#2f7d4f}100%{background:#eef8f0;border-color:#b7dcbf}}

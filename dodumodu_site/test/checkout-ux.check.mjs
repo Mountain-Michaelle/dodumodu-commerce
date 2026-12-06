@@ -17,7 +17,7 @@ assert.equal(deliveryNote("", FREE), "", "no state, no sentence");
 assert.equal(deliveryNote("Kano", null), "", "a page without the backend's delivery rules makes no claim");
 assert.equal(deliveryKind("Kano", undefined), null);
 assert.equal(FREE_DELIVERY_TEXT, "Free delivery.");
-assert.equal(WAYBILL_TEXT, "Waybill is paid separately to the delivery rider on arrival.");
+assert.equal(WAYBILL_TEXT, "Delivery may attract extra charges.");
 assert.equal(deliveryNote("Kano", ["Kano"]), FREE_DELIVERY_TEXT, "the list is the authority: change it on the backend and the note follows");
 ok("delivery note: Lagos/Ogun free, all other states waybill, from the backend list only");
 
@@ -41,24 +41,23 @@ ok("Delivery Day: Today / Tomorrow / Next Tomorrow, today withdrawn at 15:00 WAT
 const base = { productName: "Glow Serum", packageLabel: "", quantity: 2, state: "Lagos", freeStates: FREE, deliveryDay: "Tomorrow", paymentMethod: "pay_now" };
 assert.deepEqual(reviewRows({ ...base, breakdown: null }), [], "nothing priced, nothing to review");
 const plain = reviewRows({ ...base, breakdown: { subtotal: 3000000, discountAmount: 0, discountPercent: 0, amount: 3000000 } });
-assert.deepEqual(plain.map((r) => r.label), ["Product", "Quantity", "Price per item", "Subtotal", "Discount saved", "Delivery", "Delivery Day", "Payment"]);
+assert.deepEqual(plain.map((r) => r.label), ["Product", "Quantity", "Price per item", "Subtotal", "Discount saved", "Total to pay", "Delivery Day", "Payment"]);
 assert.equal(plain.find((r) => r.label === "Price per item").value, "₦15,000");
 assert.equal(plain.find((r) => r.label === "Discount saved").value, "None");
 assert.ok(!plain.some((r) => r.label === "Product amount"), "no Product amount row");
-assert.equal(plain.find((r) => r.label === "Delivery").value, FREE_DELIVERY_TEXT);
-assert.equal(plain.find((r) => r.label === "Payment").value, "Pay Now (secure online payment)");
+assert.equal(plain.find((r) => r.label === "Total to pay").value, "₦30,000", "total follows the price breakdown");
+assert.ok(!plain.some((r) => r.label === "Delivery"), "no Delivery row in the review: the note under State carries it");
+assert.equal(plain.find((r) => r.label === "Payment").value, "Pay Now");
 const pkg = reviewRows({ ...base, packageLabel: "Glow Duo", state: "Kano", paymentMethod: "cod", breakdown: { subtotal: 3000000, discountAmount: 600000, discountBps: 2000, amount: 2400000 } });
 assert.equal(pkg.find((r) => r.label === "Package").value, "Glow Duo");
 assert.equal(pkg.find((r) => r.label === "Discount saved").value, "−₦6,000 (20%)");
 assert.equal(pkg.find((r) => r.label === "Price per item").value, "₦15,000");
-assert.equal(pkg.find((r) => r.label === "Delivery").value, WAYBILL_TEXT);
+assert.equal(pkg.find((r) => r.label === "Total to pay").value, "₦24,000");
 assert.equal(pkg.find((r) => r.label === "Payment").value, "Pay on Delivery");
 const early = reviewRows({ ...base, state: "", deliveryDay: "", paymentMethod: "", breakdown: { subtotal: 100, discountAmount: 0, amount: 100 } });
-assert.equal(early.find((r) => r.label === "Delivery").value, "Not chosen yet");
 assert.equal(early.find((r) => r.label === "Delivery Day").value, "Not chosen yet");
 assert.equal(early.find((r) => r.label === "Payment").value, "Not chosen yet");
-assert.ok(!reviewRows({ ...base, freeStates: null, breakdown: { subtotal: 1, discountAmount: 0, amount: 1 } }).some((r) => r.label === "Delivery"), "no delivery claim without the backend list");
-ok("order review: product, package, quantity, price per item, subtotal, discount saved, delivery, day, payment");
+ok("order review: product, package, quantity, price per item, subtotal, discount saved, total to pay, day, payment");
 
 /* ---- WhatsApp optional: validated only when supplied, never copied from the phone ---- */
 const formWith = (values) => ({ elements: Object.fromEntries(Object.entries({ customerName: "Ada Obi", phone: "08012345678", whatsapp: "", address: "12 Allen Avenue", state: "Lagos", deliveryDate: "tomorrow", paymentMethod: "pay_now", quantity: "1", ...values }).map(([k, v]) => [k, { value: v }])) });
@@ -86,7 +85,7 @@ assert.ok(/<input id="whatsapp"[^>]*>/.test(html) && !/<input id="whatsapp"[^>]*
 assert.ok(/<input id="phone"[^>]*required/.test(html), "phone stays required");
 assert.ok(!/<input id="whatsapp"[^>]*autocomplete="tel"/.test(html), "the browser is not invited to fill WhatsApp from the phone number");
 assert.ok(html.includes("Secure online payment. Your order is confirmed only after we verify the payment."));
-assert.ok(html.includes("Pay when the package arrives, if your state and quantity are eligible."));
+assert.ok(html.includes("Pay when the package arrives, where available."));
 assert.ok(/id="order-review"/.test(html) && !/id="order-review"[^>]*hidden/.test(html) && html.includes("order-review-clip") && html.includes('id="delivery-note"'));
 ok("built page: intro, Delivery Day, optional WhatsApp, payment explainer, review and delivery note");
 

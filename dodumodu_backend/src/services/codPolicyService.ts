@@ -25,7 +25,7 @@ export class CodNotAvailableError extends Error {
 
 export function codDenied(reason: CodDenialReason, state: string, rules: PaymentRules): CodDecision {
   const message = reason === "state"
-    ? `Pay on delivery isn't available in ${state || "your area"} yet. Please pay online: quick, secure, ships today.`
+    ? `Pay on delivery isn't available in ${state || "your area"} yet. Please pay now.`
     : codBulkMessage(rules);
   return { allowed: false, reason, message };
 }
@@ -38,8 +38,8 @@ export function codDenied(reason: CodDenialReason, state: string, rules: Payment
  */
 export function codBulkMessage(rules: PaymentRules): string {
   const covered = rules.codBulkThreshold - 1;
-  if (covered < 1) return `Pay on delivery isn't available for this quantity. Please pay online.`;
-  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"}. Larger orders pay online: quick, secure, ships right away.`;
+  if (covered < 1) return `Pay on delivery isn't available for this quantity. Please pay now.`;
+  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"}. Please pay now for larger orders.`;
 }
 
 /**
