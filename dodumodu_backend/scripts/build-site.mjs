@@ -400,6 +400,7 @@ if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY ?? '').trim() || String(live.turnstileSiteKey ?? ''),
       orderPublicApi: String(live.orderPublicApi ?? ''),
       adminBasePath: String(live.adminBasePath ?? ''),
+      imageKeyPrefix: String(live.imageKeyPrefix ?? 'uploads'),
     }
   } catch (err) {
     if (err?.status === 404) {
@@ -413,7 +414,7 @@ if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
 }
 // Loaded here, not at the top: other scripts and tests import this file under plain Node (for buildCsp, extractPageParts), which cannot
 // load TypeScript. Only a real build runs through tsx.
-const { buildAssetFiles } = await import('../src/services/storefrontAssets.ts')
+const { buildAssetFiles, collectMediaKeys } = await import('../src/services/storefrontAssets.ts')
 const { mediaOrigin } = await import('../src/middleware/securityHeaders.ts')
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
@@ -424,18 +425,48 @@ const assetFiles = await buildAssetFiles({
   siteUrl: runtime ? siteUrl : '',
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },
+  mediaPrefix: runtime ? (runtime.imageKeyPrefix || 'uploads') : undefined,
 })
+
+// Uploaded photos the pages use, fetched from the live Worker and shipped as static files at the SAME /media/... addresses, so the
+// page needs no change and an image view stops costing a Worker request and an R2 read. Best effort by design: an image that cannot
+// be fetched is simply left to the Worker, which still serves it, so this can never break a page.
+const mediaFiles = new Map()
+if (runtime) {
+  const hosts = [workerUrl, siteUrl].map((u) => { try { return new URL(u).host } catch { return '' } })
+  const keys = collectMediaKeys(Object.values(PRODUCTS).map((p) => p.html), hosts, runtime.imageKeyPrefix || 'uploads')
+  const MAX_FILE = 8 * 1024 * 1024, MAX_TOTAL = 150 * 1024 * 1024
+  let total = 0, skipped = 0
+  const queue = [...keys]
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let key = queue.shift(); key !== undefined; key = queue.shift()) {
+      try {
+        const res = await fetch(`${workerUrl}/media/${key.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(20_000) })
+        const bytes = res.ok && /^image\//i.test(res.headers.get('content-type') ?? '') ? Buffer.from(await res.arrayBuffer()) : null
+        if (!bytes || bytes.length > MAX_FILE || total + bytes.length > MAX_TOTAL) { skipped += 1; continue }
+        total += bytes.length
+        mediaFiles.set(`media/${key}`, bytes)
+      } catch { skipped += 1 }
+    }
+  }))
+  console.log(`  media: ${mediaFiles.size} image(s), ${(total / 1024).toFixed(0)} KB shipped as static files${skipped ? `; ${skipped} left to the Worker` : ''}`)
+}
 rmSync(ASSETS_OUT, { recursive: true, force: true })
 for (const [file, body] of Object.entries(assetFiles)) {
   const target = join(ASSETS_OUT, file)
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, body)
 }
-console.log(`  static assets: ${Object.keys(assetFiles).length} file(s) in ${ASSETS_OUT}${runtime ? '' : ' (no pages: the Worker serves them)'}`)
+for (const [file, bytes] of mediaFiles) {
+  const target = join(ASSETS_OUT, file)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, bytes)
+}
+console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size} file(s) in ${ASSETS_OUT}${runtime ? '' : ' (no pages: the Worker serves them)'}`)
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), runtime, checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'

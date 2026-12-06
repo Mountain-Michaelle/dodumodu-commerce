@@ -64,6 +64,7 @@ ciRoute.get("/runtime-config", (c) => c.json({
   turnstileSiteKey: (c.env.TURNSTILE_SITE_KEY ?? "").trim(),
   orderPublicApi: (c.env.ORDER_PUBLIC_API ?? "").trim(),
   adminBasePath: (c.env.ADMIN_BASE_PATH ?? "").trim(),
+  imageKeyPrefix: (c.env.IMAGE_KEY_PREFIX ?? "uploads").trim() || "uploads",
 }));
 
 const buildIdSchema = z.string().min(1).max(120).regex(/^[A-Za-z0-9_.-]+$/);
