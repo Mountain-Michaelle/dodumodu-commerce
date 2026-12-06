@@ -37,7 +37,7 @@ const SITEKEY = "0x4AAAAAAAtest123";
 const parts = extractPageParts(SOURCE);
 const snapshot = {
   publishRef: "pub_0123456789abcdef0123", slug: "serum-two",
-  product: { id: 7, slug: "serum-two", name: "Serum Two", description: "d", price: 1500000, packageOptions: [{ id: 1, label: "One bottle" }, { id: 2, label: "Two bottles" }] },
+  product: { id: 7, slug: "serum-two", name: "Serum Two", description: "d", price: 1500000, packageOptions: [{ id: "pkg-one", label: "One bottle" }, { id: "pkg-two", label: "Two bottles" }] /* string ids, as stored: a radio value is always a string */ },
   page: { benefits: [{ icon: "shield", title: "B1", body: "x" }, { icon: "shield", title: "B2", body: "y" }], faq: [{ q: "q?", a: "a" }], howToUse: [{ title: "t", body: "b" }] },
   images: [{ r2Key: "uploads/p0.png", altText: "hero", width: 640, height: 640 }],
   testimonials: Array.from({ length: 6 }, (_, i) => ({ r2Key: i % 2 ? `uploads/t${i}.png` : null, title: `Customer ${i}`, description: `Said ${i}`, kind: "review" })),
@@ -422,8 +422,11 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or a state ou
   const cod = page.locator('[name="paymentMethod"][value="cod"]');
   const note = page.locator("#cod-qty-note");
   await page.selectOption("[name=state]", "Lagos");
+  await page.locator('label[for="package-0"]').click(); // a quantity only counts once a package is chosen: before that the page puts it back to 1
   const qty = page.locator("[name=quantity]");
   assert.ok(await qty.count() > 0, "the page has a quantity input");
+  await qty.fill("5"); await qty.dispatchEvent("input");
+  assert.equal(await qty.inputValue(), "5", "the quantity is kept once a package is chosen (the loop below would otherwise test nothing)");
   for (const n of [1, 5]) {
     await qty.fill(String(n)); await qty.dispatchEvent("input");
     assert.equal(await cod.isDisabled(), false, `${n} item(s): Pay on delivery is offered`);
