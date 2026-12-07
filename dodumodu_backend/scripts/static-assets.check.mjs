@@ -44,15 +44,18 @@ function build(extraArgs = [], env = {}) {
   env = { IMAGE_MODE: 'derivative', ...env }
   const dir = mkdtempSync(join(tmpdir(), 'assets-'))
   return new Promise((resolve) => {
+    const childEnv = { ...process.env }
+    delete childEnv.INLINE_JS
+    Object.assign(childEnv, { WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env })
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
-      env: { ...process.env, WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env },
+      env: childEnv,
     })
     let log = ''
     child.stdout.on('data', (d) => { log += d }); child.stderr.on('data', (d) => { log += d })
     child.on('close', (status) => resolve({ dir, assets: join(dir, 'assets'), status, log }))
   })
 }
-const ls = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : [])
+const ls = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')).sort() : [])
 let failures = 0
 const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`) } catch (e) { failures += 1; console.log(`FAIL  ${name}\n      ${String(e.message).split('\n')[0]}`) } }
 
