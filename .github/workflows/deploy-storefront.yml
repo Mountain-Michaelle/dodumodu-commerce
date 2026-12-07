@@ -159,11 +159,12 @@ jobs:
       - name: Compare the A/B pages (inline script vs file)
         if: success() && env.INLINE_JS == 'ab'
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           npm i --no-save --no-audit --no-fund playwright
           npx playwright install --with-deps chromium
           SLUG=$(node -e "const m=require('./src/generated/build-meta.json');console.log(Object.keys(m.expected||{})[0]||'')")
-          [ -n "$SLUG" ] && node scripts/perf-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs 15
+          [ -n "$SLUG" ] && node scripts/perf-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs 9
 
       # Anything above failing lands here: name the step that broke. Steps that reported their own error already
       # failed the build with a better message; this only covers a run that died before it could say anything.
