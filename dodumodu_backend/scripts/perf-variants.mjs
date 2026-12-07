@@ -57,10 +57,15 @@ async function once(path, profile) {
     const mo = new MutationObserver(check)
     mo.observe(document, { subtree: true, attributes: true, childList: true, attributeFilter: ['data-enhanced'] })
     document.addEventListener('DOMContentLoaded', check)
+    const tick = setInterval(() => { check(); if (window.__ready != null) clearInterval(tick) }, 20) // belt and braces: a missed mutation must not lose the run
   })
   await page.goto(base + path, { waitUntil: 'load' })
-  await page.waitForFunction(() => window.__ready != null, null, { timeout: 30000 }).catch(() => {})
+  await page.waitForFunction(() => window.__ready != null, null, { timeout: 8000 }).catch(() => {})
   await page.waitForTimeout(300) // let the largest paint settle
+  if (!(await page.evaluate(() => window.__ready != null)) && !globalThis.__dumped) {
+    globalThis.__dumped = true
+    console.warn('form never flagged ready on', path, JSON.stringify(await page.evaluate(() => ({ form: document.getElementById('order-form')?.outerHTML.slice(0, 160) ?? null, enhanced: document.getElementById('order-form')?.dataset.enhanced ?? null, errors: window.__errs ?? null }))))
+  }
   const m = await page.evaluate(() => {
     const n = performance.getEntriesByType('navigation')[0]
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
