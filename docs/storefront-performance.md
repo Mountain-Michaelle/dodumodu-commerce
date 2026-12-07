@@ -74,3 +74,62 @@ selection in the order form (or when the form arrives filled in). Page load, rel
 (`site.<hash>.min.js`) shrank from about 15.2 KB to 13.5 KB gzipped. Both files are static assets with immutable caching; the main
 script carries the check file's hashed name, so they always travel together. If the file cannot be fetched, the order still goes out
 without a token (checkSignal reports `script`), and the next selection retries (3 tries per visit).
+
+## Inline script rollout (INLINE_JS)
+
+**What it is.** The product page normally loads its script as a file, fetched after the page arrives: one extra network round trip before
+the form is usable. With the script inside the page there is no second request. Measured on the real build output (headless Chromium,
+4x CPU slowdown, cold cache, 15 runs each, inline won every paired run): page ready 590 -> 415 ms on slow 4G and 1449 -> 1058 ms on a
+400 ms / 400 kbps connection (about -27%), form ready about -26%, first paint unchanged. The cost: the script is no longer cached on
+its own, so a repeat visit downloads it again (about 13 KB gzipped), and the page document is that much larger.
+
+**Switch.** Repository variable `INLINE_JS` (Settings > Secrets and variables > Actions > Variables), read at build time:
+
+| value | what ships |
+|---|---|
+| unset / `off` | exactly today: every page loads its script as a file |
+| `ab` | the main pages stay as they are (the control). Each product also gets an inline copy at `/<slug>/fast/` (noindex, canonical = the main page, not in the sitemap) |
+| `on` | every product page and the home page carry the script inline; no `/fast/` copy |
+
+Anything else fails the build. Roll back by setting the variable to `off` (or deleting it) and running the deploy again.
+
+**Stage 1: `ab`.** Point part of the ad traffic (for example half the ad sets) at `https://<site>/<slug>/fast/` and the rest at `/<slug>/`.
+Nothing runs per request, so this costs no Worker quota. Every deploy in this mode also prints a table (file vs inline, slow 4G and 3G)
+in the run's summary: that measures the mechanism on the live host. Real customers are judged from the order beacon below.
+
+**What real orders say.** Every order's speed report now also carries the page kind (`page_variant`: `i` inline, `e` file), the time the form
+was ready (`page_ready_ms`), DOMContentLoaded (`page_dcl_ms`), the page document's bytes (`page_bytes`, 0 = from the browser cache) and
+whether that browser had opened a product page before (`repeat_visit`). No identifier, no extra request. Apply migration
+`0051_order_timings_page_load.sql` (`npm run db:migrate`) BEFORE deploying this build.
+
+```sql
+-- speed by page kind, only first-time visitors, last 14 days
+SELECT page_variant, count(*) AS orders,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY page_ready_ms) AS median_form_ready_ms,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY page_dcl_ms)   AS median_dcl_ms
+FROM order_timings
+WHERE page_variant IS NOT NULL AND repeat_visit IS NOT TRUE AND created_at > now() - interval '14 days'
+GROUP BY page_variant;
+
+-- how much of the ordering traffic is a repeat visit (the case inlining makes slightly worse)
+SELECT repeat_visit, count(*) FROM order_timings WHERE page_variant IS NOT NULL GROUP BY repeat_visit;
+
+-- orders per page kind (does the faster page also convert at least as well?)
+SELECT page_variant, count(*) FROM order_timings WHERE page_variant IS NOT NULL GROUP BY page_variant;
+```
+
+**Decision rule (write it down before looking).** Move to `on` when, after at least ~100 orders per kind: (1) the inline median form-ready is
+lower for first-time visitors, (2) the repeat-visit share is not the majority, (3) the inline page did not convert worse, and (4) the deploy
+summary table still shows the inline page ahead on the live host. Otherwise set `off`. The beacon only covers visitors who ordered; the
+share of repeat visits among everyone who merely looked is not measured, so the ad platform's own "new vs returning" figure is the
+cross-check for condition (2).
+
+**CSP.** An inline script runs only if the page's own policy lists its SHA-256, and a script that is not listed fails silently (the form
+looks fine and never works). So: `inlineAppScript` writes the hash of the exact text it ships, then re-reads the finished page and refuses
+to return it unless every executable inline script is allowed; the build tests do the same on real output; a real-browser test proves the
+inline page runs under the enforced policy with no violation and that a script changed after hashing IS blocked; and the deploy verifier
+re-reads the live page and checks the same thing (plus: no main script file, exactly one inline app script, `/fast/` is noindex).
+
+**Known trade-offs.** In `ab`, the footer and home links on a `/fast/` page lead to the main page (`/<slug>/`), so a visitor who clicks them
+continues on the control page. The Worker's own fallback copy of each page always loads the script as a file; it only answers when the
+static page is missing.

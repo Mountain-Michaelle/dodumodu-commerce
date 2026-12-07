@@ -1,4 +1,4 @@
-import { getPageData, createOrder, sendOrderTiming, warmConnection } from "./apiClient.js";
+import { getPageData, createOrder, sendOrderTiming, warmConnection, markPageReady } from "./apiClient.js";
 import {
   renderCarousel, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
@@ -590,6 +590,7 @@ export function initProductPage({ slug, productId }) {
 
   // The submit and retry handlers exist: the bundled app now owns the form (the page's guard and preview fallback stand down).
   form.dataset.enhanced = "true";
+  markPageReady();
   owned = true;
 
   function navigateAfterOrder(result) {

@@ -5,8 +5,9 @@
 import http from 'node:http'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, existsSync, readdirSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -90,6 +91,48 @@ check('an image the Worker does not have is skipped, not fatal', () => assert.ok
 // 2) a repository Variable wins over the Worker's value (as it does at deploy time)
 const b = await build(['--snapshots'], { TURNSTILE_SITE_KEY: '0x4BBBBBBBBBBBBBBB' })
 check('TURNSTILE_SITE_KEY from the environment wins', () => assert.match(readFileSync(join(b.assets, 'glow-serum/index.html'), 'utf8'), /data-sitekey="0x4BBBBBBBBBBBBBBB"/))
+
+// 2b) INLINE_JS: off is the default; ab adds a noindex inline copy; on inlines every page; a nonsense value fails the build.
+const policyOk = (html) => {
+  const csp = (/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? '').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  const allowed = /(?:^|;\s*)script-src([^;]*)/.exec(csp)?.[1] ?? ''
+  const bad = []
+  for (const m of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
+    if (/\btype="application\/(?:ld\+)?json"/.test(m[1])) continue
+    if (!allowed.includes(`'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`)) bad.push(m[2].length)
+  }
+  return bad
+}
+check('INLINE_JS unset: no /fast/ copy and the page loads its script as a file', () => {
+  assert.ok(!files.some((f) => f.includes('/fast/')))
+  assert.match(glow, /<script src="\/site\.[a-f0-9]{8}\.min\.js" defer>/)
+})
+const ab = await build(['--snapshots'], { INLINE_JS: 'ab' })
+check('INLINE_JS=ab: main pages unchanged, /fast/ copies inline, noindex, every inline script allowed by its own policy', () => {
+  assert.equal(ab.status, 0, ab.log.slice(-600))
+  const f = ls(ab.assets)
+  assert.ok(f.includes('glow-serum/fast/index.html') && f.includes('night-cream/fast/index.html'))
+  const main = readFileSync(join(ab.assets, 'glow-serum/index.html'), 'utf8')
+  const fast = readFileSync(join(ab.assets, 'glow-serum/fast/index.html'), 'utf8')
+  assert.match(main, /<script src="\/site\.[a-f0-9]{8}\.min\.js" defer>/)
+  assert.ok(!/<script[^>]*src="\/?site\./.test(fast) && /<html data-pv="i"/.test(fast) && /noindex/.test(fast))
+  assert.deepEqual(policyOk(fast), [], 'inline scripts not covered by the policy')
+  assert.ok(!readFileSync(join(ab.assets, 'sitemap.xml'), 'utf8').includes('/fast/'))
+  assert.match(readFileSync(join(ab.assets, '_headers'), 'utf8'), /\/:slug\/fast\//)
+})
+if (process.env.KEEP_ASSETS) cpSync(ab.assets, process.env.KEEP_ASSETS, { recursive: true }) // for scripts/perf-variants.mjs --dir
+const on = await build(['--snapshots'], { INLINE_JS: 'on' })
+check('INLINE_JS=on: every page and the home page are inline and covered by their policy; no /fast/ copy', () => {
+  assert.equal(on.status, 0, on.log.slice(-600))
+  for (const p of ['index.html', 'glow-serum/index.html', 'night-cream/index.html']) {
+    const h = readFileSync(join(on.assets, p), 'utf8')
+    assert.ok(!/<script[^>]*src="\/?site\./.test(h) && /<html data-pv="i"/.test(h), p)
+    assert.deepEqual(policyOk(h), [], p)
+  }
+  assert.ok(!ls(on.assets).some((f) => f.includes('/fast/')))
+})
+const bad = await build(['--snapshots'], { INLINE_JS: 'yes' })
+check('INLINE_JS with a value that is not off/ab/on fails the build instead of guessing', () => { assert.notEqual(bad.status, 0); assert.match(bad.log, /INLINE_JS must be off, ab or on/) })
 
 // 3) the Worker's settings cannot be read: a publish build FAILS, an application build emits no pages
 runtimeStatus = 500

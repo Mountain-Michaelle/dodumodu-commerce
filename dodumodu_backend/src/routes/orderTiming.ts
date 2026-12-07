@@ -35,6 +35,7 @@ const schema = z.object({
   save: z.boolean().optional(),
   warm: z.boolean().optional(),
   pay: z.enum(["cod", "pay_now"]).optional(),
+  pv: z.enum(["i", "e"]).optional(), pr: ms.optional(), pd: ms.optional(), pb: z.number().int().min(0).max(5_000_000).optional(), rv: z.boolean().optional(),
 }).strict();
 
 const visitors = new Map<string, { n: number; reset: number }>();
@@ -71,11 +72,14 @@ orderTimingRoute.post("/order-timing", async (c) => {
     const cf = (c.req.raw as unknown as { cf?: { colo?: unknown; country?: unknown } }).cf;
     const tag = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9]{1,8}$/.test(v) ? v : null);
     const db = createDb(c.env.DATABASE_URL);
-    await db.insert(orderTimings).values({
+    const core = {
       reference: d.ref, attempts: d.attempts, dnsMs: d.dns ?? null, connectMs: d.connect ?? null, tlsMs: d.tls ?? null, ttfbMs: d.ttfb ?? null,
       totalMs: d.total ?? null, serverMs: d.server ?? null, protocol: d.proto || null, netType: d.net || null, rttMs: d.rtt ?? null,
       downlink: d.down ?? null, saveData: d.save ?? null, colo: tag(cf?.colo), country: tag(cf?.country), payment: d.pay ?? null, warm: d.warm ?? null, stallMs: d.stall ?? null, downloadMs: d.dl ?? null,
-    }).onConflictDoNothing();
+    };
+    const page = { pageVariant: d.pv ?? null, pageReadyMs: d.pr ?? null, pageDclMs: d.pd ?? null, pageBytes: d.pb ?? null, repeatVisit: d.rv ?? null };
+    // Needs migrations/0051 (the page-load columns) applied BEFORE this build is deployed: an insert naming a missing column fails (and is logged, never shown).
+    await db.insert(orderTimings).values({ ...core, ...page }).onConflictDoNothing();
   } catch (e) {
     logWarn("order_timing_failed", { message: e instanceof Error ? e.message.slice(0, 120) : "unknown" });
   }
