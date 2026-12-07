@@ -56,11 +56,19 @@ const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos
 const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const HTML_CHECKOUT = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: [] }, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 }, freeDeliveryStates: ["Lagos", "Ogun"] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
+// The same page with the script INSIDE it (INLINE_JS=ab|on), made by the real build function, under the same enforced policy.
+const { inlineAppScript } = await import("../services/inlineScriptPage.ts");
+const APP_JS = readFileSync(join(DIST, JS), "utf8");
+const HTML_INLINE = await inlineAppScript(HTML, { jsPath: `/${JS}`, js: APP_JS });
+const HTML_INLINE_BROKEN = HTML_INLINE.replace("<script>" + APP_JS.slice(0, 20), "<script>/*changed after the hash was taken*/" + APP_JS.slice(0, 20));
+
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
+    if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
+    else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
+    else if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
@@ -622,5 +630,38 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(sent.deliveryDate, "next_tomorrow", "the stored value is unchanged: only the label was renamed");
   assert.ok(!("expectedAmount" in sent) && !("deliveryFee" in sent), "no price or delivery fee travels from the page");
   assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("INLINE script page: runs under the enforced CSP with no violation, no console noise, and no request for the main script", async () => {
+  const beacons = [];
+  const { ctx, page, log, violations } = await open({ path: "/serum-two-inline", tweak: (p) => p.route("**/order-timing", (rt) => { beacons.push(rt.request().postData()); rt.fulfill({ status: 204 }); }) });
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.pv), "i");
+  assert.deepEqual(await violations(), [], "the inline script is allowed by the page's own policy");
+  assert.deepEqual(ownErrors(log), []);
+  assert.ok(!log.requests.some((r) => r.url.includes(`/${JS}`)), "the main script was never requested as a file");
+  await fillForm(page);
+  await page.click(".submit-button");
+  await page.waitForFunction(() => location.pathname.startsWith("/thank-you"), null, { timeout: 8000 });
+  assert.equal(log.posts.length, 1, "an order can be placed from the inline page");
+  await page.waitForTimeout(300);
+  const report = beacons.map((b) => { try { return JSON.parse(b); } catch { return null; } }).find((b) => b && b.pv);
+  assert.ok(report, "the order-speed report carries the page kind");
+  assert.equal(report.pv, "i");
+  assert.ok(report.pr > 0 && report.pd > 0, "form-ready and DOMContentLoaded times are present");
+  assert.equal(typeof report.pb, "number");
+  assert.equal(report.rv, false, "first visit in a fresh browser");
+  assert.deepEqual(Object.keys(report).filter((k) => /name|phone|address|email/i.test(k)), [], "no customer data in it");
+  assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("INLINE script page: a script changed after its hash was taken is REFUSED by the browser (so the build check is not vacuous)", async () => {
+  const ctx = await browser.newContext(); const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__v = []; document.addEventListener("securitypolicyviolation", (e) => window.__v.push(e.violatedDirective)); });
+  await page.goto(`${base}/serum-two-inline-broken`);
+  await page.waitForTimeout(500);
+  assert.ok((await page.evaluate(() => window.__v)).some((d) => /script-src/.test(d)), "the browser blocked it");
+  assert.notEqual(await page.evaluate(() => document.getElementById("order-form")?.dataset.enhanced), "true", "and the form was left to the page's own fallback");
   await ctx.close();
 });

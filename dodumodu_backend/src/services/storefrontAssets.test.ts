@@ -87,3 +87,42 @@ test("the media prefix gets an immutable cache rule in _headers, and none when i
   assert.match((await buildAssetFiles(input({ mediaPrefix: "uploads" })))["_headers"], /\/media\/uploads\/\*\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/);
   assert.ok(!(await buildAssetFiles(input()))["_headers"].includes("/media/"));
 });
+
+const INL_CSP = "default-src 'none'; script-src 'self' 'sha256-aaa'; style-src 'sha256-bbb'";
+const inlinePage = (key = "") => `<!doctype html><html lang="en"><head><meta name="robots" content="index, follow"><meta http-equiv="Content-Security-Policy" content="${INL_CSP.replace(/'/g, "&#39;")}"></head><body><div id="cf-turnstile" data-sitekey="${key}"></div><script src="/site.0123abcd.min.js" defer></script></body></html>`;
+const inlineInput = (inlineMode: "off" | "ab" | "on") => input({ inlineMode, js: "console.log(1)", pages: [{ slug: "glow-serum", html: inlinePage(), botCheckEnabled: true }, { slug: "night-cream", html: inlinePage(), botCheckEnabled: false }] });
+
+test("INLINE_JS=off: the pages load the script as a file and there is no /fast/ copy", async () => {
+  const files = await buildAssetFiles(inlineInput("off"));
+  assert.match(files["glow-serum/index.html"], /<script src="\/site\.0123abcd\.min\.js" defer><\/script>/);
+  assert.ok(!Object.keys(files).some((f) => f.includes("/fast/")));
+  assert.ok(!files["_headers"].includes("/fast/"));
+});
+
+test("INLINE_JS=ab: the main page is untouched and each product also gets a noindex inline copy at /<slug>/fast/ with its own headers rule", async () => {
+  const files = await buildAssetFiles(inlineInput("ab"));
+  assert.match(files["glow-serum/index.html"], /src="\/site\.0123abcd\.min\.js"/);
+  assert.equal(files["index.html"], files["glow-serum/index.html"], "the home page stays the control");
+  const v = files["glow-serum/fast/index.html"];
+  assert.ok(v && v.includes("<script>console.log(1)</script>") && !v.includes("src=\"/site."));
+  assert.match(v, /noindex/);
+  assert.ok(files["night-cream/fast/index.html"]);
+  assert.match(files["_headers"], /\/:slug\/fast\/\n  Content-Security-Policy: frame-ancestors 'none'/);
+  assert.ok(!files["sitemap.xml"].includes("fast"), "the copy is not advertised to search engines");
+});
+
+test("INLINE_JS=on: every page, and the home page, carry the script inline; no /fast/ copy", async () => {
+  const files = await buildAssetFiles(inlineInput("on"));
+  for (const f of ["glow-serum/index.html", "night-cream/index.html", "index.html"]) {
+    assert.ok(files[f].includes("<script>console.log(1)</script>"), f);
+    assert.match(files[f], /name="robots" content="index, follow"/);
+  }
+  assert.ok(!Object.keys(files).some((f) => f.includes("/fast/")));
+});
+
+test("the inline page still gets what the Worker writes in (bot check key) exactly like the file page", async () => {
+  const on = await buildAssetFiles(inlineInput("on"));
+  const off = await buildAssetFiles(inlineInput("off"));
+  assert.match(on["glow-serum/index.html"], /data-sitekey="0x4AAAAAAAAAAAAAAA"/);
+  assert.equal(on["glow-serum/index.html"].replace(/<script>console\.log\(1\)<\/script>/, '<script src="/site.0123abcd.min.js" defer></script>').replace(/<html data-pv="i"/, "<html").replace(/&#39;sha256-[^&]*&#39; /, ""), off["glow-serum/index.html"]);
+});

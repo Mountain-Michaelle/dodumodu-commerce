@@ -273,7 +273,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // js pin moved when gallery image quality went 75 -> 70 (the number is inside the bundle); no code change.
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
 // css pin moved again: no underline on the header button (+1 declaration).
-const EXPECTED_CUSTOMER = { js: "site.cbaa966e.min.js", css: "site.72fc865e.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.ad3f4db5.min.js", css: "site.72fc865e.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;

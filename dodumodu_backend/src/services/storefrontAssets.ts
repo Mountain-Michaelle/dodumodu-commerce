@@ -14,6 +14,16 @@ import { injectTurnstile, stripTurnstile } from "./turnstileInjection";
 import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderApi";
 import { robotsTxt, sitemapXml } from "../staticAssets";
 import { htmlCsp } from "../middleware/securityHeaders";
+import { inlineAppScript } from "./inlineScriptPage";
+
+/** off: every page loads its script as a file. ab: plus an inline copy of each page at /<slug>/fast/ for split traffic. on: every page is inline. */
+export type InlineMode = "off" | "ab" | "on";
+export function parseInlineMode(raw: string | undefined): InlineMode {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "" || v === "off") return "off";
+  if (v === "ab" || v === "on") return v;
+  throw new Error(`INLINE_JS must be off, ab or on (got "${v.slice(0, 20)}")`);
+}
 
 /** What the Worker adds to a baked page at request time, from its own variables. Public values only. */
 export type PageRuntime = { turnstileSiteKey: string; orderPublicApi: string; adminBasePath?: string };
@@ -54,6 +64,7 @@ export type AssetInput = {
   thankYouHtml: string;
   js: string;
   jsPath: string;                     // "/site.<hash>.min.js"
+  inlineMode?: InlineMode;            // see InlineMode; default off
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
@@ -89,8 +100,12 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   const jsFile = input.jsPath.replace(/^\//, "");
   const hashed = /\.[a-f0-9]{8}\.min\.js$/.test(input.jsPath);
 
+  const mode = input.inlineMode ?? "off";
   for (const page of input.pages) {
-    files[`${page.slug}/index.html`] = finalizePage(page.html, page.botCheckEnabled, input.runtime);
+    const finalized = finalizePage(page.html, page.botCheckEnabled, input.runtime);
+    // Inlining happens AFTER finalizing: the policy and the page are final, so the hash written is the hash of what ships.
+    files[`${page.slug}/index.html`] = mode === "on" ? await inlineAppScript(finalized, { jsPath: input.jsPath, js: input.js }) : finalized;
+    if (mode === "ab") files[`${page.slug}/fast/index.html`] = await inlineAppScript(finalized, { jsPath: input.jsPath, js: input.js, variant: true });
   }
   const flagship = input.pages.find((p) => p.slug === input.flagshipSlug);
   if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
@@ -105,6 +120,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   const blocks = [
     rule("/*", COMMON_HEADERS),
     rule("/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }),
+    ...(mode === "ab" ? [rule("/:slug/fast/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
     // The thank-you page has no <meta> policy of its own, so it gets the full one the Worker used to compute for it.
     rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
     rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),

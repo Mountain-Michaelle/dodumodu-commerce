@@ -421,7 +421,8 @@ if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
 }
 // Loaded here, not at the top: other scripts and tests import this file under plain Node (for buildCsp, extractPageParts), which cannot
 // load TypeScript. Only a real build runs through tsx.
-const { buildAssetFiles, collectMediaKeys } = await import('../src/services/storefrontAssets.ts')
+const { buildAssetFiles, collectMediaKeys, parseInlineMode } = await import('../src/services/storefrontAssets.ts')
+const inlineMode = parseInlineMode(process.env.INLINE_JS)
 const { mediaOrigin } = await import('../src/middleware/securityHeaders.ts')
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
@@ -429,6 +430,7 @@ const assetFiles = await buildAssetFiles({
   thankYouHtml: read('thank-you.html'),
   js,
   jsPath,
+  inlineMode,
   checkJs,
   checkJsPath,
   siteUrl: runtime ? siteUrl : '',
@@ -475,7 +477,7 @@ console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'

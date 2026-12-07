@@ -10,6 +10,7 @@
 //
 // Env: SITE_URL, WORKER_URL, DEPLOY_TRIGGER_SECRET, BUILD_ID.   Optional: VERIFY_ATTEMPTS (8), VERIFY_DELAY_MS (6000).
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { post, redact } from './ci.mjs'
@@ -70,6 +71,27 @@ function settingsProblems(slug, html) {
   return out
 }
 
+// An inlined script that the page's policy does not list is silently dead (the browser refuses to run it and shows nothing), so the LIVE
+// page is read back and every executable inline script is checked against its own policy, the same way a browser would.
+function inlineProblems(label, html, { variant }) {
+  const out = []
+  const csp = (/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? '')
+    .replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  const allowed = /(?:^|;\s*)script-src([^;]*)/.exec(csp)?.[1] ?? ''
+  if (!/<html[^>]*data-pv="i"/.test(html)) out.push(`${label} is not the inline page (no data-pv marker)`)
+  if (/<script[^>]*\bsrc="\/?site\.[^"]*"/.test(html)) out.push(`${label} still loads the main script as a file`)
+  let big = 0
+  for (const m of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
+    if (/\btype="application\/(?:ld\+)?json"/.test(m[1])) continue
+    if (m[2].length > 20000) big += 1
+    const h = `'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`
+    if (!allowed.includes(h)) out.push(`${label}: an inline script (${m[2].length} bytes) is not allowed by the page policy`)
+  }
+  if (big !== 1) out.push(`${label} carries ${big} inline app scripts, expected 1`)
+  if (variant && !/<meta name="robots" content="noindex/.test(html)) out.push(`${label} is not marked noindex`)
+  return out
+}
+
 async function problems() {
   const found = []
   for (const slug of slugs) {
@@ -84,7 +106,19 @@ async function problems() {
       const build = readMarker(html, 'storefront-build-id')
       if (ref !== expected[slug]) found.push(`/${slug}/ serves ${ref ?? '(no marker)'}, expected ${expected[slug]}`)
       else if (build !== buildId) found.push(`/${slug}/ is from build ${build ?? '(no marker)'}, expected ${buildId}`)
-      else found.push(...settingsProblems(slug, html))
+      else {
+        found.push(...settingsProblems(slug, html))
+        if (meta.inlineMode === 'on') found.push(...inlineProblems(`/${slug}/`, html, { variant: false }))
+        if (meta.inlineMode === 'ab') {
+          const v = await fetch(`${SITE_URL}/${slug}/fast/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
+          if (!v.ok) found.push(`/${slug}/fast/ answered HTTP ${v.status}`)
+          else {
+            const vh = await v.text()
+            if (readMarker(vh, 'storefront-build-id') !== buildId) found.push(`/${slug}/fast/ is not from build ${buildId}`)
+            found.push(...inlineProblems(`/${slug}/fast/`, vh, { variant: true }))
+          }
+        }
+      }
     } catch (err) {
       found.push(`/${slug}/ could not be fetched (${err.name ?? err})`)
     }
