@@ -49,13 +49,23 @@ async function once(path, profile) {
     await c.send('Network.emulateNetworkConditions', { offline: false, latency: profile.latency, downloadThroughput: profile.down, uploadThroughput: profile.up })
     await c.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu })
   }
+  // The moment the form became ready is RECORDED when the page flags it, not read after `load` (which would measure the slowest image).
+  await page.addInitScript(() => {
+    window.__ready = null; window.__lcp = NaN
+    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lcp = e.startTime }).observe({ type: 'largest-contentful-paint', buffered: true }) } catch { /* no LCP support */ }
+    const check = () => { const f = document.getElementById('order-form'); if (window.__ready == null && f && f.dataset.enhanced === 'true') window.__ready = performance.now() }
+    const mo = new MutationObserver(check)
+    mo.observe(document, { subtree: true, attributes: true, childList: true, attributeFilter: ['data-enhanced'] })
+    document.addEventListener('DOMContentLoaded', check)
+  })
   await page.goto(base + path, { waitUntil: 'load' })
-  await page.waitForFunction(() => document.getElementById('order-form')?.dataset.enhanced === 'true', null, { timeout: 30000 }).catch(() => {})
+  await page.waitForFunction(() => window.__ready != null, null, { timeout: 30000 }).catch(() => {})
+  await page.waitForTimeout(300) // let the largest paint settle
   const m = await page.evaluate(() => {
     const n = performance.getEntriesByType('navigation')[0]
     const fcp = performance.getEntriesByName('first-contentful-paint')[0]
     const js = performance.getEntriesByType('resource').filter((r) => /\.js(\?|$)/.test(r.name))
-    return { dcl: n.domContentLoadedEventEnd, fcp: fcp ? fcp.startTime : NaN, ready: performance.now(), requests: performance.getEntriesByType('resource').length, bytes: n.transferSize + js.reduce((a, r) => a + r.transferSize, 0), enhanced: document.getElementById('order-form')?.dataset.enhanced === 'true' }
+    return { dcl: n.domContentLoadedEventEnd, fcp: fcp ? fcp.startTime : NaN, ready: window.__ready ?? NaN, lcp: window.__lcp, requests: performance.getEntriesByType('resource').length, bytes: n.transferSize + js.reduce((a, r) => a + r.transferSize, 0), enhanced: window.__ready != null }
   })
   await ctx.close()
   return m
@@ -69,10 +79,10 @@ for (const [name, profile] of profiles) {
     for (const k of first === 'a' ? ['a', 'b'] : ['b', 'a']) (k === 'a' ? a : b).push(await once(k === 'a' ? `/${slug}/` : `/${slug}/fast/`, profile))
   }
   if (a.some((x) => !x.enhanced) || b.some((x) => !x.enhanced)) console.warn(`WARNING (${name}): the form was not ready on some runs (file ${a.filter((x) => !x.enhanced).length}, inline ${b.filter((x) => !x.enhanced).length})`)
-  for (const k of ['fcp', 'dcl', 'ready']) {
+  for (const k of ['fcp', 'lcp', 'dcl', 'ready']) {
     const ma = med(a.map((x) => x[k])), mb = med(b.map((x) => x[k]))
     const wins = a.filter((x, i) => b[i][k] < x[k]).length
-    summary += `| ${name} | ${k === 'dcl' ? 'page ready (DOMContentLoaded)' : k === 'ready' ? 'form ready' : 'first paint'} | ${ma.toFixed(0)} ms | ${mb.toFixed(0)} ms | ${(((mb - ma) / ma) * 100).toFixed(1)}% | ${wins}/${runs} |\n`
+    summary += `| ${name} | ${k === 'dcl' ? 'page ready (DOMContentLoaded)' : k === 'ready' ? 'form ready (script started)' : k === 'lcp' ? 'largest paint' : 'first paint'} | ${ma.toFixed(0)} ms | ${mb.toFixed(0)} ms | ${(((mb - ma) / ma) * 100).toFixed(1)}% | ${wins}/${runs} |\n`
   }
   summary += `| ${name} | bytes on the wire | ${med(a.map((x) => x.bytes))} | ${med(b.map((x) => x.bytes))} | | |\n`
 }
