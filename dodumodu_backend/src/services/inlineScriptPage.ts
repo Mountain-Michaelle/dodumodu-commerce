@@ -9,6 +9,12 @@
 // module (1) adds the hash of the exact text it writes, (2) re-reads the FINISHED page and refuses to return it unless every executable
 // inline script in it is covered, and (3) refuses anything it cannot place exactly (no guessing, no partial rewrite).
 //
+// FIRST PAINT: a script written straight into the page runs at parse time, before the browser paints (measured: first paint 20-37%
+// later, and Lighthouse's largest paint 1.2 -> 1.4 s). So the bundle is carried as inert text (type="text/plain": never executed, no hash
+// needed to carry it) and a few-byte bootstrap runs it AFTER the first frame: requestAnimationFrame, then a timer, with a 1 s fallback for a
+// tab the browser does not paint (a link opened in the background). The bootstrap puts the SAME text into a new <script>, and the policy
+// allows that by the same hash, so BOTH hashes are in the policy and both are checked.
+//
 // Pure (no file system); uses Web Crypto, which the build (Node) and the Worker both have.
 import { sha256b64 } from "../middleware/securityHeaders";
 
@@ -19,7 +25,11 @@ const escapeAttr = (s: string) => s.replace(/[&<>"']/g, (c) => ATTR_ESCAPE[c]);
 
 const CSP_META = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/;
 const INLINE_SCRIPT = /<script(?![^>]*\bsrc\s*=)([^>]*)>([\s\S]*?)<\/script>/gi;
-const isDataBlock = (attrs: string) => /\btype\s*=\s*["']?application\/(?:ld\+)?json/i.test(attrs);
+const isDataBlock = (attrs: string) => /\btype\s*=\s*["']?(?:application\/(?:ld\+)?json|text\/plain)/i.test(attrs);
+const APP_SRC_ID = "app-src";
+/** Runs the bundle after the first frame. Written once, here, so its hash is the same everywhere. */
+export const BOOTSTRAP = `(function(){var r=0;function g(){if(r)return;r=1;var s=document.createElement("script");s.textContent=document.getElementById("${APP_SRC_ID}").textContent;document.head.appendChild(s)}requestAnimationFrame(function(){setTimeout(g,0)});setTimeout(g,1000)})();`;
+const APP_SRC = /<script id="app-src" type="text\/plain">([\s\S]*?)<\/script>/;
 
 /** The page's policy, decoded from its <meta>; "" when it has none. */
 export function pageCsp(html: string): string {
@@ -43,7 +53,11 @@ export async function assertInlineScriptsAllowed(html: string, label = "page"): 
   const csp = pageCsp(html);
   if (!csp) throw new Error(`${label}: no Content-Security-Policy <meta> to check the inline scripts against`);
   const allowed = csp.match(/(?:^|;\s*)script-src([^;]*)/)?.[1] ?? "";
-  const missing = (await inlineScriptSources(html)).filter((h) => !allowed.includes(h));
+  const wanted = await inlineScriptSources(html);
+  // The bundle is carried as text/plain but is executed by the bootstrap from its text, so its hash must be allowed too.
+  const src = html.match(APP_SRC);
+  if (src) wanted.push(await sha256b64(src[1]));
+  const missing = wanted.filter((h) => !allowed.includes(h));
   if (missing.length) throw new Error(`${label}: ${missing.length} inline script(s) are not allowed by the page CSP (${missing.join(" ")})`);
 }
 
@@ -63,14 +77,15 @@ export async function inlineAppScript(html: string, opts: InlineOptions): Promis
   // `</script` inside the bundle would end the element early. Written as `<\/script` it is the same text to JavaScript (a string or regex).
   const body = opts.js.replace(/<\/(script)/gi, "<\\/$1");
   const hash = await sha256b64(body);
+  const bootHash = await sha256b64(BOOTSTRAP);
 
   const meta = html.match(CSP_META);
   if (!meta) throw new Error("inline script: the page has no Content-Security-Policy <meta>; refusing to inline without a policy to extend");
   const csp = unescapeAttr(meta[1]);
   if (!/(?:^|;\s*)script-src\s/.test(csp)) throw new Error("inline script: the page policy has no script-src");
-  const newCsp = csp.replace(/((?:^|;\s*)script-src\s)/, `$1${hash} `);
+  const newCsp = csp.replace(/((?:^|;\s*)script-src\s)/, `$1${hash} ${bootHash} `);
 
-  let out = html.slice(0, at) + `<script>${body}</script>` + html.slice(at + tag.length);
+  let out = html.slice(0, at) + `<script id="${APP_SRC_ID}" type="text/plain">${body}</script><script>${BOOTSTRAP}</script>` + html.slice(at + tag.length);
   out = out.replace(CSP_META, () => `<meta http-equiv="Content-Security-Policy" content="${escapeAttr(newCsp)}">`);
   if (!/<html\b[^>]*>/.test(out)) throw new Error("inline script: no <html> tag");
   out = out.replace(/<html\b/, '<html data-pv="i"'); // the page reports which kind it was (see sendOrderTiming)

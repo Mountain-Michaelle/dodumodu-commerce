@@ -100,9 +100,12 @@ const policyOk = (html) => {
   const csp = (/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? '').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
   const allowed = /(?:^|;\s*)script-src([^;]*)/.exec(csp)?.[1] ?? ''
   const bad = []
+  const hash = (t) => `'sha256-${createHash('sha256').update(t).digest('base64')}'`
   for (const m of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
-    if (/\btype="application\/(?:ld\+)?json"/.test(m[1])) continue
-    if (!allowed.includes(`'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`)) bad.push(m[2].length)
+    const plain = /\btype="text\/plain"/.test(m[1])
+    if (/\btype="application\/(?:ld\+)?json"/.test(m[1]) || (plain && !/\bid="app-src"/.test(m[1]))) continue
+    // an executable inline script, or the inert bundle text the bootstrap runs: both must be allowed
+    if (!allowed.includes(hash(m[2]))) bad.push(m[2].length)
   }
   return bad
 }

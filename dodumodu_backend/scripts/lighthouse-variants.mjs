@@ -1,0 +1,71 @@
+// Lighthouse (the engine behind PageSpeed Insights, same default mobile settings: simulated slow 4G, 4x CPU) on the page with its script as a
+// FILE (/<slug>/) against the page with its script INSIDE it (/<slug>/fast/). The two are alternated and each is run several times; the table
+// shows MEDIANS of the lab metrics PageSpeed shows (score, first paint, largest paint, blocking time, layout shift, speed index).
+//
+//   node scripts/lighthouse-variants.mjs --url https://your.site --slug glow-serum [--runs 5]
+//   --path /<slug>/   with --only inline: the address to measure as the inline page (default /<slug>/fast/)
+//   --only file|inline   measure just one kind (use it once INLINE_JS=on, when /fast/ no longer exists: then /<slug>/ IS the inline page)
+//   node scripts/lighthouse-variants.mjs --dir <static assets dir> --slug glow-serum     (serves the folder locally, gzip)
+//
+// Needs `lighthouse` (npm i --no-save lighthouse) and a Chrome: CHROME_PATH, or Playwright's Chromium.
+import http from 'node:http'
+import zlib from 'node:zlib'
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, appendFileSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, extname } from 'node:path'
+import { createRequire } from 'node:module'
+const require = createRequire(process.cwd() + '/')
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : 'true']] : a), []))
+const slug = args.slug || 'glow-serum'
+const runs = Number(args.runs || 5)
+let base = args.url?.replace(/\/+$/, ''), server
+if (args.dir) {
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+  server = http.createServer((q, res) => {
+    let u = q.url.split('?')[0]; if (u.endsWith('/')) u += 'index.html'
+    if (u.startsWith('/page-data/')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{}') }
+    const f = join(args.dir, u)
+    if (!existsSync(f)) { res.writeHead(404); return res.end() }
+    res.writeHead(200, { 'content-type': types[extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache', 'content-encoding': 'gzip' })
+    res.end(zlib.gzipSync(readFileSync(f), { level: 6 }))
+  })
+  await new Promise((r) => server.listen(0, r))
+  base = `http://localhost:${server.address().port}`
+}
+if (!base) { console.error('give --url or --dir'); process.exit(2) }
+const chrome = process.env.CHROME_PATH || require('playwright').chromium.executablePath()
+const lhBin = join(process.cwd(), 'node_modules/.bin/lighthouse')
+const tmp = mkdtempSync(join(tmpdir(), 'lh-'))
+
+async function run(path, n) {
+  const out = join(tmp, `r${n}.json`)
+  // async (not spawnSync): with --dir the page server runs in THIS process and must keep answering while Lighthouse loads the page
+  const r = await new Promise((resolve) => {
+    const c = spawn(lhBin, [base + path, '--output=json', `--output-path=${out}`, '--only-categories=performance', '--quiet', '--chrome-flags=--headless=new --no-sandbox --disable-gpu'], { env: { ...process.env, CHROME_PATH: chrome } })
+    let err = ''; c.stderr.on('data', (d) => { err += d })
+    const t = setTimeout(() => c.kill('SIGKILL'), 240000)
+    c.on('close', () => { clearTimeout(t); resolve({ stderr: err }) })
+  })
+  if (!existsSync(out)) { console.warn(`lighthouse failed for ${path}: ${(r.stderr || '').slice(-300)}`); return null }
+  const j = JSON.parse(readFileSync(out, 'utf8')), a = j.audits
+  return { score: j.categories.performance.score * 100, fcp: a['first-contentful-paint'].numericValue, lcp: a['largest-contentful-paint'].numericValue, tbt: a['total-blocking-time'].numericValue, cls: a['cumulative-layout-shift'].numericValue, si: a['speed-index'].numericValue, bytes: a['total-byte-weight'].numericValue, reqs: a['network-requests'].details.items.length }
+}
+const med = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN }
+const only = args.only === 'file' ? 'a' : args.only === 'inline' ? 'b' : ''
+const A = [], B = []
+for (let i = 0; i < runs; i += 1) {
+  const order = (i % 2 === 0 ? ['a', 'b'] : ['b', 'a']).filter((k) => !only || k === only)
+  for (const k of order) { const m = await run(k === 'a' ? `/${slug}/` : args.path || `/${slug}/fast/`, `${i}${k}`); if (m) (k === 'a' ? A : B).push(m) }
+}
+let md = `### Lighthouse (mobile, simulated slow 4G, 4x CPU): script as a file vs inside the page (${runs} runs each, medians)\n\n| metric | file | inline | change |\n|---|---|---|---|\n`
+const rows = [['score', 'performance score (higher is better)', 0], ['fcp', 'first contentful paint ms', 0], ['lcp', 'largest contentful paint ms', 0], ['tbt', 'total blocking time ms', 0], ['si', 'speed index ms', 0], ['cls', 'layout shift', 3], ['bytes', 'bytes on the wire', 0], ['reqs', 'requests', 0]]
+for (const [k, label, d] of rows) {
+  const a = med(A.map((x) => x[k])), b = med(B.map((x) => x[k]))
+  md += `| ${label} | ${a.toFixed(d)} | ${b.toFixed(d)} | ${a ? (((b - a) / a) * 100).toFixed(1) + '%' : ''} |\n`
+}
+md += `\nruns kept: file ${A.length}, inline ${B.length}\n`
+console.log(md)
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n')
+server?.close()
