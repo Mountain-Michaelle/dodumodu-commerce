@@ -12,6 +12,12 @@ const input = (over: Partial<AssetInput> = {}): AssetInput => ({
   siteUrl: "https://shop.example.com", imageOrigin: "", runtime: { turnstileSiteKey: "0x4AAAAAAAAAAAAAAA", orderPublicApi: "" }, ...over,
 });
 
+test("the bot check's own file is shipped with immutable headers when there is one", async () => {
+  const files = await buildAssetFiles(input({ checkJs: "window.__turnstileCore={}", checkJsPath: "/check.0123abcd.min.js" }));
+  assert.equal(files["check.0123abcd.min.js"], "window.__turnstileCore={}");
+  assert.match(files["_headers"], /\/check\.0123abcd\.min\.js\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/);
+});
+
 test("every page, the flagship, the thank-you page, the JS bundle, robots and sitemap become files; the flagship is the home page", async () => {
   const files = await buildAssetFiles(input());
   assert.deepEqual(Object.keys(files).sort(), ["_headers", "glow-serum/index.html", "index.html", "night-cream/index.html", "robots.txt", "site.0123abcd.min.js", "sitemap.xml", "thank-you.html"]);

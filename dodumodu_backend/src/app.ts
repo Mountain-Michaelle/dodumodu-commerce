@@ -274,6 +274,14 @@ app.get(site.APP_JS_PATH, (c) => {
   });
 });
 
+// The bot check's own script (fetched at the first selection in the order form). Normally a static asset; this is the fallback.
+if (site.CHECK_JS_PATH) {
+  app.get(site.CHECK_JS_PATH, (c) => c.body(site.CHECK_JS, 200, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=31536000, immutable",
+  }));
+}
+
 // Order confirmation page — served by the Worker in production (no Pages). The HTML is the
 // BUILT dodumodu_site/thank-you.html (scripts/build-site.mjs writes it into generated/site.ts),
 // so there is no second hand-maintained copy to drift from the source page.

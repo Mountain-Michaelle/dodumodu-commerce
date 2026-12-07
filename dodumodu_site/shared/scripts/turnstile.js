@@ -433,6 +433,12 @@ export function syncTurnstile(formEl) {
   if (f && ["customerName", "phone", "address"].some((n) => f[n] && String(f[n].value || "").trim()) && turnstileConfigured()) arm();
 }
 
+/** The first selection (or a filled-in form) seen by the loader in turnstileLazy.js, which only exists to fetch this module: same single start. */
+export function startTurnstile() {
+  trace("first-selection");
+  arm();
+}
+
 /**
  * Wires the order form. Four tiny passive listeners track activity; only ONE thing starts the script: the first selection in the
  * form (focusing or changing any field), or the form arriving already filled in (syncTurnstile). No observers, no scroll or pointer listener, no timer, no request until then.
