@@ -104,7 +104,7 @@ test("INLINE_JS=ab: the main page is untouched and each product also gets a noin
   assert.match(files["glow-serum/index.html"], /src="\/site\.0123abcd\.min\.js"/);
   assert.equal(files["index.html"], files["glow-serum/index.html"], "the home page stays the control");
   const v = files["glow-serum/fast/index.html"];
-  assert.ok(v && v.includes("<script>console.log(1)</script>") && !v.includes("src=\"/site."));
+  assert.ok(v && v.includes('id="app-src" type="text/plain">console.log(1)</script>') && !v.includes("src=\"/site."));
   assert.match(v, /noindex/);
   assert.ok(files["night-cream/fast/index.html"]);
   assert.match(files["_headers"], /\/:slug\/fast\/\n  Content-Security-Policy: frame-ancestors 'none'/);
@@ -114,7 +114,7 @@ test("INLINE_JS=ab: the main page is untouched and each product also gets a noin
 test("INLINE_JS=on: every page, and the home page, carry the script inline; no /fast/ copy", async () => {
   const files = await buildAssetFiles(inlineInput("on"));
   for (const f of ["glow-serum/index.html", "night-cream/index.html", "index.html"]) {
-    assert.ok(files[f].includes("<script>console.log(1)</script>"), f);
+    assert.ok(files[f].includes('id="app-src" type="text/plain">console.log(1)</script>'), f);
     assert.match(files[f], /name="robots" content="index, follow"/);
   }
   assert.ok(!Object.keys(files).some((f) => f.includes("/fast/")));
@@ -124,5 +124,8 @@ test("the inline page still gets what the Worker writes in (bot check key) exact
   const on = await buildAssetFiles(inlineInput("on"));
   const off = await buildAssetFiles(inlineInput("off"));
   assert.match(on["glow-serum/index.html"], /data-sitekey="0x4AAAAAAAAAAAAAAA"/);
-  assert.equal(on["glow-serum/index.html"].replace(/<script>console\.log\(1\)<\/script>/, '<script src="/site.0123abcd.min.js" defer></script>').replace(/<html data-pv="i"/, "<html").replace(/&#39;sha256-[^&]*&#39; /, ""), off["glow-serum/index.html"]);
+  const back = on["glow-serum/index.html"]
+    .replace(/<script id="app-src" type="text\/plain">console\.log\(1\)<\/script><script>[^<]*<\/script>/, '<script src="/site.0123abcd.min.js" defer></script>')
+    .replace(/<html data-pv="i"/, "<html").replace(/&#39;sha256-[^&]*&#39; &#39;sha256-[^&]*&#39; /, "");
+  assert.equal(back, off["glow-serum/index.html"]);
 });

@@ -82,12 +82,14 @@ function inlineProblems(label, html, { variant }) {
   if (/<script[^>]*\bsrc="\/?site\.[^"]*"/.test(html)) out.push(`${label} still loads the main script as a file`)
   let big = 0
   for (const m of html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
-    if (/\btype="application\/(?:ld\+)?json"/.test(m[1])) continue
-    if (m[2].length > 20000) big += 1
+    const plain = /\btype="text\/plain"/.test(m[1])
+    if (/\btype="application\/(?:ld\+)?json"/.test(m[1]) || (plain && !/\bid="app-src"/.test(m[1]))) continue
+    if (plain) big += 1 // the bundle, carried as inert text and run by the bootstrap after the first frame; its hash is checked below like the rest
+    else if (m[2].length > 20000) big += 100 // a large EXECUTING inline script would run before the first paint: never expected
     const h = `'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`
     if (!allowed.includes(h)) out.push(`${label}: an inline script (${m[2].length} bytes) is not allowed by the page policy`)
   }
-  if (big !== 1) out.push(`${label} carries ${big} inline app scripts, expected 1`)
+  if (big !== 1) out.push(`${label}: expected exactly one inert app bundle and no large executing inline script (score ${big})`)
   if (variant && !/<meta name="robots" content="noindex/.test(html)) out.push(`${label} is not marked noindex`)
   return out
 }

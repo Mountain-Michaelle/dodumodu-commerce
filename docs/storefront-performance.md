@@ -130,6 +130,15 @@ to return it unless every executable inline script is allowed; the build tests d
 inline page runs under the enforced policy with no violation and that a script changed after hashing IS blocked; and the deploy verifier
 re-reads the live page and checks the same thing (plus: no main script file, exactly one inline app script, `/fast/` is noindex).
 
+**Why the bundle is inert text plus a bootstrap.** A script written straight into the page runs at parse time, before the first paint
+(measured live: first paint +20% on slow 4G, +37% on 3G; PageSpeed largest paint 1.2 -> 1.4 s). So the bundle is carried as
+`<script id="app-src" type="text/plain">` and a small bootstrap runs it after the first frame (rAF, then a timer; 1 s fallback for a
+tab that is not painted). Locally under real throttling that took first paint back to equal (-2% / -1%) and kept form ready -27..-33%.
+Lighthouse (PageSpeed's engine) still shows first/largest paint about 20% higher for the inline page, because its model charges the
+page document's extra bytes (the bundle) before the first paint; real browsers stream the page and do not. Compare with the
+`lighthouse-ab` workflow (Actions tab > Run workflow): it runs Lighthouse on the live file page and the `/fast/` copy and writes the table
+into the run summary. After `INLINE_JS=on` there is no `/fast/`; use its `only` mode on `/<slug>/`.
+
 **Known trade-offs.** In `ab`, the footer and home links on a `/fast/` page lead to the main page (`/<slug>/`), so a visitor who clicks them
 continues on the control page. The Worker's own fallback copy of each page always loads the script as a file; it only answers when the
 static page is missing.

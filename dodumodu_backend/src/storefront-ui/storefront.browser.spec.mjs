@@ -60,7 +60,7 @@ const HTML_CHECKOUT = renderProduct({ ...snapshot, product: { ...snapshot.produc
 const { inlineAppScript } = await import("../services/inlineScriptPage.ts");
 const APP_JS = readFileSync(join(DIST, JS), "utf8");
 const HTML_INLINE = await inlineAppScript(HTML, { jsPath: `/${JS}`, js: APP_JS });
-const HTML_INLINE_BROKEN = HTML_INLINE.replace("<script>" + APP_JS.slice(0, 20), "<script>/*changed after the hash was taken*/" + APP_JS.slice(0, 20));
+const HTML_INLINE_BROKEN = HTML_INLINE.replace('type="text/plain">' + APP_JS.slice(0, 20), 'type="text/plain">/*changed after the hash was taken*/' + APP_JS.slice(0, 20));
 
 let server, base, browser;
 before(async () => {

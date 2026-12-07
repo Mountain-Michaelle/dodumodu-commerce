@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { inlineAppScript, assertInlineScriptsAllowed, pageCsp, inlineScriptSources } from "./inlineScriptPage";
+import { inlineAppScript, assertInlineScriptsAllowed, pageCsp, inlineScriptSources, BOOTSTRAP } from "./inlineScriptPage";
 
 const CFG = "window.API_BASE=''";
 const sha = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
@@ -15,9 +15,11 @@ const JS = "(function(){document.title='x'})();";
 
 test("the script moves inside the page, its exact hash joins the policy, and no external site script remains", async () => {
   const out = await inlineAppScript(page(), { jsPath: JSP, js: JS });
-  assert.ok(out.includes(`<script>${JS}</script>`));
+  assert.ok(out.includes(`<script id="app-src" type="text/plain">${JS}</script><script>${BOOTSTRAP}</script>`), "the bundle is inert text, run by the bootstrap after the first frame");
   assert.ok(!out.includes(`src="${JSP}"`));
-  assert.ok(pageCsp(out).match(/script-src([^;]*)/)![1].includes(sha(JS)), "the hash of the text that ships is in script-src");
+  const allowed = pageCsp(out).match(/script-src([^;]*)/)![1];
+  assert.ok(allowed.includes(sha(JS)), "the hash of the text the bootstrap will run is in script-src");
+  assert.ok(allowed.includes(sha(BOOTSTRAP)), "and so is the bootstrap's");
   assert.ok(pageCsp(out).includes(sha(CFG)), "the hashes that were already there stay");
   assert.ok(pageCsp(out).includes("https://challenges.cloudflare.com") && pageCsp(out).includes("'self'"), "nothing else in the policy changed");
   assert.match(out, /<html data-pv="i" lang="en">/);
@@ -34,8 +36,8 @@ test("the A/B copy is noindex; the canonical still names the main page", async (
 test("a bundle containing </script is escaped, and the hash is of the escaped text the browser actually reads", async () => {
   const js = `var s="</script><b>";var t="</SCRIPT";`;
   const out = await inlineAppScript(page(), { jsPath: JSP, js });
-  assert.equal([...out.matchAll(/<\/script>/gi)].length, 3, "only the three real closing tags");
-  const body = out.match(/<script>(var s=[\s\S]*?)<\/script>/)![1];
+  assert.equal([...out.matchAll(/<\/script>/gi)].length, 4, "only the four real closing tags: config, JSON-LD, the bundle's text, the bootstrap");
+  const body = out.match(/<script id="app-src" type="text\/plain">([\s\S]*?)<\/script>/)![1];
   assert.equal(body, `var s="<\\/script><b>";var t="<\\/SCRIPT";`);
   assert.ok(pageCsp(out).includes(sha(body)));
   assert.equal(eval(`(function(){${body};return s+t})()`), `</script><b></SCRIPT`, "to JavaScript it is the same string");
@@ -51,9 +53,11 @@ test("it refuses what it cannot place exactly: no tag, two tags, no policy, no s
 
 test("the checker catches the silent failure: an inline script the policy does not list", async () => {
   const out = await inlineAppScript(page(), { jsPath: JSP, js: JS });
-  const tampered = out.replace(`<script>${JS}</script>`, `<script>${JS} </script>`); // one byte changed after the hash was taken
+  const tampered = out.replace(`type="text/plain">${JS}</script>`, `type="text/plain">${JS} </script>`); // one byte changed after the hash was taken
   await assert.rejects(assertInlineScriptsAllowed(tampered), /not allowed by the page CSP/);
-  assert.equal((await inlineScriptSources(out)).length, 2, "the config script and the app script; JSON-LD is data");
+  const noBoot = out.replace(BOOTSTRAP, BOOTSTRAP + " "); // the bootstrap changed after ITS hash was taken
+  await assert.rejects(assertInlineScriptsAllowed(noBoot), /not allowed by the page CSP/);
+  assert.equal((await inlineScriptSources(out)).length, 2, "the config script and the bootstrap; JSON-LD and the inert bundle text are data");
 });
 
 test("a page whose policy lists the config script but not an extra inline script is refused", async () => {

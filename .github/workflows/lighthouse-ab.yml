@@ -1,0 +1,45 @@
+name: lighthouse-ab
+
+# Runs Lighthouse (the engine behind PageSpeed Insights, same mobile settings) against the LIVE storefront: the normal page and its
+# inline-script copy (/<slug>/fast/, exists while INLINE_JS=ab). Writes a table of medians into the run summary. Read-only: it
+# changes nothing and deploys nothing. Run it from the Actions tab (Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Product slug (blank = the first one in the live sitemap)"
+        required: false
+        default: ""
+      runs:
+        description: "Runs per page kind"
+        required: false
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SITE_URL: ${{ secrets.SITE_URL }}
+    defaults:
+      run:
+        working-directory: dodumodu_backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Lighthouse and a Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund lighthouse playwright
+          npx playwright install --with-deps chromium
+      - name: Measure
+        run: |
+          SLUG="${{ github.event.inputs.slug }}"
+          if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
+          echo "slug: $SLUG"
+          [ -n "$SLUG" ] || { echo "no slug"; exit 1; }
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}"
