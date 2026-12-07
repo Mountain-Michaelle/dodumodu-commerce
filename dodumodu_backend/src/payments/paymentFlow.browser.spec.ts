@@ -34,6 +34,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f))!;
+const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f));
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f))!;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
@@ -182,6 +183,7 @@ before(async () => {
     const u = req.url!.split("?")[0];
     try {
       if (u === "/product") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PRODUCT_HTML);
+      if (CHECK && u === `/${CHECK}`) return void res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
       if (u === `/${JS}`) return void res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
       if (u.startsWith("/media/")) return void res.writeHead(200, { "content-type": "image/png" }).end(PNG);
       if ((u === "/thank-you" || u === "/thank-you.html")) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(THANK_YOU());

@@ -28,6 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
+const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -63,6 +64,7 @@ before(async () => {
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/order-timing") res.writeHead(204).end(); // the order-speed beacon

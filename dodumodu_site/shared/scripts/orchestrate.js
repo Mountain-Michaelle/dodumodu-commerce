@@ -10,7 +10,7 @@ import { deliveryChoices } from "./deliveryOptions.js";
 import { deliveryNote } from "./deliveryNote.js";
 import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstile.js";
+import { armTurnstile, freshToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstileLazy.js";
 import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 

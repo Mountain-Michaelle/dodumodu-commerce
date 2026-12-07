@@ -54,6 +54,8 @@ export type AssetInput = {
   thankYouHtml: string;
   js: string;
   jsPath: string;                     // "/site.<hash>.min.js"
+  checkJs?: string;                   // the bot check's own file, fetched at the first form selection
+  checkJsPath?: string;               // "/check.<hash>.min.js"
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
@@ -94,6 +96,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
   files["thank-you.html"] = input.thankYouHtml;
   files[jsFile] = input.js;
+  if (input.checkJs && input.checkJsPath) files[input.checkJsPath.replace(/^\//, "")] = input.checkJs;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
     files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])));
@@ -106,6 +109,9 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
     rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),
   ];
+  if (input.checkJs && input.checkJsPath) {
+    blocks.push(rule(input.checkJsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.checkJsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
+  }
   if (flagship) blocks.splice(2, 0, rule("/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
   if (input.siteUrl) {
     blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));

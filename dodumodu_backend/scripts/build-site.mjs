@@ -8,7 +8,7 @@
 //
 // No database read happens at request time: every product page is pre-rendered
 // at build time and served from memory.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
@@ -177,6 +177,11 @@ const jsMatch = baseHtml.match(SCRIPT)
 if (!jsMatch) throw new Error('index.html must contain <script src="..." defer></script>')
 const jsPath = jsMatch[1]
 const js = read(jsMatch[1])
+// The bot check's own file (check.<hash>.min.js, see dodumodu_site/build/bundle.mjs): a second script the page fetches at the first
+// selection in the form. Optional, so a site build from before the split still works.
+const checkJsName = readdirSync(IN).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
+const checkJsPath = checkJsName ? `/${checkJsName}` : ''
+const checkJs = checkJsName ? read(checkJsName) : ''
 
 // 1c) strict CSP validation + hashes
 const bad = baseHtml.match(/\sstyle="|\son[a-z]+="/)
@@ -378,6 +383,8 @@ const out =
   })) +
   lit('APP_JS', js) +
   lit('APP_JS_PATH', jsPath) +
+  lit('CHECK_JS', checkJs) +
+  lit('CHECK_JS_PATH', checkJsPath) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
@@ -422,6 +429,8 @@ const assetFiles = await buildAssetFiles({
   thankYouHtml: read('thank-you.html'),
   js,
   jsPath,
+  checkJs,
+  checkJsPath,
   siteUrl: runtime ? siteUrl : '',
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },

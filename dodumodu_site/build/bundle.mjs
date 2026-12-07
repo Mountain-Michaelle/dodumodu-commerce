@@ -129,8 +129,9 @@ async function bundleCss(fileNames, outBaseName) {
 }
 
 /** Bundle from a single entry (its import graph IS the dependency order), minify, hash. */
-async function bundleJs(entryFileName, outBaseName, { squeeze = false } = {}) {
+async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = {} } = {}) {
   const result = await build({
+    define,
     entryPoints: [join(sharedDir, "scripts", entryFileName)],
     bundle: true,
     minify: true,
@@ -324,6 +325,9 @@ function emitHeaders() {
 /site.*
   Cache-Control: public, max-age=31536000, immutable
 
+/check.*
+  Cache-Control: public, max-age=31536000, immutable
+
 /*.html
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -393,7 +397,10 @@ async function main() {
   // in orchestrate.js (apiClient -> render/validate -> orchestrate), not by
   // this list — this list only says which file is the entry point.
   const siteCss = await bundleCss(SITE_STYLES, "site");
-  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true });
+  // The bot check is its own small file, fetched at the first selection in the order form (turnstileLazy.js). Built FIRST: the main
+  // bundle carries its hashed name, so the two always travel together and a cached main script never points at a missing file.
+  const checkJs = await bundleJs("turnstileChunk.js", "check", { squeeze: true });
+  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");

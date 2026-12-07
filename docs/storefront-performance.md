@@ -66,3 +66,11 @@ The build also copies the uploaded photos the pages use (`/media/<IMAGE_KEY_PREF
 Worker request and no R2 read, on `workers.dev` or on a custom domain. An image that cannot be fetched is left to the Worker. Images on
 another host (an R2 public domain) are not touched. After you buy a domain nothing changes here: set `SITE_URL`, `ALLOWED_ORIGINS` and
 `API_BASE`, add the hostname to the Turnstile widget, update the Paystack webhook address, and re-run the deploy.
+
+## The bot check is its own file
+
+The Turnstile logic (about 2.8 KB gzipped) is not in the main script. It is built as `check.<hash>.min.js` and fetched once, at the first
+selection in the order form (or when the form arrives filled in). Page load, reload and scrolling never request it. The main script
+(`site.<hash>.min.js`) shrank from about 15.2 KB to 13.5 KB gzipped. Both files are static assets with immutable caching; the main
+script carries the check file's hashed name, so they always travel together. If the file cannot be fetched, the order still goes out
+without a token (checkSignal reports `script`), and the next selection retries (3 tries per visit).

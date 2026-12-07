@@ -62,6 +62,7 @@ const files = ls(a.assets)
 check('pages, home, thank-you, bundle, robots, sitemap and _headers are written', () => {
   for (const f of ['_headers', 'index.html', 'glow-serum/index.html', 'night-cream/index.html', 'thank-you.html', 'robots.txt', 'sitemap.xml']) assert.ok(files.includes(f), `${f} missing from ${files.join(', ')}`)
   assert.ok(files.some((f) => /^site\.[a-f0-9]{8}\.min\.js$/.test(f)), 'hashed JS bundle')
+  if (existsSync(new URL('../../dodumodu_site/dist/', import.meta.url))) assert.ok(files.some((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)), 'hashed bot check file')
 })
 const glow = existsSync(join(a.assets, 'glow-serum/index.html')) ? readFileSync(join(a.assets, 'glow-serum/index.html'), 'utf8') : ''
 const cream = existsSync(join(a.assets, 'night-cream/index.html')) ? readFileSync(join(a.assets, 'night-cream/index.html'), 'utf8') : ''
