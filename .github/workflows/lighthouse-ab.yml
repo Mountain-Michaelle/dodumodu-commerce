@@ -36,6 +36,10 @@ jobs:
         run: |
           npm i --no-save --no-audit --no-fund lighthouse playwright
           npx playwright install --with-deps chromium
+      - name: Is the site answering?
+        run: |
+          for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
+          curl -sS -D - -o /dev/null "$SITE_URL/glow-serum/" | head -20
       - name: Measure
         run: |
           SLUG="${{ github.event.inputs.slug }}"
