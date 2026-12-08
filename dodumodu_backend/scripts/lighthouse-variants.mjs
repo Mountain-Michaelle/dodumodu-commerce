@@ -37,7 +37,11 @@ if (args.dir) {
 if (!base) { console.error('give --url or --dir'); process.exit(2) }
 // --net 3g: a slower, bandwidth-bound connection (400 kbps, 400 ms RTT) instead of Lighthouse's default simulated slow 4G;
 // --cpu 6: a weaker phone (CPU slowdown 6x instead of 4x). Both change how much a smaller image can save.
-const THROTTLE = [...(args.net === '3g' ? ['--throttling.rttMs=400', '--throttling.throughputKbps=400'] : []), ...(args.cpu ? [`--throttling.cpuSlowdownMultiplier=${Number(args.cpu)}`] : [])]
+// --method devtools: Chrome really shapes the connection (real TCP, real slow start) instead of Lighthouse estimating the load from a model.
+const DEVTOOLS = args.method === 'devtools'
+  ? ['--throttling-method=devtools', ...(args.net === '3g' ? ['--throttling.requestLatencyMs=1500', '--throttling.downloadThroughputKbps=360', '--throttling.uploadThroughputKbps=360'] : [])]
+  : []
+const THROTTLE = [...DEVTOOLS, ...(args.method === 'devtools' ? [] : [...(args.net === '3g' ? ['--throttling.rttMs=400', '--throttling.throughputKbps=400'] : [])]), ...(args.cpu ? [`--throttling.cpuSlowdownMultiplier=${Number(args.cpu)}`] : [])]
 const chrome = process.env.CHROME_PATH || require('playwright').chromium.executablePath()
 const lhBin = join(process.cwd(), 'node_modules/.bin/lighthouse')
 const tmp = mkdtempSync(join(tmpdir(), 'lh-'))

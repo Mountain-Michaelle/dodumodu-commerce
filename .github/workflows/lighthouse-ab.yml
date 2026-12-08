@@ -22,6 +22,10 @@ on:
         description: "3g = slower, bandwidth-bound connection (default: Lighthouse simulated slow 4G)"
         required: false
         default: ""
+      method:
+        description: "devtools = Chrome really shapes the connection (real slow start) instead of Lighthouse's model"
+        required: false
+        default: ""
       cpu:
         description: "CPU slowdown multiplier (default 4; 6 = weaker phone)"
         required: false
@@ -83,4 +87,4 @@ jobs:
           if [ -n "${{ github.event.inputs.path }}" ]; then
             if [ "${{ github.event.inputs.pair }}" = "true" ]; then PATH_ARG="--path ${{ github.event.inputs.path }}"; else PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"; fi
           fi
-          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG ${{ github.event.inputs.net && format('--net {0}', github.event.inputs.net) }} ${{ github.event.inputs.cpu && format('--cpu {0}', github.event.inputs.cpu) }}
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG ${{ github.event.inputs.net && format('--net {0}', github.event.inputs.net) }} ${{ github.event.inputs.method && format('--method {0}', github.event.inputs.method) }} ${{ github.event.inputs.cpu && format('--cpu {0}', github.event.inputs.cpu) }}
