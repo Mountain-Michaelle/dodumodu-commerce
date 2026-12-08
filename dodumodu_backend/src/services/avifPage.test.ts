@@ -17,6 +17,7 @@ const html = renderProduct(snapshot, { css: "", jsPath: "/site.js", siteUrl: "ht
 
 test("IMAGE_AVIF: off (also unset/blank), ab, on; anything else is refused", () => {
   assert.equal(parseAvifMode(undefined), "off"); assert.equal(parseAvifMode(" "), "off"); assert.equal(parseAvifMode("AB"), "ab"); assert.equal(parseAvifMode("on"), "on");
+  assert.equal(parseAvifMode(undefined, "ab"), "ab", "the build's temporary default"); assert.equal(parseAvifMode("off", "ab"), "off", "an explicit off beats the default");
   assert.throws(() => parseAvifMode("yes"), /IMAGE_AVIF must be off, ab or on/);
 });
 

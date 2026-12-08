@@ -452,7 +452,10 @@ if (runtime) {
 
 // AVIF twins (IMAGE_AVIF=off|ab|on, default off). Twins are encoded only when the mode asks for them, only for photos that ship as
 // static files, and only kept where they are really smaller; the page transform (avifPage) then names only twins that exist.
-const avifMode = parseAvifMode(process.env.IMAGE_AVIF)
+// TEMPORARY test default: with IMAGE_AVIF unset the build behaves as 'ab' (WebP pages untouched, plus the noindex AVIF copy at /<slug>/avif/).
+// To revert: change 'ab' to 'off' here (one word). Setting IMAGE_AVIF=off always wins over this default.
+const AVIF_WHEN_UNSET = 'ab'
+const avifMode = parseAvifMode(process.env.IMAGE_AVIF, AVIF_WHEN_UNSET)
 let avifFiles = new Set()
 if (avifMode !== 'off' && mediaFiles.size > 0) {
   const t = await addAvifTwins(mediaFiles)
