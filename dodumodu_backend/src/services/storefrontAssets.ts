@@ -15,6 +15,7 @@ import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderA
 import { robotsTxt, sitemapXml } from "../staticAssets";
 import { htmlCsp } from "../middleware/securityHeaders";
 import { inlineAppScript } from "./inlineScriptPage";
+import { avifPage, markNoindex, assertAvifShips, type AvifMode } from "./avifPage";
 
 /** off: every page loads its script as a file. ab: plus an inline copy of each page at /<slug>/fast/ for split traffic. on: every page is inline. */
 export type InlineMode = "off" | "ab" | "on";
@@ -65,6 +66,8 @@ export type AssetInput = {
   js: string;
   jsPath: string;                     // "/site.<hash>.min.js"
   inlineMode?: InlineMode;            // see InlineMode; default off
+  avifMode?: AvifMode;                // off: WebP only. ab: plus an AVIF copy at /<slug>/avif/. on: every page uses AVIF. default off
+  avifFiles?: Set<string>;            // the AVIF twins that ship, as "/media/<key>.avif" (a page only ever names these)
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
@@ -101,11 +104,23 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   const hashed = /\.[a-f0-9]{8}\.min\.js$/.test(input.jsPath);
 
   const mode = input.inlineMode ?? "off";
+  const avifMode = input.avifMode ?? "off";
   for (const page of input.pages) {
     const finalized = finalizePage(page.html, page.botCheckEnabled, input.runtime);
+    const has = (path: string) => input.avifFiles?.has(path) ?? false;
+    const twinned = avifMode === "off" ? null : avifPage(finalized, has);
+    if (twinned) assertAvifShips(twinned.urls, has, `page ${page.slug}`);
+    const useAvif = avifMode === "on" && twinned !== null && twinned.images > 0;
+    const base = useAvif ? twinned!.html : finalized;
     // Inlining happens AFTER finalizing: the policy and the page are final, so the hash written is the hash of what ships.
-    files[`${page.slug}/index.html`] = mode === "on" ? await inlineAppScript(finalized, { jsPath: input.jsPath, js: input.js }) : finalized;
-    if (mode === "ab") files[`${page.slug}/fast/index.html`] = await inlineAppScript(finalized, { jsPath: input.jsPath, js: input.js, variant: true });
+    files[`${page.slug}/index.html`] = mode === "on" ? await inlineAppScript(base, { jsPath: input.jsPath, js: input.js }) : base;
+    if (mode === "ab") files[`${page.slug}/fast/index.html`] = await inlineAppScript(base, { jsPath: input.jsPath, js: input.js, variant: true });
+    // The AVIF copy follows the control's script setting (inline or file), so the two differ in the photos only.
+    if (avifMode === "ab" && twinned && twinned.images > 0) {
+      files[`${page.slug}/avif/index.html`] = mode === "on"
+        ? await inlineAppScript(twinned.html, { jsPath: input.jsPath, js: input.js, variant: true })
+        : markNoindex(twinned.html);
+    }
   }
   const flagship = input.pages.find((p) => p.slug === input.flagshipSlug);
   if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
@@ -121,6 +136,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     rule("/*", COMMON_HEADERS),
     rule("/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }),
     ...(mode === "ab" ? [rule("/:slug/fast/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
+    ...(avifMode === "ab" ? [rule("/:slug/avif/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
     // The thank-you page has no <meta> policy of its own, so it gets the full one the Worker used to compute for it.
     rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
     rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),

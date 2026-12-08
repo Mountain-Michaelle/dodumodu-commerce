@@ -61,7 +61,7 @@ async function run(path, n) {
 const med = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN }
 // INLINE_JS=on has no /fast/ copy: then /<slug>/ IS the inline page and only that one is measured (compare it with an earlier table).
 let alone = false
-if (!args.only) {
+if (!args.only && !args.path) {
   const probe = await fetch(`${base}/${slug}/fast/`, { redirect: 'manual' }).catch(() => null)
   if (!probe || probe.status >= 400) { alone = true; args.only = 'inline'; args.path = `/${slug}/`; console.log(`no /${slug}/fast/ (INLINE_JS=on?): measuring /${slug}/ alone`) }
 }

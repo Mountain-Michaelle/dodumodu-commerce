@@ -422,23 +422,10 @@ if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
 // Loaded here, not at the top: other scripts and tests import this file under plain Node (for buildCsp, extractPageParts), which cannot
 // load TypeScript. Only a real build runs through tsx.
 const { buildAssetFiles, collectMediaKeys, parseInlineMode } = await import('../src/services/storefrontAssets.ts')
+const { parseAvifMode } = await import('../src/services/avifPage.ts')
+const { addAvifTwins } = await import('./avif-encode.mjs')
 const inlineMode = parseInlineMode(process.env.INLINE_JS)
 const { mediaOrigin } = await import('../src/middleware/securityHeaders.ts')
-const assetFiles = await buildAssetFiles({
-  pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
-  flagshipSlug,
-  thankYouHtml: read('thank-you.html'),
-  js,
-  jsPath,
-  inlineMode,
-  checkJs,
-  checkJsPath,
-  siteUrl: runtime ? siteUrl : '',
-  imageOrigin: mediaOrigin(parts.imageDeliveryBase),
-  runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },
-  mediaPrefix: runtime ? (runtime.imageKeyPrefix || 'uploads') : undefined,
-})
-
 // Uploaded photos the pages use, fetched from the live Worker and shipped as static files at the SAME /media/... addresses, so the
 // page needs no change and an image view stops costing a Worker request and an R2 read. Best effort by design: an image that cannot
 // be fetched is simply left to the Worker, which still serves it, so this can never break a page.
@@ -462,6 +449,33 @@ if (runtime) {
   }))
   console.log(`  media: ${mediaFiles.size} image(s), ${(total / 1024).toFixed(0)} KB shipped as static files${skipped ? `; ${skipped} left to the Worker` : ''}`)
 }
+
+// AVIF twins (IMAGE_AVIF=off|ab|on, default off). Twins are encoded only when the mode asks for them, only for photos that ship as
+// static files, and only kept where they are really smaller; the page transform (avifPage) then names only twins that exist.
+const avifMode = parseAvifMode(process.env.IMAGE_AVIF)
+let avifFiles = new Set()
+if (avifMode !== 'off' && mediaFiles.size > 0) {
+  const t = await addAvifTwins(mediaFiles)
+  avifFiles = t.files
+  console.log(`  avif: ${t.kept} of ${t.tried} photo(s) have an AVIF twin${t.kept ? ` (${(t.bytesWebp / 1024).toFixed(0)} KB -> ${(t.bytesAvif / 1024).toFixed(0)} KB, ${(100 * (t.bytesAvif - t.bytesWebp) / t.bytesWebp).toFixed(0)}%)` : ''}; mode ${avifMode}`)
+}
+const assetFiles = await buildAssetFiles({
+  pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
+  flagshipSlug,
+  thankYouHtml: read('thank-you.html'),
+  js,
+  jsPath,
+  inlineMode,
+  avifMode,
+  avifFiles,
+  checkJs,
+  checkJsPath,
+  siteUrl: runtime ? siteUrl : '',
+  imageOrigin: mediaOrigin(parts.imageDeliveryBase),
+  runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },
+  mediaPrefix: runtime ? (runtime.imageKeyPrefix || 'uploads') : undefined,
+})
+
 rmSync(ASSETS_OUT, { recursive: true, force: true })
 for (const [file, body] of Object.entries(assetFiles)) {
   const target = join(ASSETS_OUT, file)
@@ -477,7 +491,7 @@ console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, avifMode, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'

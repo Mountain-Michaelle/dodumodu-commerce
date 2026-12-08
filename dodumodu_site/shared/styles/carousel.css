@@ -1,3 +1,6 @@
+/* An AVIF <picture> wrapper adds no box of its own: the photo sizes against the slide / card exactly as the bare <img> did. */
+picture { display: contents; }
+
 .carousel {
   display: flex;
   overflow-x: auto;
