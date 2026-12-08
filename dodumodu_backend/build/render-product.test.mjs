@@ -226,7 +226,7 @@ test('benefits, how-to, FAQ and testimonials render from the stored arrays, esca
   assert.ok(html.includes('<details class="faq-item"><summary>How fast?</summary>'))
   assert.ok(html.includes('<p class="testimonial-title">Amaka O. - Lagos</p>'))
   assert.ok(html.includes('Faded in 10 days &lt;3'))
-  assert.match(html, /<img class="testimonial-image" src="https:\/\/media\.example\.com\/cdn-cgi\/image\/width=640,quality=70[^"]*\/uploads\/t1\.jpg"/, 'the review photo is the resized, lazy image')
+  assert.match(html, /<img class="testimonial-image" data-src="https:\/\/media\.example\.com\/cdn-cgi\/image\/width=640,quality=70[^"]*\/uploads\/t1\.jpg"/, 'the review photo is the resized, lazy image')
 })
 
 test('empty lists drop their section instead of printing an empty heading', () => {
@@ -423,7 +423,7 @@ test('written reviews and WhatsApp screenshots are two sections: screenshots are
   const html = renderProduct({ ...baseSnapshot, testimonials }, o)
   // review section: photo card + initial tile, and NO screenshot inside it
   const rev = html.match(/<section class="section" aria-labelledby="testimonials-title">(.*?)<\/section>/s)[1]
-  assert.match(rev, /testimonial-card has-photo"><img class="testimonial-image" src="https:\/\/media\.example\.com\/cdn-cgi\/image\/[^"]*uploads\/p\.jpg"/)
+  assert.match(rev, /testimonial-card has-photo"><img class="testimonial-image" data-src="https:\/\/media\.example\.com\/cdn-cgi\/image\/[^"]*uploads\/p\.jpg"/)
   assert.match(rev, /testimonial-card"><span class="testimonial-avatar"[^>]*>P<\/span>/)
   assert.ok(!rev.includes('testimonial-screenshot') && !rev.includes('is-screenshot'))
   // screenshot section: own H2, after the reviews, images only
@@ -436,7 +436,7 @@ test('written reviews and WhatsApp screenshots are two sections: screenshots are
   assert.equal(imgs.length, 2)
   for (const img of imgs) {
     assert.match(img, /loading="lazy"/); assert.match(img, /decoding="async"/); assert.match(img, /fetchpriority="low"/)
-    assert.match(img, /srcset="[^"]*320w[^"]*640w"/); assert.match(img, /sizes="\(max-width: 768px\) 92vw, 300px"/)
+    assert.match(img, /data-srcset="[^"]*320w[^"]*640w"/); assert.match(img, /sizes="\(max-width: 768px\) 92vw, 300px"/)
     assert.match(img, /alt="WhatsApp message from (Shot|NoDims)"/)
   }
   assert.match(imgs[0], /width="540" height="960"/); assert.ok(!/ width=/.test(imgs[1]), 'no invented dimensions')
@@ -467,4 +467,11 @@ test('state list: every state and FCT is offered whatever the Pay-on-delivery ru
   assert.deepEqual(states({ codStates: [], codBulkThreshold: 0 }), all)
   const html = renderProduct({ ...baseSnapshot, paymentRules: {} }, { css: '', jsPath: '/site.js' })
   assert.ok(!/name="paymentMethod"[^>]*checked/.test(html), 'no payment method is pre-selected')
+})
+
+test('later carousel photos and review photos are HELD (data-src), the first photo is a plain src, so only the hero is fetched first', () => {
+  const html = renderProduct({ ...baseSnapshot, images: [{ r2Key: 'uploads/a.jpg' }, { r2Key: 'uploads/b.jpg' }, { r2Key: 'uploads/c.jpg' }] }, { siteUrl: SITE, deliveryBase: 'https://media.example.com' })
+  const slides = html.split('<div class="carousel-slide">').slice(1)
+  assert.match(slides[0], /<img src="[^"]+"/); assert.ok(!/data-src/.test(slides[0]), 'the hero is never held')
+  for (const s of slides.slice(1)) { assert.match(s, /<img data-src="[^"]+"/); assert.ok(!/<img src=/.test(s), 'no src to fetch yet'); assert.match(s, /loading="lazy"/) }
 })

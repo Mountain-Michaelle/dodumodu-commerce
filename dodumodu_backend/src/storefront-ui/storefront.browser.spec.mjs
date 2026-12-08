@@ -67,6 +67,7 @@ const PRICED = [
   { id: "pkg-one", label: "1 bottle", quantity: 1, price: 1500000, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 3, discountBps: 1000 }] },
   { id: "pkg-two", label: "Sadoer collagen face cream and serum", quantity: 2, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 2, discountBps: 2500 }] },
 ];
+const HTML_GALLERY = renderProduct({ ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
@@ -74,7 +75,8 @@ let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
+    if (u === "/serum-two-gallery") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_GALLERY);
+    else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
     else if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
@@ -728,5 +730,16 @@ test("ACCESSIBILITY: every focusable control shows a solid focus ring of at leas
     if (r && (r.ring === "none" || r.ratio < 3)) bad.push(r);
   }
   assert.deepEqual(bad, [], "controls whose focus ring is missing or too faint");
+  await ctx.close();
+});
+
+test("LCP: the first photo is fetched alone; the other photos are released once it has loaded, and every photo is then really on the page", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-gallery" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.getAttribute("src")));
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(/g0\.png/.test(media[0]), "the hero is requested first: " + media[0]);
+  const imgs = await page.evaluate(() => [...document.querySelectorAll(".carousel img")].map((i) => ({ held: i.hasAttribute("data-src"), src: i.getAttribute("src") })));
+  assert.equal(imgs.length, 4);
+  assert.ok(imgs.every((i) => !i.held && i.src), "no photo is left held");
   await ctx.close();
 });
