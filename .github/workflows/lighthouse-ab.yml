@@ -14,6 +14,10 @@ on:
         description: "measure this address alone (e.g. / when the product is served at the root)"
         required: false
         default: ""
+      avif:
+        description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
+        required: false
+        default: "false"
       runs:
         description: "Runs per page kind"
         required: false
@@ -44,7 +48,13 @@ jobs:
         run: |
           for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
           curl -sS "$SITE_URL/sitemap.xml"; echo; curl -sS "$SITE_URL/" | grep -oE "href=\"/[a-z0-9-]+/\"" | sort -u | head
+      - name: AVIF size check (read-only)
+        if: ${{ github.event.inputs.avif == 'true' }}
+        run: |
+          pip install --quiet pillow numpy scikit-image
+          python3 scripts/avif-check.py --url "$SITE_URL" --path "${{ github.event.inputs.path || '/' }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure
+        if: ${{ github.event.inputs.avif != 'true' }}
         run: |
           SLUG="${{ github.event.inputs.slug }}"
           if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
