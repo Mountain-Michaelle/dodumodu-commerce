@@ -304,7 +304,7 @@ ok("shared form.css: validation line still reserves its space", formCss.includes
 /* Shared pricing.css carries the price card's discount badge and ladder, and the package radios. */
 ok("shared pricing.css: the quantity row still wraps", /\.quantity-row \{[\s\S]*?flex-wrap: wrap/.test(pricingCss));
 ok("shared pricing.css: active discount tier is marked", pricingCss.includes('.price-breakdown-tier[data-active="true"]'));
-ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success\)/.test(pricingCss));
+ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success-text\)/.test(pricingCss));
 ok("shared pricing.css: the old price box rules are gone", !pricingCss.includes(".quantity-price"));
 ok("shared pricing.css: a checked package radio fills its dot with the radio colour",
   /\.package-radio:checked \+ \.package-option \.package-dot \{[^}]*var\(--color-radio\)/.test(pricingCss));

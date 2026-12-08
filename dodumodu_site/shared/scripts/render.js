@@ -130,7 +130,9 @@ export function renderCarousel(container, images, options = {}) {
   }, { passive: true });
 
   // Autoplay is a courtesy, not a trap: it stops for good on the first touch, click or hover.
-  let autoplayOn = list.length > 1;
+  // A visitor who asked their device for less motion never gets slides that move by themselves.
+  const calmDevice = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let autoplayOn = list.length > 1 && !calmDevice;
   function stopAutoplay(forever) {
     if (timer) { clearTimeout(timer); timer = null; }
     if (forever) autoplayOn = false;
@@ -348,10 +350,25 @@ export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg 
   return breakdown;
 }
 
+let errorIds = 0;
+/**
+ * Marks a field as needing attention, for everyone: the red mark and the message (sighted), and aria-invalid plus aria-describedby
+ * pointing at the message (screen readers read the problem when focus lands on the field, which focusFirstInvalid does).
+ */
 export function setFieldError(fieldEl, message) {
   fieldEl.dataset.invalid = message ? "true" : "false";
   const errorEl = fieldEl.querySelector(".field-error");
   if (errorEl) errorEl.textContent = message || "";
+  if (!errorEl) return;
+  if (!errorEl.id) errorEl.id = `err-${fieldEl.dataset.field || "f"}-${++errorIds}`;
+  const controls = fieldEl.querySelectorAll('input:not([type=hidden]), select, textarea, fieldset, [role="radiogroup"]');
+  for (const c of controls) {
+    const ids = (c.getAttribute("aria-describedby") || "").split(/\s+/).filter((x) => x && x !== errorEl.id);
+    if (message) ids.push(errorEl.id);
+    if (ids.length) c.setAttribute("aria-describedby", ids.join(" ")); else c.removeAttribute("aria-describedby");
+    // aria-invalid belongs on the controls that support it, not on a fieldset.
+    if (c.tagName !== "FIELDSET") { if (message) c.setAttribute("aria-invalid", "true"); else c.removeAttribute("aria-invalid"); }
+  }
 }
 
 export function escapeHtml(str) {

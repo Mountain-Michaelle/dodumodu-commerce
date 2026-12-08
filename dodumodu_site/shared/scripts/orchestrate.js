@@ -729,6 +729,7 @@ export function initProductPage({ slug, productId }) {
     tick = setInterval(show, 1000);
     (manualRetryButton.disabled ? retryClose : manualRetryButton).focus();
   }
+  retryBanner.addEventListener("keydown", (e) => { if (e.key === "Escape") retryClose.click(); }); // a dialog closes with Escape
   retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; form.scrollIntoView({ block: "center" }); });
 
   optional("page-data", startPageData);

@@ -62,11 +62,20 @@ const APP_JS = readFileSync(join(DIST, JS), "utf8");
 const HTML_INLINE = await inlineAppScript(HTML, { jsPath: `/${JS}`, js: APP_JS });
 const HTML_INLINE_BROKEN = HTML_INLINE.replace('type="text/plain">' + APP_JS.slice(0, 20), 'type="text/plain">/*changed after the hash was taken*/' + APP_JS.slice(0, 20));
 
+// A page whose packages carry discounts, so the discount badges and the price card (the small green text) are on screen for the a11y audit.
+const PRICED = [
+  { id: "pkg-one", label: "1 bottle", quantity: 1, price: 1500000, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 3, discountBps: 1000 }] },
+  { id: "pkg-two", label: "Sadoer collagen face cream and serum", quantity: 2, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 2, discountBps: 2500 }] },
+];
+const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
+
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
+    if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
+    else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
     else if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
@@ -663,5 +672,61 @@ test("INLINE script page: a script changed after its hash was taken is REFUSED b
   await page.waitForTimeout(500);
   assert.ok((await page.evaluate(() => window.__v)).some((d) => /script-src/.test(d)), "the browser blocked it");
   assert.notEqual(await page.evaluate(() => document.getElementById("order-form")?.dataset.enhanced), "true", "and the form was left to the page's own fallback");
+  await ctx.close();
+});
+
+test("ACCESSIBILITY: axe finds no WCAG 2.2 AA violation on the page, with a package chosen, with its discount badge on screen, and after a refused submit (phone and desktop)", async () => {
+  for (const vp of [{ width: 360, height: 740 }, { width: 1280, height: 900 }]) {
+    const { ctx, page } = await open({ path: "/serum-two-priced", viewport: vp });
+    await page.evaluate(axeSource);
+    const audit = async (label) => {
+      const res = await page.evaluate(() => axe.run(document, { rules: { "frame-title": { enabled: false } } /* the only iframe is the test double of Cloudflare's own challenge frame */, runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } }));
+      assert.deepEqual(res.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 2).map((n) => n.target.join(" ")).join(" | ")}`), [], `${vp.width}px ${label}`);
+    };
+    assert.ok(await page.locator(".package-badge").count() > 0, "the discount badge is on the page, so its contrast is really audited");
+    await audit("initial");
+    await page.locator('label[for="package-1"]').click(); await page.waitForTimeout(150);
+    await audit("package chosen (selected card tint behind the badge)");
+    await page.click(".submit-button"); await page.waitForTimeout(400);
+    await audit("after a refused submit");
+    await ctx.close();
+  }
+});
+
+test("ACCESSIBILITY: a refused field is announced (aria-invalid + the message as its description), focus lands on it, and both clear when it is fixed", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-priced" });
+  await page.click(".submit-button"); await page.waitForTimeout(400);
+  const first = await page.evaluate(() => {
+    const el = document.activeElement;
+    const msg = el && el.getAttribute("aria-describedby") ? document.getElementById(el.getAttribute("aria-describedby").split(" ").pop()) : null;
+    return { tag: el && el.tagName, invalid: el && el.getAttribute("aria-invalid"), message: msg ? msg.textContent.trim() : null };
+  });
+  assert.equal(first.invalid, "true");
+  assert.ok(first.message && first.message.length > 3, "the focused field points at its message: " + JSON.stringify(first));
+  await page.fill("#customerName", "Chioma Adeyemi");
+  const after = await page.evaluate(() => ({ invalid: document.getElementById("customerName").getAttribute("aria-invalid"), described: document.getElementById("customerName").getAttribute("aria-describedby") }));
+  assert.deepEqual(after, { invalid: null, described: null });
+  await ctx.close();
+});
+
+test("ACCESSIBILITY: every focusable control shows a solid focus ring of at least 3:1 against the page", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-priced" });
+  const bad = [];
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Tab");
+    const r = await page.evaluate(() => {
+      const el = document.activeElement; if (!el || el === document.body) return null;
+      const cs = getComputedStyle(el);
+      const lum = (c) => { const m = c.match(/[\d.]+/g).map(Number); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+      const ring = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2 ? cs.outlineColor : null;
+      const halo = cs.boxShadow !== "none" ? cs.boxShadow.match(/rgba?\([^)]+\)/)?.[0] : null;
+      const color = ring || halo;
+      if (!color) return { id: el.id || el.className || el.tagName, ring: "none" };
+      const a = lum(color), b = lum("rgb(255, 248, 245)");
+      return { id: el.id || el.className || el.tagName, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+    });
+    if (r && (r.ring === "none" || r.ratio < 3)) bad.push(r);
+  }
+  assert.deepEqual(bad, [], "controls whose focus ring is missing or too faint");
   await ctx.close();
 });
