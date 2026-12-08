@@ -161,7 +161,7 @@ the WebP), but only where the AVIF is at least 10% smaller. The finished page is
 `type="image/avif"`. A browser without AVIF ignores the `<source>` and loads exactly the WebP it loaded before. A photo with no smaller
 AVIF (small or already flat images) stays WebP. Nothing is served by the Worker; the files are static assets with the same immutable cache.
 
-**The switch** (repository variable `IMAGE_AVIF`, read by `deploy-storefront.yml`; default off, same pattern as `INLINE_JS`):
+**The switch** (repository variable `IMAGE_AVIF`, read by `deploy-storefront.yml`; TEMPORARY: while `AVIF_WHEN_UNSET` in `scripts/build-site.mjs` is `ab`, an unset variable behaves as `ab`; set it to `off` there, or set `IMAGE_AVIF=off`, to revert):
 
 | value | what ships |
 |---|---|

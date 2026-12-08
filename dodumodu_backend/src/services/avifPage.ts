@@ -15,9 +15,10 @@
 export type AvifMode = "off" | "ab" | "on";
 
 /** off: WebP everywhere. ab: plus an AVIF copy of each page at /<slug>/avif/ for testing and split traffic. on: every page uses AVIF. */
-export function parseAvifMode(raw: string | undefined): AvifMode {
+export function parseAvifMode(raw: string | undefined, whenUnset: AvifMode = "off"): AvifMode {
   const v = (raw ?? "").trim().toLowerCase();
-  if (v === "" || v === "off") return "off";
+  if (v === "") return whenUnset; // an unset repository variable reaches the build as an empty string
+  if (v === "off") return "off";
   if (v === "ab" || v === "on") return v;
   throw new Error(`IMAGE_AVIF must be off, ab or on (got "${v.slice(0, 20)}")`);
 }

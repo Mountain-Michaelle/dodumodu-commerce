@@ -95,7 +95,7 @@ check('sitemap lists every baked product', () => assert.match(readFileSync(join(
 
 // 1b) uploaded photos the pages use are shipped as static files at the same /media/... address, and nothing else is
 check('the images the page uses are written under /media/ with an immutable cache rule', () => {
-  const imgs = files.filter((f) => f.startsWith('media/uploads/2026/'))
+  const imgs = files.filter((f) => f.startsWith('media/uploads/2026/') && !f.endsWith('.avif'))
   assert.ok(imgs.length >= 1, `no image shipped; page media refs: ${(glow.match(/\/media\/[^"\s,]+/g) ?? []).join(' ')}`)
   for (const f of imgs) assert.ok(readFileSync(join(a.assets, f)).equals(REAL))
   assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\/media\/uploads\/\*\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/)
@@ -182,8 +182,15 @@ check('a build with no Worker credentials emits no pages either', () => {
 // 2c) IMAGE_AVIF: off is the default and changes nothing; ab adds a noindex AVIF copy at /<slug>/avif/; on switches every page; twins are
 // only written for photos that ship, only where smaller, and every AVIF a page names is a file that ships; a nonsense value fails the build.
 const avifNames = (html) => [...html.matchAll(/(\/media\/[^"\s,]+?\.avif)/g)].map((m) => m[1])
-check('IMAGE_AVIF unset: no AVIF file, no <picture>, no /avif/ copy', () => {
-  assert.ok(!files.some((f) => f.endsWith('.avif') || f.includes('/avif/')))
+const avOff = await build(['--snapshots'], { IMAGE_AVIF: 'off' })
+check('IMAGE_AVIF=off: no AVIF file, no <picture>, no /avif/ copy (an explicit off beats the temporary default)', () => {
+  assert.equal(avOff.status, 0, avOff.log.slice(-600))
+  const f = ls(avOff.assets)
+  assert.ok(!f.some((x) => x.endsWith('.avif') || x.includes('/avif/')))
+  assert.ok(!/<picture>/.test(readFileSync(join(avOff.assets, 'glow-serum/index.html'), 'utf8')))
+})
+check('IMAGE_AVIF unset: the build behaves as ab (temporary test default): control page WebP, noindex AVIF copy', () => {
+  assert.ok(files.includes('glow-serum/avif/index.html'))
   assert.ok(!/<picture>/.test(glow))
 })
 const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab' })
