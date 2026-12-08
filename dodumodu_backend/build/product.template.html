@@ -107,7 +107,7 @@
 <div class="quantity-row">
 <div class="quantity-stepper" id="quantity-stepper">
 <button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Decrease quantity"><span aria-hidden="true">&minus;</span></button>
-<input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required aria-label="Item quantity">
+<input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required>
 <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity"><span aria-hidden="true">+</span></button>
 </div>
 </div>
@@ -134,13 +134,13 @@
 </div>
 <div class="field" data-field="address">
 <label for="address">{{LABEL_ADDRESS}}</label>
-<textarea id="address" name="address" rows="2" required placeholder="House/Street number, landmark, area"></textarea>
+<textarea id="address" name="address" rows="2" autocomplete="street-address" required placeholder="House/Street number, landmark, area"></textarea>
 <div class="field-error"></div>
 </div>
 <div class="field-row">
 <div class="field" data-field="state">
 <label for="state">{{LABEL_STATE}}</label>
-<select id="state" name="state" required>
+<select id="state" name="state" autocomplete="address-level1" required>
 <option value="">Select your state</option>
 {{STATE_OPTIONS}}
 </select>

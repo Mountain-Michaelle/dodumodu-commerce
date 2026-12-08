@@ -50,20 +50,26 @@ async function run(path, n) {
   })
   if (!existsSync(out)) { console.warn(`lighthouse failed for ${path}: ${(r.stderr || '').slice(-300)}`); return null }
   const j = JSON.parse(readFileSync(out, 'utf8')), a = j.audits
-  return { score: j.categories.performance.score * 100, fcp: a['first-contentful-paint'].numericValue, lcp: a['largest-contentful-paint'].numericValue, tbt: a['total-blocking-time'].numericValue, cls: a['cumulative-layout-shift'].numericValue, si: a['speed-index'].numericValue, bytes: a['total-byte-weight'].numericValue, reqs: a['network-requests'].details.items.length }
+  return { score: j.categories.performance.score * 100, fcp: a['first-contentful-paint'].numericValue, lcp: a['largest-contentful-paint'].numericValue, tbt: a['total-blocking-time'].numericValue, cls: a['cumulative-layout-shift'].numericValue, si: a['speed-index'].numericValue, bytes: a['total-byte-weight'].numericValue, reqs: a['network-requests']?.details?.items?.length ?? NaN }
 }
 const med = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN }
+// INLINE_JS=on has no /fast/ copy: then /<slug>/ IS the inline page and only that one is measured (compare it with an earlier table).
+let alone = false
+if (!args.only) {
+  const probe = await fetch(`${base}/${slug}/fast/`, { redirect: 'manual' }).catch(() => null)
+  if (!probe || probe.status >= 400) { alone = true; args.only = 'inline'; args.path = `/${slug}/`; console.log(`no /${slug}/fast/ (INLINE_JS=on?): measuring /${slug}/ alone`) }
+}
 const only = args.only === 'file' ? 'a' : args.only === 'inline' ? 'b' : ''
 const A = [], B = []
 for (let i = 0; i < runs; i += 1) {
   const order = (i % 2 === 0 ? ['a', 'b'] : ['b', 'a']).filter((k) => !only || k === only)
   for (const k of order) { const m = await run(k === 'a' ? `/${slug}/` : args.path || `/${slug}/fast/`, `${i}${k}`); if (m) (k === 'a' ? A : B).push(m) }
 }
-let md = `### Lighthouse (mobile, simulated slow 4G, 4x CPU): script as a file vs inside the page (${runs} runs each, medians)\n\n| metric | file | inline | change |\n|---|---|---|---|\n`
+let md = `### Lighthouse (mobile, simulated slow 4G, 4x CPU): ${only ? `${only === 'b' ? 'the inline page' : 'the file page'} alone` : 'script as a file vs inside the page'} (${runs} runs each, medians)\n\n| metric | file | inline | change |\n|---|---|---|---|\n`
 const rows = [['score', 'performance score (higher is better)', 0], ['fcp', 'first contentful paint ms', 0], ['lcp', 'largest contentful paint ms', 0], ['tbt', 'total blocking time ms', 0], ['si', 'speed index ms', 0], ['cls', 'layout shift', 3], ['bytes', 'bytes on the wire', 0], ['reqs', 'requests', 0]]
 for (const [k, label, d] of rows) {
   const a = med(A.map((x) => x[k])), b = med(B.map((x) => x[k]))
-  md += `| ${label} | ${a.toFixed(d)} | ${b.toFixed(d)} | ${a ? (((b - a) / a) * 100).toFixed(1) + '%' : ''} |\n`
+  md += `| ${label} | ${Number.isFinite(a) ? a.toFixed(d) : '-'} | ${Number.isFinite(b) ? b.toFixed(d) : '-'} | ${a && b ? (((b - a) / a) * 100).toFixed(1) + '%' : ''} |\n`
 }
 md += `\nruns kept: file ${A.length}, inline ${B.length}\n`
 console.log(md)

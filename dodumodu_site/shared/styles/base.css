@@ -2,6 +2,9 @@
 
 html, body { margin: 0; padding: 0; }
 
+/* Keyboard focus is always visible, on anything focusable, unless a rule below draws a better one. Solid, 5:1 on the page. */
+:focus-visible { outline: 3px solid var(--color-primary-text); outline-offset: 2px; }
+
 body {
   font-family: var(--font-body);
   color: var(--color-text);

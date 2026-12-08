@@ -29,7 +29,7 @@
 /* "Order Now" as a real button. #084d02 on white is 9.4:1 contrast */
 .site-nav a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;text-decoration:none;-webkit-tap-highlight-color:transparent;border-radius:999px;background:var(--color-primary-dark);color:#fff;font-size:.8rem;font-weight:700;letter-spacing:.02em;white-space:nowrap}
 .site-nav a:hover{background:#0a5f03;text-decoration:none}
-.site-nav a:focus-visible{outline:3px solid rgba(207,127,0,.4);outline-offset:2px}
+.site-nav a:focus-visible{outline:3px solid var(--color-primary-text);outline-offset:2px}
 
 /* .lazy-section used to be content-visibility:auto (skip layout/paint of off-screen sections). On low-memory Android that made
    sections go blank a moment after being scrolled past and repaint on the way back. Every section is small static HTML, so

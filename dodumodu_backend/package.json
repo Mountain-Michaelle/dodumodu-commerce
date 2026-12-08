@@ -45,6 +45,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261202.1",
     "@types/pg": "^8.23.1",
+    "axe-core": "^4.14.1",
     "drizzle-kit": "^0.28.0",
     "hyphenation.en-us": "^0.2.1",
     "hypher": "^0.2.5",

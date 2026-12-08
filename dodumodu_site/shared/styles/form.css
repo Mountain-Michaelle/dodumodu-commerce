@@ -89,7 +89,8 @@
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  outline: none;
+  outline: 2px solid var(--color-primary-text); /* the visible ring; the tint below is only decoration */
+  outline-offset: 1px;
   border-color: var(--color-primary);
   background: var(--color-surface);
   box-shadow: 0 0 0 3px rgba(207, 127, 0, 0.15);
@@ -183,7 +184,7 @@
 }
 
 .submit-button:active:not(:disabled) { transform: scale(0.99); }
-.submit-button:focus-visible { outline: 3px solid rgba(207, 127, 0, 0.4); }
+.submit-button:focus-visible { outline: 3px solid var(--color-primary-text); outline-offset: 3px; }
 
 /* Loading / in flight: the look is unchanged (no colour change), only the cursor says "not now". The human check never disables the button. */
 .submit-button[data-loading=true] { cursor: not-allowed; } /* set for the whole wait and the request; disabled never happens without it */

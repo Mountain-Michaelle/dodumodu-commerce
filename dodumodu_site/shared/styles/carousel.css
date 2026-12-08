@@ -74,7 +74,7 @@
 }
 
 /* The photo strip scrolls sideways, so it takes keyboard focus (arrow keys scroll it) and shows where focus is. */
-.carousel:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+.carousel:focus-visible { outline: 3px solid var(--color-primary-text); outline-offset: 2px; }
 
 /* Quiet chevrons: light grey, no disc, a 40px touch target around a 20px glyph. */
 .carousel-arrow {
@@ -103,5 +103,6 @@
 }
 
 .carousel-arrow:hover:not(:disabled) { color: #fff; }
-.carousel-arrow:focus-visible { outline: 2px solid #d1d5db; outline-offset: 2px; }
+/* The arrows sit on photos: a white ring with a dark halo reads on any picture. */
+.carousel-arrow:focus-visible { outline: 3px solid #fff; outline-offset: 0; box-shadow: 0 0 0 6px var(--color-text); }
 .carousel-arrow:disabled { opacity: 0.4; cursor: default; }
