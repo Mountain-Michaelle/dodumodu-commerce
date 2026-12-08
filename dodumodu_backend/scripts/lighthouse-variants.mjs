@@ -50,6 +50,12 @@ async function run(path, n) {
   })
   if (!existsSync(out)) { console.warn(`lighthouse failed for ${path}: ${(r.stderr || '').slice(-300)}`); return null }
   const j = JSON.parse(readFileSync(out, 'utf8')), a = j.audits
+  if (!globalThis.__diag) { // one run's anatomy: what the largest paint is, and when each request starts and ends in Lighthouse's simulated timeline
+    const nr = (a['network-requests']?.details?.items || []).slice(0, 14).map((r) => `| ${r.url.replace(/^https?:\/\/[^/]+/, '').slice(0, 60)} | ${r.resourceType} | ${Math.round(r.networkRequestTime)} | ${Math.round(r.networkEndTime)} | ${r.transferSize} | ${r.priority} |`)
+    const el = a['largest-contentful-paint-element']?.details?.items?.map((i) => JSON.stringify(i.items?.[0]?.node?.snippet || '').slice(0, 200) + ' ' + JSON.stringify((i.items?.[1]?.items || []).map((x) => [x.phase, Math.round(x.timing)]))).join(' ; ')
+    const dis = ['render-blocking-insight', 'render-blocking-resources', 'unused-css-rules', 'uses-long-cache-ttl', 'server-response-time'].map((k) => a[k] && `${k}: ${a[k].displayValue || a[k].score}`).filter(Boolean)
+    globalThis.__diag = `\n#### anatomy of one run\nLCP element: ${el}\n${dis.join('\n')}\n\n| request | type | start ms | end ms | bytes | priority |\n|---|---|---|---|---|---|\n${nr.join('\n')}\n`
+  }
   return { score: j.categories.performance.score * 100, fcp: a['first-contentful-paint'].numericValue, lcp: a['largest-contentful-paint'].numericValue, tbt: a['total-blocking-time'].numericValue, cls: a['cumulative-layout-shift'].numericValue, si: a['speed-index'].numericValue, bytes: a['total-byte-weight'].numericValue, reqs: a['network-requests']?.details?.items?.length ?? NaN }
 }
 const med = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN }
@@ -72,6 +78,7 @@ for (const [k, label, d] of rows) {
   md += `| ${label} | ${Number.isFinite(a) ? a.toFixed(d) : '-'} | ${Number.isFinite(b) ? b.toFixed(d) : '-'} | ${a && b ? (((b - a) / a) * 100).toFixed(1) + '%' : ''} |\n`
 }
 md += `\nruns kept: file ${A.length}, inline ${B.length}\n`
+md += globalThis.__diag || ''
 console.log(md)
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n')
 server?.close()
