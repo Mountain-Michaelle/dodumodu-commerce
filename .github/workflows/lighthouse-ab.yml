@@ -10,6 +10,10 @@ on:
         description: "Product slug (blank = the first one in the live sitemap)"
         required: false
         default: ""
+      path:
+        description: "measure this address alone (e.g. / when the product is served at the root)"
+        required: false
+        default: ""
       runs:
         description: "Runs per page kind"
         required: false
@@ -36,10 +40,16 @@ jobs:
         run: |
           npm i --no-save --no-audit --no-fund lighthouse playwright
           npx playwright install --with-deps chromium
+      - name: Is the site answering?
+        run: |
+          for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
+          curl -sS "$SITE_URL/sitemap.xml"; echo; curl -sS "$SITE_URL/" | grep -oE "href=\"/[a-z0-9-]+/\"" | sort -u | head
       - name: Measure
         run: |
           SLUG="${{ github.event.inputs.slug }}"
           if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
           echo "slug: $SLUG"
           [ -n "$SLUG" ] || { echo "no slug"; exit 1; }
-          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}"
+          PATH_ARG=""
+          [ -n "${{ github.event.inputs.path }}" ] && PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG
