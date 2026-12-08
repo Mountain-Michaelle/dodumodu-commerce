@@ -18,6 +18,18 @@ on:
         description: "true = measure /<slug>/ AGAINST the page in 'path' (e.g. /glow-serum/avif/ while IMAGE_AVIF=ab), alternating runs"
         required: false
         default: "false"
+      net:
+        description: "3g = slower, bandwidth-bound connection (default: Lighthouse simulated slow 4G)"
+        required: false
+        default: ""
+      method:
+        description: "devtools = Chrome really shapes the connection (real slow start) instead of Lighthouse's model"
+        required: false
+        default: ""
+      cpu:
+        description: "CPU slowdown multiplier (default 4; 6 = weaker phone)"
+        required: false
+        default: ""
       avif:
         description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
         required: false
@@ -52,6 +64,13 @@ jobs:
         run: |
           for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
           curl -sS "$SITE_URL/sitemap.xml"; echo; curl -sS "$SITE_URL/" | grep -oE "href=\"/[a-z0-9-]+/\"" | sort -u | head
+      - name: What the AVIF page names for its first photo
+        run: |
+          curl -sS -A "Mozilla/5.0 Chrome/120" "$SITE_URL/glow-serum/avif/" -o /tmp/avif.html
+          grep -oE '<link rel="preload"[^>]*>' /tmp/avif.html | cut -c1-600
+          grep -oE '<picture>.{0,700}' /tmp/avif.html | head -2 | cut -c1-700
+          echo "pictures: $(grep -o '<picture>' /tmp/avif.html | wc -l)  imgs: $(grep -o '<img ' /tmp/avif.html | wc -l)"
+          for u in $(grep -oE '/media/[^ ",]+\.avif' /tmp/avif.html | sort -u | head -12); do curl -sS -o /tmp/f -w "$u %{http_code} %{size_download}B\n" "$SITE_URL$u"; done
       - name: AVIF size check (read-only)
         if: ${{ github.event.inputs.avif == 'true' }}
         run: |
@@ -68,4 +87,4 @@ jobs:
           if [ -n "${{ github.event.inputs.path }}" ]; then
             if [ "${{ github.event.inputs.pair }}" = "true" ]; then PATH_ARG="--path ${{ github.event.inputs.path }}"; else PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"; fi
           fi
-          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG ${{ github.event.inputs.net && format('--net {0}', github.event.inputs.net) }} ${{ github.event.inputs.method && format('--method {0}', github.event.inputs.method) }} ${{ github.event.inputs.cpu && format('--cpu {0}', github.event.inputs.cpu) }}
