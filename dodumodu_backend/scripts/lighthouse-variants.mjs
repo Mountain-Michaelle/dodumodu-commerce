@@ -52,7 +52,8 @@ async function run(path, n) {
   const j = JSON.parse(readFileSync(out, 'utf8')), a = j.audits
   if (!globalThis.__diag) { // one run's anatomy: what the largest paint is, and when each request starts and ends in Lighthouse's simulated timeline
     const nr = (a['network-requests']?.details?.items || []).slice(0, 14).map((r) => `| ${r.url.replace(/^https?:\/\/[^/]+/, '').slice(0, 60)} | ${r.resourceType} | ${Math.round(r.networkRequestTime)} | ${Math.round(r.networkEndTime)} | ${r.transferSize} | ${r.priority} |`)
-    const el = a['largest-contentful-paint-element']?.details?.items?.map((i) => JSON.stringify(i.items?.[0]?.node?.snippet || '').slice(0, 200) + ' ' + JSON.stringify((i.items?.[1]?.items || []).map((x) => [x.phase, Math.round(x.timing)]))).join(' ; ')
+    const tb = (k) => JSON.stringify((a[k]?.details?.items || []).map((i) => (i.items ? i.items.map((x) => x.node?.snippet ? { node: x.node.snippet.slice(0, 160), sel: x.node.selector } : { phase: x.phase, ms: Math.round(x.timing ?? 0) }) : i.node?.snippet || i)))
+    const el = tb('largest-contentful-paint-element') + ' ; breakdown ' + tb('lcp-breakdown-insight') + ' ; discovery ' + JSON.stringify(a['lcp-discovery-insight']?.details?.items || a['lcp-discovery-insight']?.displayValue || '').slice(0, 300)
     const dis = ['render-blocking-insight', 'render-blocking-resources', 'unused-css-rules', 'uses-long-cache-ttl', 'server-response-time'].map((k) => a[k] && `${k}: ${a[k].displayValue || a[k].score}`).filter(Boolean)
     globalThis.__diag = `\n#### anatomy of one run\nLCP element: ${el}\n${dis.join('\n')}\n\n| request | type | start ms | end ms | bytes | priority |\n|---|---|---|---|---|---|\n${nr.join('\n')}\n`
   }
