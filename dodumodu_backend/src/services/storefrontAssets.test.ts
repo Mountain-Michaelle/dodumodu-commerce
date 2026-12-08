@@ -129,3 +129,50 @@ test("the inline page still gets what the Worker writes in (bot check key) exact
     .replace(/<html data-pv="i"/, "<html").replace(/&#39;sha256-[^&]*&#39; &#39;sha256-[^&]*&#39; /, "");
   assert.equal(back, off["glow-serum/index.html"]);
 });
+
+// ---- IMAGE_AVIF -----------------------------------------------------------------------------------------------------------------
+const avPage = () => `<!doctype html><html lang="en"><head><meta name="robots" content="index, follow"><meta http-equiv="Content-Security-Policy" content="${INL_CSP.replace(/'/g, "&#39;")}"><link rel="preload" as="image" href="/media/uploads/h.w640.webp" imagesrcset="/media/uploads/h.w320.webp 320w, /media/uploads/h.w640.webp 640w" imagesizes="100vw" fetchpriority="high"></head><body><div class="carousel-slide"><img src="/media/uploads/h.w640.webp" srcset="/media/uploads/h.w320.webp 320w, /media/uploads/h.w640.webp 640w" sizes="100vw" alt="x" width="960" height="960" fetchpriority="high"></div><div id="cf-turnstile" data-sitekey=""></div><script src="/site.0123abcd.min.js" defer></script></body></html>`;
+const TWINS = new Set(["/media/uploads/h.w320.avif", "/media/uploads/h.w640.avif"]);
+const avInput = (avifMode: "off" | "ab" | "on", inlineMode: "off" | "on" = "off", avifFiles: Set<string> = TWINS) =>
+  input({ avifMode, avifFiles, inlineMode, js: "console.log(1)", mediaPrefix: "uploads", pages: [{ slug: "glow-serum", html: avPage(), botCheckEnabled: true }] });
+
+test("IMAGE_AVIF=off: the page is the WebP page, there is no /avif/ copy and no rule for one", async () => {
+  const files = await buildAssetFiles(avInput("off"));
+  assert.ok(!/<picture>|image\/avif/.test(files["glow-serum/index.html"]));
+  assert.ok(!Object.keys(files).some((f) => f.includes("/avif/")) && !files["_headers"].includes("/avif/"));
+});
+
+test("IMAGE_AVIF=ab: the main page stays WebP; /<slug>/avif/ is a noindex AVIF copy with its own headers rule; the two differ only in the photos", async () => {
+  const files = await buildAssetFiles(avInput("ab"));
+  assert.ok(!/<picture>/.test(files["glow-serum/index.html"]), "control unchanged");
+  const copy = files["glow-serum/avif/index.html"];
+  assert.match(copy, /<picture><source type="image\/avif" srcset="[^"]*h\.w320\.avif 320w, [^"]*h\.w640\.avif 640w"/);
+  assert.match(copy, /<meta name="robots" content="noindex, follow">/);
+  assert.match(files["_headers"], /\/:slug\/avif\/\n  Content-Security-Policy: frame-ancestors 'none'/);
+  assert.equal(copy.replace(/<picture><source [^>]*>/, "").replace("</picture>", "").replace(/<link rel="preload"[^>]*>/, "").replace(/noindex, follow/, "index, follow"), files["glow-serum/index.html"].replace(/<link rel="preload"[^>]*>/, ""));
+  assert.ok(!files["sitemap.xml"].includes("/avif/"), "the test copy is not in the sitemap");
+});
+
+test("IMAGE_AVIF=on: every page and the home page use AVIF; no /avif/ copy", async () => {
+  const files = await buildAssetFiles(avInput("on"));
+  for (const f of ["glow-serum/index.html", "index.html"]) assert.match(files[f], /<picture><source type="image\/avif"/);
+  assert.ok(!Object.keys(files).some((f) => f.includes("/avif/")));
+});
+
+test("IMAGE_AVIF with no twins that ship (nothing encoded): on/ab change nothing and emit no copy, so nothing can name a missing file", async () => {
+  const none = new Set<string>();
+  const off = await buildAssetFiles(avInput("off", "off", none));
+  for (const m of ["ab", "on"] as const) {
+    const files = await buildAssetFiles(avInput(m, "off", none));
+    assert.equal(files["glow-serum/index.html"], off["glow-serum/index.html"]);
+    assert.ok(!Object.keys(files).some((f) => f.includes("/avif/")));
+  }
+});
+
+test("IMAGE_AVIF with INLINE_JS=on: the AVIF copy is inlined too (same script setting as the control), and still noindex", async () => {
+  const files = await buildAssetFiles(avInput("ab", "on"));
+  assert.match(files["glow-serum/avif/index.html"], /id="app-src"/);
+  assert.match(files["glow-serum/avif/index.html"], /noindex, follow/);
+  assert.match(files["glow-serum/avif/index.html"], /<picture><source type="image\/avif"/);
+  assert.ok(!/<picture>/.test(files["glow-serum/index.html"]));
+});

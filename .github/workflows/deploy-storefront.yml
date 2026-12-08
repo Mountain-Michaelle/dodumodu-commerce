@@ -55,6 +55,7 @@ env:
   IMAGE_MODE: ${{ vars.IMAGE_MODE }}
   TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
   INLINE_JS: ${{ vars.INLINE_JS }}
+  IMAGE_AVIF: ${{ vars.IMAGE_AVIF }}   # off (default) | ab (AVIF copy at /<slug>/avif/) | on (every page); see docs/storefront-performance.md
 
 jobs:
   build-and-deploy:

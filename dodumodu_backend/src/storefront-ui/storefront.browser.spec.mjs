@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { extractPageParts, buildCsp, inlineScriptHashes, assertScriptsCovered } from "../../scripts/build-site.mjs";
 import { renderProduct } from "../../build/render-product.mjs";
+import { avifPage } from "../services/avifPage.ts";
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -68,6 +69,13 @@ const PRICED = [
   { id: "pkg-two", label: "Sadoer collagen face cream and serum", quantity: 2, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 2, discountBps: 2500 }] },
 ];
 const HTML_GALLERY = renderProduct({ ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// AVIF: the same gallery with AVIF twins (real AVIF files made by sharp), as the build would ship them; and a copy whose AVIF <source> has a
+// type this browser cannot use, which is what a browser without AVIF sees: it must fall back to the WebP/PNG <img> and still show every photo.
+const AVIF_BYTES = await (await import("sharp")).default({ create: { width: 8, height: 8, channels: 3, background: "#c33" } }).avif().toBuffer();
+const gallerySnap = { ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) };
+const galleryOpts = { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", imageMode: "derivative", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY };
+const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true).html;
+const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
@@ -76,6 +84,7 @@ before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
     if (u === "/serum-two-gallery") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_GALLERY);
+    else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
@@ -85,6 +94,7 @@ before(async () => {
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
     else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
+    else if (u.startsWith("/media/") && u.endsWith(".avif")) res.writeHead(200, { "content-type": "image/avif" }).end(AVIF_BYTES);
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     else if (u === "/order-timing") res.writeHead(204).end(); // the order-speed beacon
     else if (u === "/health") res.writeHead(200, { "content-type": "application/json" }).end("{\"ok\":true}"); // the connection warm-up GET
@@ -741,5 +751,28 @@ test("LCP: the first photo is fetched alone; the other photos are released once 
   const imgs = await page.evaluate(() => [...document.querySelectorAll(".carousel img")].map((i) => ({ held: i.hasAttribute("data-src"), src: i.getAttribute("src") })));
   assert.equal(imgs.length, 4);
   assert.ok(imgs.every((i) => !i.held && i.src), "no photo is left held");
+  await ctx.close();
+});
+
+test("AVIF: an AVIF browser fetches the AVIF files only (hero first, the rest after it), every photo is decoded and shown, and none is left held", async () => {
+  const { ctx, page, log, violations } = await open({ path: "/serum-two-avif" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.currentSrc && i.complete && i.naturalWidth > 0));
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(media.length >= 4 && media.every((u) => /\.avif(\?|$)/.test(u)), "only AVIF files were downloaded: " + media.join(" "));
+  assert.ok(/g0/.test(media[0]), "the hero is first");
+  const state = await page.evaluate(() => [...document.querySelectorAll(".carousel picture")].map((p) => ({ held: !!p.querySelector("[data-srcset]") || p.querySelector("img").hasAttribute("data-src"), cur: p.querySelector("img").currentSrc })));
+  assert.equal(state.length, 4); assert.ok(state.every((x) => !x.held && /\.avif$/.test(x.cur)), JSON.stringify(state));
+  assert.deepEqual(await violations(), [], "no CSP violation");
+  const box = await page.evaluate(() => { const s = document.querySelector(".carousel-slide"), i = s.querySelector("img"); return [Math.round(s.getBoundingClientRect().width), Math.round(i.getBoundingClientRect().width), Math.round(i.getBoundingClientRect().height)]; });
+  assert.equal(box[0], box[1], "the photo fills its slide exactly as without <picture>"); assert.equal(box[1], box[2], "and stays square");
+  await ctx.close();
+});
+
+test("AVIF: a browser that cannot use the AVIF source falls back to the same photos as before and shows all of them", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-noavif" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.currentSrc && i.complete)); // (the test PNG is 1x1: no size check)
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".carousel img")].every((i) => /\.png$/.test(i.currentSrc))), "every photo came from the <img>, not the AVIF source");
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(media.length >= 4 && media.every((u) => !/\.avif/.test(u)), "no AVIF was requested: " + media.join(" "));
   await ctx.close();
 });

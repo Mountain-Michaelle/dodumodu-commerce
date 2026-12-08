@@ -14,6 +14,10 @@ on:
         description: "measure this address alone (e.g. / when the product is served at the root)"
         required: false
         default: ""
+      pair:
+        description: "true = measure /<slug>/ AGAINST the page in 'path' (e.g. /glow-serum/avif/ while IMAGE_AVIF=ab), alternating runs"
+        required: false
+        default: "false"
       avif:
         description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
         required: false
@@ -61,5 +65,7 @@ jobs:
           echo "slug: $SLUG"
           [ -n "$SLUG" ] || { echo "no slug"; exit 1; }
           PATH_ARG=""
-          [ -n "${{ github.event.inputs.path }}" ] && PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"
+          if [ -n "${{ github.event.inputs.path }}" ]; then
+            if [ "${{ github.event.inputs.pair }}" = "true" ]; then PATH_ARG="--path ${{ github.event.inputs.path }}"; else PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"; fi
+          fi
           node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG

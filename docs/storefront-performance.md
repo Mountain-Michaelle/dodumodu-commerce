@@ -152,3 +152,42 @@ On a slow connection they shared the bandwidth with the hero. They are now print
 Same bytes, same sizes, only later. Measured in throttled Chromium (150 ms RTT, 1.6 Mbps, 4x CPU, 7 photos + 5 review photos): largest paint
 852 -> 648 ms (median of 7). `content-visibility:auto` was rejected: it was removed earlier because sections blanked on low-memory Android.
 Trade-off: with JavaScript off the later photos do not load (the first photo and all text still do).
+
+## AVIF photos (`IMAGE_AVIF`: off, ab, on)
+
+**What it does.** At build time every photo that ships as a static file (`/media/uploads/...`) is also encoded as AVIF (`<name>.avif` next to
+the WebP), but only where the AVIF is at least 10% smaller. The finished page is then rewritten so each such photo is
+`<picture><source type="image/avif" srcset=...><img ...unchanged...></picture>`, and the hero preload points at the AVIF with
+`type="image/avif"`. A browser without AVIF ignores the `<source>` and loads exactly the WebP it loaded before. A photo with no smaller
+AVIF (small or already flat images) stays WebP. Nothing is served by the Worker; the files are static assets with the same immutable cache.
+
+**The switch** (repository variable `IMAGE_AVIF`, read by `deploy-storefront.yml`; default off, same pattern as `INLINE_JS`):
+
+| value | what ships |
+|---|---|
+| `off` (or unset) | WebP only, byte-identical to before. No AVIF is even encoded. |
+| `ab` | The main pages stay WebP. Each page also exists as `/<slug>/avif/`, a noindex copy with the AVIF photos. It follows the control's `INLINE_JS` setting, so the two differ only in the photos. It is not in the sitemap. |
+| `on` | Every page, and `/`, uses AVIF. No `/avif/` copy. |
+
+Tuning (repository variables, build time only): `IMAGE_AVIF_QUALITY` (default 62), `IMAGE_AVIF_MIN_SAVING` percent (default 10),
+`IMAGE_AVIF_EFFORT` (default 4). A nonsense value fails the build instead of guessing.
+
+**Safety.** (1) A page only names an AVIF file that is really shipped: the build asserts it, and `verify-deploy` fetches up to four of them
+live and requires `image/avif`. (2) Missing `sharp` or one image that will not encode just means no twin for it. (3) Pages the Worker
+renders at request time (a product published after the last build) have no twins and stay WebP. (4) The held-photo release (data-srcset on
+the `<source>`) keeps later photos from loading with the hero. (5) Browsers without AVIF skip the hero preload (it is typed) and find the
+hero `<img>` at parse time instead.
+
+**Measured before building it** (equal quality; AVIF reproduces the served pixels at least as faithfully as a WebP q75 re-encode):
+your 8 real photos 355 KB -> 267 KB (-25%); hero 38.5 KB -> 28.9 KB, about 49 ms on slow 4G and about 196 ms on 3G; one small photo came out
+larger as AVIF (+51%) and is kept as WebP by the 10% rule. In throttled Chromium with stand-in photos AVIF was never slower on largest paint
+(2-17% faster); decode cost on this machine was 1-4 ms for a 720 px image. Not measured: decode time on a real low-end Android phone.
+
+**How to test it** (after setting `IMAGE_AVIF=ab` and running the storefront build from the admin page):
+open `https://<site>/<slug>/avif/` next to `/<slug>/` on a real phone, and run the `lighthouse-ab` workflow with `slug=<slug>`,
+`path=/<slug>/avif/`, `pair=true` (first column = control, second = the AVIF copy). The decision rule: switch to `on` only if the AVIF page
+is not slower on a cheap phone and shows a smaller largest paint in Lighthouse. If it is slower anywhere that matters, leave it `off`.
+
+**What the upload does not need to change.** The admin still renders and uploads WebP derivatives (browsers cannot encode AVIF with
+`canvas.toBlob`); AVIF is made from those at build. The one limit: the AVIF is encoded from an already-compressed WebP. If you later keep
+an original (or a lossless master) per upload, encoding AVIF from that would be a little sharper at the same size.

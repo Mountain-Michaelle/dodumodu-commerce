@@ -22,12 +22,22 @@ const snapshot = (slug) => ({
 })
 let runtimeConfig = { turnstileSiteKey: '0x4AAAAAAAAAAAAAAA', orderPublicApi: 'rfdgttddj_fggfghhjh', adminBasePath: '/xyz-admin' }
 let runtimeStatus = 200
+// A real (photo-like) WebP, so the AVIF step has something it can really encode and measure.
+const { default: sharp } = await import('sharp')
+const REAL = await (async () => {
+  const w = 640, h = 640, raw = Buffer.alloc(w * h * 3)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 3, v = 128 + 90 * Math.sin(x / 61) * Math.cos(y / 47) + 25 * Math.sin((x + y) / 9) + ((x * 7 + y * 13) % 11)
+    raw[i] = v; raw[i + 1] = v * 0.8; raw[i + 2] = 255 - v * 0.6
+  }
+  return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).webp({ quality: 75 }).toBuffer()
+})()
 const mediaHits = []
 const server = http.createServer((req, res) => {
   // The Worker's /media route is public: uploaded photos exist, anything else is a 404.
   if (req.url.startsWith('/media/')) {
     mediaHits.push(req.url)
-    if (/^\/media\/uploads\/2026\/abc[^/]*\.webp$/.test(req.url)) return void res.writeHead(200, { 'content-type': 'image/webp' }).end(Buffer.from('RIFFfakewebp'))
+    if (/^\/media\/uploads\/2026\/abc[^/]*\.webp$/.test(req.url)) return void res.writeHead(200, { 'content-type': 'image/webp' }).end(REAL)
     return void res.writeHead(404).end('Not found')
   }
   if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
@@ -46,6 +56,7 @@ function build(extraArgs = [], env = {}) {
   return new Promise((resolve) => {
     const childEnv = { ...process.env }
     delete childEnv.INLINE_JS
+    delete childEnv.IMAGE_AVIF
     Object.assign(childEnv, { WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env })
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
       env: childEnv,
@@ -86,7 +97,7 @@ check('sitemap lists every baked product', () => assert.match(readFileSync(join(
 check('the images the page uses are written under /media/ with an immutable cache rule', () => {
   const imgs = files.filter((f) => f.startsWith('media/uploads/2026/'))
   assert.ok(imgs.length >= 1, `no image shipped; page media refs: ${(glow.match(/\/media\/[^"\s,]+/g) ?? []).join(' ')}`)
-  for (const f of imgs) assert.equal(readFileSync(join(a.assets, f), 'utf8'), 'RIFFfakewebp')
+  for (const f of imgs) assert.ok(readFileSync(join(a.assets, f)).equals(REAL))
   assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\/media\/uploads\/\*\n  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\n  Cache-Control: public, max-age=31536000, immutable/)
 })
 check('an image the Worker does not have is skipped, not fatal', () => assert.ok(a.log.includes('media:') && !/media: 0 image/.test(a.log) ))
@@ -167,6 +178,41 @@ check('a build with no Worker credentials emits no pages either', () => {
   assert.equal(e.status, 0, e.log.slice(-400))
   assert.ok(!ls(e.assets).includes('index.html'))
 })
+
+// 2c) IMAGE_AVIF: off is the default and changes nothing; ab adds a noindex AVIF copy at /<slug>/avif/; on switches every page; twins are
+// only written for photos that ship, only where smaller, and every AVIF a page names is a file that ships; a nonsense value fails the build.
+const avifNames = (html) => [...html.matchAll(/(\/media\/[^"\s,]+?\.avif)/g)].map((m) => m[1])
+check('IMAGE_AVIF unset: no AVIF file, no <picture>, no /avif/ copy', () => {
+  assert.ok(!files.some((f) => f.endsWith('.avif') || f.includes('/avif/')))
+  assert.ok(!/<picture>/.test(glow))
+})
+const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab' })
+check('IMAGE_AVIF=ab: control page unchanged; /avif/ copy is noindex, uses <picture>, and every AVIF it names ships as a real, smaller file', () => {
+  assert.equal(avAb.status, 0, avAb.log.slice(-600))
+  const f = ls(avAb.assets)
+  const main = readFileSync(join(avAb.assets, 'glow-serum/index.html'), 'utf8')
+  const copy = readFileSync(join(avAb.assets, 'glow-serum/avif/index.html'), 'utf8')
+  assert.ok(!/<picture>|image\/avif/.test(main), 'control stays WebP')
+  assert.match(copy, /<picture><source type="image\/avif"/); assert.match(copy, /noindex/)
+  assert.ok(!f.includes('night-cream/avif/index.html'), 'a page with no photo has no AVIF copy')
+  const names = avifNames(copy); assert.ok(names.length >= 2, 'srcset + preload name twins')
+  for (const n of names) { const file = f.find((x) => '/' + x === n); assert.ok(file, `${n} ships`); const b = readFileSync(join(avAb.assets, file)); assert.ok(b.length < REAL.length * 0.9, `${n} is at least 10% smaller than the WebP`); assert.equal(b.subarray(4, 12).toString('latin1'), 'ftypavif') }
+  assert.match(readFileSync(join(avAb.assets, '_headers'), 'utf8'), /\/:slug\/avif\//)
+  assert.ok(!readFileSync(join(avAb.assets, 'sitemap.xml'), 'utf8').includes('/avif/'))
+  assert.match(avAb.log, /avif: \d+ of \d+ photo\(s\) have an AVIF twin/)
+})
+const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on' })
+check('IMAGE_AVIF=on: the home page and the product page use AVIF; no /avif/ copy; the WebP files are still shipped (fallback)', () => {
+  assert.equal(avOn.status, 0, avOn.log.slice(-600))
+  for (const p of ['index.html', 'glow-serum/index.html']) assert.match(readFileSync(join(avOn.assets, p), 'utf8'), /<picture><source type="image\/avif"/, p)
+  const f = ls(avOn.assets); assert.ok(!f.some((x) => x.includes('/avif/')))
+  assert.ok(f.some((x) => x.endsWith('.webp')) && f.some((x) => x.endsWith('.avif')))
+  const meta = JSON.parse(readFileSync(join(avOn.dir, 'build-meta.json'), 'utf8'))
+  assert.equal(meta.avifMode, 'on'); assert.ok(meta.avifOnPages.includes('glow-serum'))
+})
+const avBad = await build(['--snapshots'], { IMAGE_AVIF: 'yes' })
+check('IMAGE_AVIF with a value that is not off/ab/on fails the build instead of guessing', () => { assert.notEqual(avBad.status, 0); assert.match(avBad.log, /IMAGE_AVIF must be off, ab or on/) })
+
 server.close()
 console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nall checks passed')
 process.exit(failures ? 1 : 0)

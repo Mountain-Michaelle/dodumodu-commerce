@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { post, redact } from './ci.mjs'
+import { avifProblems } from './avif-verify.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SITE_URL = (process.env.SITE_URL ?? '').replace(/\/+$/, '')
@@ -111,6 +112,16 @@ async function problems() {
       else {
         found.push(...settingsProblems(slug, html))
         if (meta.inlineMode === 'on') found.push(...inlineProblems(`/${slug}/`, html, { variant: false }))
+        found.push(...await avifProblems(SITE_URL, `/${slug}/`, html, { expectAvif: meta.avifMode === 'on' && (meta.avifOnPages ?? []).includes(slug), variant: false }))
+        if (meta.avifMode === 'ab' && (meta.avifPages ?? []).includes(slug)) {
+          const v = await fetch(`${SITE_URL}/${slug}/avif/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
+          if (!v.ok) found.push(`/${slug}/avif/ answered HTTP ${v.status}`)
+          else {
+            const vh = await v.text()
+            if (readMarker(vh, 'storefront-build-id') !== buildId) found.push(`/${slug}/avif/ is not from build ${buildId}`)
+            found.push(...await avifProblems(SITE_URL, `/${slug}/avif/`, vh, { expectAvif: true, variant: true }))
+          }
+        }
         if (meta.inlineMode === 'ab') {
           const v = await fetch(`${SITE_URL}/${slug}/fast/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
           if (!v.ok) found.push(`/${slug}/fast/ answered HTTP ${v.status}`)

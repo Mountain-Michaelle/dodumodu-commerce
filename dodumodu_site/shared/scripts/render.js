@@ -38,6 +38,14 @@ export function releaseHeldImages(doc) {
     if (done) return;
     done = true;
     for (const im of held) {
+      // An AVIF <source> printed beside a held photo is held too (data-srcset); it is released first, so the browser picks once.
+      const pic = im.parentNode;
+      if (pic && pic.tagName === "PICTURE") {
+        for (const so of Array.prototype.slice.call(pic.querySelectorAll("source[data-srcset]"))) {
+          so.srcset = so.getAttribute("data-srcset");
+          so.removeAttribute("data-srcset");
+        }
+      }
       const set = im.getAttribute("data-srcset");
       if (set) im.srcset = set;
       im.src = im.getAttribute("data-src");
