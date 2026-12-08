@@ -26,6 +26,32 @@ const ARROW = {
   next: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg>',
 };
 
+// Photos other than the first are printed HELD (data-src / data-srcset): fetched with the hero they shared a slow connection with it and
+// delayed the largest paint, with no benefit (none is on screen). They are released as soon as the hero has loaded, or on the first
+// touch / scroll / key, or after 4 s whichever comes first, so a slow hero never leaves the rest blank for long.
+export function releaseHeldImages(doc) {
+  doc = doc || document;
+  const held = Array.prototype.slice.call(doc.querySelectorAll("img[data-src]"));
+  if (!held.length) return;
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    for (const im of held) {
+      const set = im.getAttribute("data-srcset");
+      if (set) im.srcset = set;
+      im.src = im.getAttribute("data-src");
+      im.removeAttribute("data-src");
+      im.removeAttribute("data-srcset");
+    }
+  };
+  const hero = doc.querySelector(".carousel img");
+  if (!hero || hero.complete) setTimeout(go, 0);
+  else { hero.addEventListener("load", go, { once: true }); hero.addEventListener("error", go, { once: true }); }
+  setTimeout(go, 4000);
+  for (const ev of ["pointerdown", "touchstart", "scroll", "keydown"]) window.addEventListener(ev, go, { once: true, passive: true });
+}
+
 export function renderCarousel(container, images, options = {}) {
   const list = (images || []).filter((img) => img && (img.key || img.url));
   // A published page already printed the finished track (build/render-core.mjs): the slides in the page are the ones that

@@ -1,6 +1,6 @@
 import { getPageData, createOrder, sendOrderTiming, warmConnection, markPageReady } from "./apiClient.js";
 import {
-  renderCarousel, renderTestimonials, renderDeliveryOptions,
+  renderCarousel, releaseHeldImages, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
@@ -217,6 +217,7 @@ export function initProductPage({ slug, productId }) {
       renderCarousel(carouselContainer, gallery.map((g) => ({ key: g.key, altText: g.alt })), imageOptions());
     }
   } catch (e) { /* malformed attribute: keep the static first photo */ }
+  releaseHeldImages(); // the later photos start loading once the first one is in (see render.js)
 
   /** @returns {import("./pageData").PageData | null} */
   function readEmbeddedPageData() {

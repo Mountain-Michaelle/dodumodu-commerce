@@ -224,7 +224,8 @@ function lazyTestimonialImg(cls, t, deliveryBase, mode, alt, size) {
   const src = imageUrl({ ...o, width: widths[widths.length - 1], quality: DEFAULT_QUALITY.testimonial })
   if (!src) return ''
   const set = srcsetFor(o)
-  return `<img class="${cls}" src="${escapeUrl(src)}"${set ? ` srcset="${escapeHtmlAttr(set)}" sizes="${TESTIMONIAL_SIZES}"` : ''} alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async" fetchpriority="low"${size}>`
+  // held like the carousel's later photos (data-src, released once the hero has loaded): they sit far below the first screen
+  return `<img class="${cls}" data-src="${escapeUrl(src)}"${set ? ` data-srcset="${escapeHtmlAttr(set)}" sizes="${TESTIMONIAL_SIZES}"` : ''} alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async" fetchpriority="low"${size}>`
 }
 
 function testimonialsSection(snapshot, deliveryBase, mode = 'transform') {
@@ -380,7 +381,10 @@ export function renderProductWith(template, snapshot, opts = {}) {
     const set = i === 0 ? heroSrcset : srcsetFor({ key: img.r2Key, slot: 'gallery', mode: imageMode, deliveryBase })
     const alt = i === 0 ? heroAlt : (img.altText ?? '')
     const dim = widths[widths.length - 1]
-    return `<div class="carousel-slide"><img src="${escapeUrl(src)}"${set ? ` srcset="${escapeHtmlAttr(set)}" sizes="${escapeHtmlAttr(DEFAULT_SIZES.gallery)}"` : ''} alt="${escapeHtmlAttr(alt)}" width="${dim}" height="${dim}"${i === 0 ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></div>`
+    // Photos after the first are HELD (data-src): printed as ordinary src they were fetched at the same moment as the hero and shared a slow
+    // connection with it. releaseHeldImages() (site bundle) turns them into real src/srcset as soon as the hero has loaded.
+    const held = i === 0 ? ['src', 'srcset'] : ['data-src', 'data-srcset']
+    return `<div class="carousel-slide"><img ${held[0]}="${escapeUrl(src)}"${set ? ` ${held[1]}="${escapeHtmlAttr(set)}" sizes="${escapeHtmlAttr(DEFAULT_SIZES.gallery)}"` : ''} alt="${escapeHtmlAttr(alt)}" width="${dim}" height="${dim}"${i === 0 ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></div>`
   }
   const slides = heroSrcOpt ? images.map(slideHtml).join('') : ''
   const heroHtml = slides

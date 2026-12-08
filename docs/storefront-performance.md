@@ -142,3 +142,13 @@ into the run summary. After `INLINE_JS=on` there is no `/fast/`; use its `only` 
 **Known trade-offs.** In `ab`, the footer and home links on a `/fast/` page lead to the main page (`/<slug>/`), so a visitor who clicks them
 continues on the control page. The Worker's own fallback copy of each page always loads the script as a file; it only answers when the
 static page is missing.
+
+## Largest paint: the hero is fetched alone
+
+The first photo is preloaded at high priority, but the later carousel photos and the review photos used to be fetched at the same moment
+(`loading="lazy"` still loads anything within about 1250-2500 px, and a horizontal track and a short mobile page put them all in range).
+On a slow connection they shared the bandwidth with the hero. They are now printed **held** (`data-src` / `data-srcset`) and
+`releaseHeldImages()` (render.js) gives them their real `src` once the hero has loaded, or on the first touch/scroll/key, or after 4 s.
+Same bytes, same sizes, only later. Measured in throttled Chromium (150 ms RTT, 1.6 Mbps, 4x CPU, 7 photos + 5 review photos): largest paint
+852 -> 648 ms (median of 7). `content-visibility:auto` was rejected: it was removed earlier because sections blanked on low-memory Android.
+Trade-off: with JavaScript off the later photos do not load (the first photo and all text still do).
