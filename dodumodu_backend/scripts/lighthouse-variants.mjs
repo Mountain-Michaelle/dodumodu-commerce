@@ -35,6 +35,9 @@ if (args.dir) {
   base = `http://localhost:${server.address().port}`
 }
 if (!base) { console.error('give --url or --dir'); process.exit(2) }
+// --net 3g: a slower, bandwidth-bound connection (400 kbps, 400 ms RTT) instead of Lighthouse's default simulated slow 4G;
+// --cpu 6: a weaker phone (CPU slowdown 6x instead of 4x). Both change how much a smaller image can save.
+const THROTTLE = [...(args.net === '3g' ? ['--throttling.rttMs=400', '--throttling.throughputKbps=400'] : []), ...(args.cpu ? [`--throttling.cpuSlowdownMultiplier=${Number(args.cpu)}`] : [])]
 const chrome = process.env.CHROME_PATH || require('playwright').chromium.executablePath()
 const lhBin = join(process.cwd(), 'node_modules/.bin/lighthouse')
 const tmp = mkdtempSync(join(tmpdir(), 'lh-'))
@@ -43,7 +46,7 @@ async function run(path, n) {
   const out = join(tmp, `r${n}.json`)
   // async (not spawnSync): with --dir the page server runs in THIS process and must keep answering while Lighthouse loads the page
   const r = await new Promise((resolve) => {
-    const c = spawn(lhBin, [base + path, '--output=json', `--output-path=${out}`, '--only-categories=performance', '--quiet', '--chrome-flags=--headless=new --no-sandbox --disable-gpu'], { env: { ...process.env, CHROME_PATH: chrome } })
+    const c = spawn(lhBin, [base + path, '--output=json', `--output-path=${out}`, '--only-categories=performance', '--quiet', ...THROTTLE, '--chrome-flags=--headless=new --no-sandbox --disable-gpu'], { env: { ...process.env, CHROME_PATH: chrome } })
     let err = ''; c.stderr.on('data', (d) => { err += d })
     const t = setTimeout(() => c.kill('SIGKILL'), 240000)
     c.on('close', () => { clearTimeout(t); resolve({ stderr: err }) })
@@ -72,7 +75,7 @@ for (let i = 0; i < runs; i += 1) {
   const order = (i % 2 === 0 ? ['a', 'b'] : ['b', 'a']).filter((k) => !only || k === only)
   for (const k of order) { const m = await run(k === 'a' ? `/${slug}/` : args.path || `/${slug}/fast/`, `${i}${k}`); if (m) (k === 'a' ? A : B).push(m) }
 }
-let md = `### Lighthouse (mobile, simulated slow 4G, 4x CPU): ${only ? `${only === 'b' ? 'the inline page' : 'the file page'} alone` : 'script as a file vs inside the page'} (${runs} runs each, medians)\n\n| metric | file | inline | change |\n|---|---|---|---|\n`
+let md = `### Lighthouse (mobile, simulated slow 4G, 4x CPU): ${only ? `${only === 'b' ? 'the inline page' : 'the file page'} alone` : 'script as a file vs inside the page'} (${runs} runs each, medians${args.net ? `, ${args.net}` : ''}${args.cpu ? `, CPU ${args.cpu}x` : ''})\n\n| metric | file | inline | change |\n|---|---|---|---|\n`
 const rows = [['score', 'performance score (higher is better)', 0], ['fcp', 'first contentful paint ms', 0], ['lcp', 'largest contentful paint ms', 0], ['tbt', 'total blocking time ms', 0], ['si', 'speed index ms', 0], ['cls', 'layout shift', 3], ['bytes', 'bytes on the wire', 0], ['reqs', 'requests', 0]]
 for (const [k, label, d] of rows) {
   const a = med(A.map((x) => x[k])), b = med(B.map((x) => x[k]))

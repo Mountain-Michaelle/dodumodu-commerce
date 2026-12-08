@@ -18,6 +18,14 @@ on:
         description: "true = measure /<slug>/ AGAINST the page in 'path' (e.g. /glow-serum/avif/ while IMAGE_AVIF=ab), alternating runs"
         required: false
         default: "false"
+      net:
+        description: "3g = slower, bandwidth-bound connection (default: Lighthouse simulated slow 4G)"
+        required: false
+        default: ""
+      cpu:
+        description: "CPU slowdown multiplier (default 4; 6 = weaker phone)"
+        required: false
+        default: ""
       avif:
         description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
         required: false
@@ -75,4 +83,4 @@ jobs:
           if [ -n "${{ github.event.inputs.path }}" ]; then
             if [ "${{ github.event.inputs.pair }}" = "true" ]; then PATH_ARG="--path ${{ github.event.inputs.path }}"; else PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"; fi
           fi
-          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG ${{ github.event.inputs.net && format('--net {0}', github.event.inputs.net) }} ${{ github.event.inputs.cpu && format('--cpu {0}', github.event.inputs.cpu) }}
