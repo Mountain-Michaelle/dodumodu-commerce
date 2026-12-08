@@ -52,6 +52,13 @@ jobs:
         run: |
           for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
           curl -sS "$SITE_URL/sitemap.xml"; echo; curl -sS "$SITE_URL/" | grep -oE "href=\"/[a-z0-9-]+/\"" | sort -u | head
+      - name: What the AVIF page names for its first photo
+        run: |
+          curl -sS -A "Mozilla/5.0 Chrome/120" "$SITE_URL/glow-serum/avif/" -o /tmp/avif.html
+          grep -oE '<link rel="preload"[^>]*>' /tmp/avif.html | cut -c1-600
+          grep -oE '<picture>.{0,700}' /tmp/avif.html | head -2 | cut -c1-700
+          echo "pictures: $(grep -o '<picture>' /tmp/avif.html | wc -l)  imgs: $(grep -o '<img ' /tmp/avif.html | wc -l)"
+          for u in $(grep -oE '/media/[^ ",]+\.avif' /tmp/avif.html | sort -u | head -12); do curl -sS -o /tmp/f -w "$u %{http_code} %{size_download}B\n" "$SITE_URL$u"; done
       - name: AVIF size check (read-only)
         if: ${{ github.event.inputs.avif == 'true' }}
         run: |
