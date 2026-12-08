@@ -10,6 +10,10 @@ on:
         description: "Product slug (blank = the first one in the live sitemap)"
         required: false
         default: ""
+      path:
+        description: "measure this address alone (e.g. / when the product is served at the root)"
+        required: false
+        default: ""
       runs:
         description: "Runs per page kind"
         required: false
@@ -46,4 +50,6 @@ jobs:
           if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
           echo "slug: $SLUG"
           [ -n "$SLUG" ] || { echo "no slug"; exit 1; }
-          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}"
+          PATH_ARG=""
+          [ -n "${{ github.event.inputs.path }}" ] && PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG
