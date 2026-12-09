@@ -30,6 +30,10 @@ on:
         description: "CPU slowdown multiplier (default 4; 6 = weaker phone)"
         required: false
         default: ""
+      report:
+        description: "true = only print where the page's bytes go and what the safe HTML trims would save (no Lighthouse)"
+        required: false
+        default: "false"
       avif:
         description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
         required: false
@@ -76,8 +80,13 @@ jobs:
         run: |
           pip install --quiet pillow numpy scikit-image
           python3 scripts/avif-check.py --url "$SITE_URL" --path "${{ github.event.inputs.path || '/' }}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: HTML byte report (read-only)
+        if: ${{ github.event.inputs.report == 'true' }}
+        run: |
+          pip install --quiet brotli
+          python3 scripts/html-report.py --url "$SITE_URL" --path "${{ github.event.inputs.path || '/' }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure
-        if: ${{ github.event.inputs.avif != 'true' }}
+        if: ${{ github.event.inputs.avif != 'true' && github.event.inputs.report != 'true' }}
         run: |
           SLUG="${{ github.event.inputs.slug }}"
           if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
