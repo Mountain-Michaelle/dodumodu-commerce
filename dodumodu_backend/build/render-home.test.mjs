@@ -45,6 +45,7 @@ test('populated catalogue: real names, real prices, links to /slug/, flagship fi
   assert.match(html, /₦15,000/)
   assert.match(html, /₦12,000/)
   assert.match(html, /<a class="btn btn-primary" href="\/glow-serum\/">Shop Glow Serum<\/a>/)
+  assert.match(html, /<section class="hero" data-home-hero aria-labelledby="hero-h">/)
   assert.match(html, /Pay on delivery is available in selected states/)
 })
 
@@ -89,6 +90,8 @@ test('responsive header uses reusable inline icons and a labelled mobile navigat
   assert.match(html, /<nav class="nav" id="home-navigation" aria-label="Main">/)
   assert.match(html, /<symbol id="home-icon-search"/)
   assert.match(html, /<symbol id="home-icon-menu"/)
+  assert.match(html, /<div class="hd-slot"><header class="hd" data-home-header>/)
+  assert.match(html, /<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-search"\/><\/svg>/)
   assert.ok(html.match(/<symbol id="home-icon-search"[\s\S]*?<\/svg>/)[0].length < 1024, 'header icon sprite stays lightweight')
 })
 

@@ -10,6 +10,7 @@ function setup() {
   const scheduled = new Map()
   let nextTimer = 1
   let scrolled = 0
+  let sectionTop = 1000
   const node = (textContent = '') => ({
     textContent,
     hidden: false,
@@ -21,6 +22,8 @@ function setup() {
     removeAttribute(name) { delete this.attributes[name] },
   })
   const header = node()
+  header.offsetHeight = 90
+  const hero = node()
   const menu = node()
   const search = node()
   search.value = ''
@@ -31,9 +34,17 @@ function setup() {
     node('Daily Toner ₦12,000'),
   ]
   const list = { querySelectorAll: () => products }
-  const section = { scrollIntoView() { scrolled += 1 } }
+  const section = {
+    getBoundingClientRect() { return { top: sectionTop } },
+    scrollIntoView() {
+      scrolled += 1
+      sectionTop = 102
+      listeners.get('scroll')?.()
+    },
+  }
   const nodes = {
     '[data-home-header]': header,
+    '[data-home-hero]': hero,
     '.hd-menu': menu,
     '[data-home-search]': search,
     '[data-home-search-submit]': button,
@@ -51,6 +62,7 @@ function setup() {
   const window = {
     pageYOffset: 0,
     innerWidth: 390,
+    innerHeight: 844,
     addEventListener(name, callback) { listeners.set(name, callback) },
     setTimeout(callback, delay) {
       const id = nextTimer++
@@ -61,13 +73,17 @@ function setup() {
   }
   vm.runInNewContext(source, { document, window, requestAnimationFrame: (callback) => callback() })
   return {
-    header, menu, search, button, status, products, listeners, scheduled,
+    header, hero, menu, search, button, status, products, listeners, scheduled,
     runLatestTimer() {
       const [id, timer] = [...scheduled.entries()].pop()
       assert.ok(timer, 'a debounced search was scheduled')
       scheduled.delete(id)
       timer.callback()
       return timer.delay
+    },
+    setSectionTop(top) {
+      sectionTop = top
+      listeners.get('scroll')?.()
     },
     get scrolled() { return scrolled },
   }
@@ -84,18 +100,24 @@ test('homepage search debounces typing, filters matches and restores results whe
   assert.equal(page.runLatestTimer(), 180, 'typing uses a short debounce')
   assert.deepEqual(page.products.map((item) => item.hidden), [true, false])
   assert.equal(page.status.textContent, '1 product found')
+  assert.equal(page.hero.getAttribute('aria-hidden'), 'true')
+  assert.equal(page.hero.getAttribute('inert'), '')
+  assert.equal(page.scrolled, 1, 'live results navigate to the products section')
+  assert.equal(page.header.getAttribute('data-sticky'), 'true', 'the header pins at the products section')
 
   page.search.value = 'not in the catalogue'
   page.search.listeners.input()
   page.runLatestTimer()
   assert.deepEqual(page.products.map((item) => item.hidden), [true, true])
-  assert.equal(page.status.textContent, '0 products found')
+  assert.equal(page.status.textContent, 'No products found. Try again.')
+  assert.equal(page.hero.getAttribute('aria-hidden'), 'true')
 
   page.search.value = ''
   page.search.listeners.input()
   page.runLatestTimer()
   assert.deepEqual(page.products.map((item) => item.hidden), [false, false])
   assert.equal(page.status.textContent, '')
+  assert.equal(page.hero.getAttribute('aria-hidden'), null)
 })
 
 test('mobile menu and explicit search action work without a form submit or network request', () => {
@@ -115,4 +137,13 @@ test('mobile menu and explicit search action work without a form submit or netwo
   page.button.listeners.click()
   assert.deepEqual(page.products.map((item) => item.hidden), [true, false])
   assert.equal(page.scrolled, 2)
+})
+
+test('homepage header leaves normal flow above products and unpins on the reverse scroll', () => {
+  const page = setup()
+  assert.equal(page.header.getAttribute('data-sticky'), null)
+  page.setSectionTop(319)
+  assert.equal(page.header.getAttribute('data-sticky'), 'true')
+  page.setSectionTop(321)
+  assert.equal(page.header.getAttribute('data-sticky'), null)
 })

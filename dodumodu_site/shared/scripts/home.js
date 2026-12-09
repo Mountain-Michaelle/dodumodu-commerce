@@ -1,22 +1,26 @@
 // Homepage behaviour: header, client-side product search and review controls.
 (function () {
   var header = document.querySelector("[data-home-header]");
+  var hero = document.querySelector("[data-home-hero]");
   var menu = document.querySelector(".hd-menu");
   var search = document.querySelector("[data-home-search]");
   var searchButton = document.querySelector("[data-home-search-submit]");
   var searchStatus = document.querySelector("[data-home-search-status]");
   var productList = document.querySelector("[data-home-products]");
+  var productSection = document.getElementById("products");
   var track = document.querySelector("[data-reviews-track]");
   var queued = false;
-  var scrolled = false;
 
   function paintHeader() {
-    var past = (window.pageYOffset || document.documentElement.scrollTop || 0) > 8;
-    if (header && past !== scrolled) {
-      scrolled = past;
-      header.setAttribute("data-scrolled", past ? "true" : "false");
+    if (header && productSection) {
+      var threshold = Math.min(320, window.innerHeight * 0.8);
+      var pinned = productSection.getBoundingClientRect().top <= threshold;
+      if (pinned && header.getAttribute("data-sticky") !== "true") header.setAttribute("data-sticky", "true");
+      else if (!pinned && header.getAttribute("data-sticky") === "true") header.removeAttribute("data-sticky");
     }
   }
+
+  if (hero) hero.addEventListener("transitionend", paintHeader);
 
   if (header && menu) {
     menu.hidden = false;
@@ -37,7 +41,7 @@
   }
 
   var searchTimer = 0;
-  function filterProducts() {
+  function filterProducts(reveal) {
     if (!search || !productList) return;
     var query = search.value.trim().toLocaleLowerCase();
     var products = productList.querySelectorAll("[data-home-product]");
@@ -49,21 +53,33 @@
     }
     if (searchStatus) {
       searchStatus.textContent = query
-        ? matches + (matches === 1 ? " product found" : " products found")
+        ? matches
+          ? matches + (matches === 1 ? " product found" : " products found")
+          : "No products found. Try again."
         : "";
     }
+    if (hero) {
+      if (query) {
+        hero.setAttribute("aria-hidden", "true");
+        hero.setAttribute("inert", "");
+      } else {
+        hero.removeAttribute("aria-hidden");
+        hero.removeAttribute("inert");
+      }
+      paintHeader();
+    }
+    if (query && reveal && productSection) productSection.scrollIntoView();
   }
 
   function scheduleSearch() {
     window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(filterProducts, 180);
+    searchTimer = window.setTimeout(function () { filterProducts(true); }, 180);
   }
 
   function runSearch() {
     window.clearTimeout(searchTimer);
-    filterProducts();
-    var target = document.getElementById("products");
-    if (target) target.scrollIntoView();
+    filterProducts(false);
+    if (productSection) productSection.scrollIntoView();
   }
 
   if (search) search.addEventListener("input", scheduleSearch);
