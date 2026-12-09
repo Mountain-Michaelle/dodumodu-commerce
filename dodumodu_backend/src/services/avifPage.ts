@@ -52,7 +52,10 @@ function twinSrcset(srcset: string, has: (path: string) => boolean): string {
 export type AvifResult = { html: string; images: number; preloads: number; urls: string[] };
 
 /** Wrap every photo that has twins and point the hero preload at them. Idempotent: a photo already inside a <picture> is skipped. */
-export function avifPage(html: string, has: (path: string) => boolean): AvifResult {
+export function avifPage(html: string, has: (path: string) => boolean, opts: { hero?: boolean } = {}): AvifResult {
+  // hero=false (the default used by the build): the photo on the first screen (a real src, not held) and its preload stay WebP. A phone
+  // decodes AVIF slower than WebP, and for the one photo the visitor is waiting for that shows as a blank box before the image appears.
+  const hero = opts.hero === true;
   const urls = new Set<string>();
   const collect = (srcset: string) => { for (const e of srcset.split(/,\s+/)) { const u = e.trim().split(/\s+/)[0]; if (u) urls.add(u); } };
   let images = 0;
@@ -61,6 +64,7 @@ export function avifPage(html: string, has: (path: string) => boolean): AvifResu
   let out = html.replace(/(<picture\b[^>]*>\s*(?:<source\b[^>]*>\s*)*)?<img\b([^>]*)>/g, (whole, inPicture: string | undefined, attrs: string) => {
     if (inPicture) return whole;
     const held = attr(attrs, "src") === null && attr(attrs, "data-src") !== null;
+    if (!held && !hero) return whole;
     const src = attr(attrs, held ? "data-src" : "src");
     const set = attr(attrs, held ? "data-srcset" : "srcset");
     if (!src) return whole;
@@ -73,7 +77,7 @@ export function avifPage(html: string, has: (path: string) => boolean): AvifResu
   });
 
   out = out.replace(/<link\b[^>]*\brel="preload"[^>]*>/g, (tag) => {
-    if (attr(tag, "as") !== "image" || attr(tag, "type") !== null) return tag;
+    if (!hero || attr(tag, "as") !== "image" || attr(tag, "type") !== null) return tag;
     const href = attr(tag, "href");
     const set = attr(tag, "imagesrcset");
     const list = set !== null ? twinSrcset(set, has) : "";

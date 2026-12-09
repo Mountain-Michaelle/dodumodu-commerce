@@ -57,6 +57,7 @@ function build(extraArgs = [], env = {}) {
     const childEnv = { ...process.env }
     delete childEnv.INLINE_JS
     delete childEnv.IMAGE_AVIF
+    delete childEnv.IMAGE_AVIF_HERO
     Object.assign(childEnv, { WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env })
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
       env: childEnv,
@@ -189,11 +190,12 @@ check('IMAGE_AVIF=off: no AVIF file, no <picture>, no /avif/ copy (an explicit o
   assert.ok(!f.some((x) => x.endsWith('.avif') || x.includes('/avif/')))
   assert.ok(!/<picture>/.test(readFileSync(join(avOff.assets, 'glow-serum/index.html'), 'utf8')))
 })
-check('IMAGE_AVIF unset: the build behaves as ab (temporary test default): control page WebP, noindex AVIF copy', () => {
-  assert.ok(files.includes('glow-serum/avif/index.html'))
+check('IMAGE_AVIF unset: the build behaves as ab (temporary test default): control page WebP, AVIF twins made', () => {
+  assert.equal(JSON.parse(readFileSync(join(a.dir, 'build-meta.json'), 'utf8')).avifMode, 'ab')
+  assert.ok(files.some((f) => f.endsWith('.avif')))
   assert.ok(!/<picture>/.test(glow))
 })
-const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab' })
+const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab', IMAGE_AVIF_HERO: 'on' })
 check('IMAGE_AVIF=ab: control page unchanged; /avif/ copy is noindex, uses <picture>, and every AVIF it names ships as a real, smaller file', () => {
   assert.equal(avAb.status, 0, avAb.log.slice(-600))
   const f = ls(avAb.assets)
@@ -208,7 +210,14 @@ check('IMAGE_AVIF=ab: control page unchanged; /avif/ copy is noindex, uses <pict
   assert.ok(!readFileSync(join(avAb.assets, 'sitemap.xml'), 'utf8').includes('/avif/'))
   assert.match(avAb.log, /avif: \d+ of \d+ photo\(s\) have an AVIF twin/)
 })
-const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on' })
+const avNoHero = await build(['--snapshots'], { IMAGE_AVIF: 'on' })
+check('IMAGE_AVIF=on without IMAGE_AVIF_HERO: the first-screen photo and its preload stay WebP', () => {
+  assert.equal(avNoHero.status, 0, avNoHero.log.slice(-600))
+  const h = readFileSync(join(avNoHero.assets, 'glow-serum/index.html'), 'utf8')
+  assert.ok(!/<link rel="preload"[^>]*avif/.test(h), 'preload is WebP')
+  assert.ok(!/<picture><source type="image\/avif" srcset=/.test(h), 'no live AVIF source on the first screen')
+})
+const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on', IMAGE_AVIF_HERO: 'on' })
 check('IMAGE_AVIF=on: the home page and the product page use AVIF; no /avif/ copy; the WebP files are still shipped (fallback)', () => {
   assert.equal(avOn.status, 0, avOn.log.slice(-600))
   for (const p of ['index.html', 'glow-serum/index.html']) assert.match(readFileSync(join(avOn.assets, p), 'utf8'), /<picture><source type="image\/avif"/, p)

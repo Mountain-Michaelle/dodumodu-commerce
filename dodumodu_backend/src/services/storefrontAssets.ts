@@ -67,6 +67,7 @@ export type AssetInput = {
   jsPath: string;                     // "/site.<hash>.min.js"
   inlineMode?: InlineMode;            // see InlineMode; default off
   avifMode?: AvifMode;                // off: WebP only. ab: plus an AVIF copy at /<slug>/avif/. on: every page uses AVIF. default off
+  avifHero?: boolean;                 // true: the first-screen photo is AVIF too (default false: it stays WebP, decoded instantly)
   avifFiles?: Set<string>;            // the AVIF twins that ship, as "/media/<key>.avif" (a page only ever names these)
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
@@ -108,7 +109,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   for (const page of input.pages) {
     const finalized = finalizePage(page.html, page.botCheckEnabled, input.runtime);
     const has = (path: string) => input.avifFiles?.has(path) ?? false;
-    const twinned = avifMode === "off" ? null : avifPage(finalized, has);
+    const twinned = avifMode === "off" ? null : avifPage(finalized, has, { hero: input.avifHero === true });
     if (twinned) assertAvifShips(twinned.urls, has, `page ${page.slug}`);
     const useAvif = avifMode === "on" && twinned !== null && twinned.images > 0;
     const base = useAvif ? twinned!.html : finalized;
