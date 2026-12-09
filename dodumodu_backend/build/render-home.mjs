@@ -50,9 +50,18 @@ function headExtras(model, ctx, siteUrl) {
 const FORBIDDEN_ELEMENTS = /^(form|input|select|textarea|iframe|object|embed|dialog)$/i
 const FORBIDDEN_ID_OR_CLASS = /order|checkout|turnstile|cf-|cart|package-|quantity|payment/i
 function assertStructure(html) {
+  let searchFields = 0
   for (const tag of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
     const [, name, attrs] = tag
-    if (FORBIDDEN_ELEMENTS.test(name)) throw new Error(`home page must not contain <${name}>`)
+    if (FORBIDDEN_ELEMENTS.test(name)) {
+      const isProductSearch = name.toLowerCase() === 'input'
+        && /\btype="search"/i.test(attrs)
+        && /\bid="home-product-search"/i.test(attrs)
+        && /\bdata-home-search\b/i.test(attrs)
+      if (!isProductSearch) throw new Error(`home page must not contain <${name}>`)
+      searchFields += 1
+      if (searchFields > 1) throw new Error('home page may contain only one product search field')
+    }
     // Attributes are tokenised (name, then its quoted value as one unit), so words INSIDE a value ("... onerror=...") are never
     // mistaken for an attribute name.
     for (const a of attrs.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s>]+))?/g)) {

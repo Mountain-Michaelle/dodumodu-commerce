@@ -1,30 +1,100 @@
-// Homepage (/) behaviour. The page is complete without it; this adds two small things and nothing else:
-//   1. the header gets a shadow once the page has scrolled
-//   2. the review strip gets previous / next buttons (it always scrolls and snaps by touch and keyboard on its own)
-// No network, no storage, no framework, no checkout code. The only state is two attributes in the DOM.
+// Homepage behaviour: header, client-side product search and review controls.
 (function () {
   var header = document.querySelector("[data-home-header]");
+  var hero = document.querySelector("[data-home-hero]");
+  var menu = document.querySelector(".hd-menu");
+  var search = document.querySelector("[data-home-search]");
+  var searchButton = document.querySelector("[data-home-search-submit]");
+  var searchStatus = document.querySelector("[data-home-search-status]");
+  var productList = document.querySelector("[data-home-products]");
+  var productSection = document.getElementById("products");
   var track = document.querySelector("[data-reviews-track]");
   var queued = false;
-  var scrolled = false;
 
   function paintHeader() {
-    var past = (window.pageYOffset || document.documentElement.scrollTop || 0) > 8;
-    if (header && past !== scrolled) {
-      scrolled = past;
-      header.setAttribute("data-scrolled", past ? "true" : "false");
+    if (header && productSection) {
+      var threshold = Math.min(320, window.innerHeight * 0.8);
+      var pinned = productSection.getBoundingClientRect().top <= threshold;
+      if (pinned && header.getAttribute("data-sticky") !== "true") header.setAttribute("data-sticky", "true");
+      else if (!pinned && header.getAttribute("data-sticky") === "true") header.removeAttribute("data-sticky");
     }
   }
+
+  if (hero) hero.addEventListener("transitionend", paintHeader);
+
+  if (header && menu) {
+    menu.hidden = false;
+    header.setAttribute("data-menu-ready", "true");
+    menu.addEventListener("click", function () {
+      var open = menu.getAttribute("aria-expanded") !== "true";
+      menu.setAttribute("aria-expanded", open ? "true" : "false");
+      menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+      header.setAttribute("data-menu-open", open ? "true" : "false");
+    });
+    window.addEventListener("resize", function () {
+      if (window.innerWidth >= 768) {
+        menu.setAttribute("aria-expanded", "false");
+        menu.setAttribute("aria-label", "Open navigation");
+        header.removeAttribute("data-menu-open");
+      }
+    });
+  }
+
+  var searchTimer = 0;
+  function filterProducts(reveal) {
+    if (!search || !productList) return;
+    var query = search.value.trim().toLocaleLowerCase();
+    var products = productList.querySelectorAll("[data-home-product]");
+    var matches = 0;
+    for (var i = 0; i < products.length; i += 1) {
+      var visible = !query || products[i].textContent.toLocaleLowerCase().indexOf(query) !== -1;
+      products[i].hidden = !visible;
+      if (visible) matches += 1;
+    }
+    if (searchStatus) {
+      searchStatus.textContent = query
+        ? matches
+          ? matches + (matches === 1 ? " product found" : " products found")
+          : "No products found. Try again."
+        : "";
+    }
+    if (hero) {
+      if (query) {
+        hero.setAttribute("aria-hidden", "true");
+        hero.setAttribute("inert", "");
+      } else {
+        hero.removeAttribute("aria-hidden");
+        hero.removeAttribute("inert");
+      }
+      paintHeader();
+    }
+    if (query && reveal && productSection) productSection.scrollIntoView();
+  }
+
+  function scheduleSearch() {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(function () { filterProducts(true); }, 180);
+  }
+
+  function runSearch() {
+    window.clearTimeout(searchTimer);
+    filterProducts(false);
+    if (productSection) productSection.scrollIntoView();
+  }
+
+  if (search) search.addEventListener("input", scheduleSearch);
+  if (search) search.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") runSearch();
+  });
+  if (searchButton) searchButton.addEventListener("click", runSearch);
 
   var prev = document.querySelector("[data-reviews-prev]");
   var next = document.querySelector("[data-reviews-next]");
 
   function paintArrows() {
     if (!track || !prev || !next) return;
-    // Nothing to scroll (every review fits): no arrows at all, rather than two faded ones.
     var overflow = track.scrollWidth > track.clientWidth + 2;
     prev.hidden = next.hidden = !overflow;
-    // At the start the strip rests at 0, or at its side padding on a browser that predates scroll-padding.
     var pad = parseFloat(window.getComputedStyle(track).paddingLeft) || 0;
     prev.disabled = track.scrollLeft <= pad + 2;
     next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
@@ -44,10 +114,7 @@
   paintHeader();
 
   if (track && prev && next) {
-    // The buttons exist in the HTML as hidden: without this script the strip is simply a scrollable list. paintArrows() reveals them
-    // only when there is something to scroll.
     var step = function (direction) {
-      // About one screenful of cards: the browser snaps to the nearest card afterwards.
       track.scrollLeft += direction * Math.max(track.clientWidth * 0.85, 240);
     };
     prev.addEventListener("click", function () { step(-1); });

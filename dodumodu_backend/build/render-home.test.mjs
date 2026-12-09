@@ -45,6 +45,7 @@ test('populated catalogue: real names, real prices, links to /slug/, flagship fi
   assert.match(html, /₦15,000/)
   assert.match(html, /₦12,000/)
   assert.match(html, /<a class="btn btn-primary" href="\/glow-serum\/">Shop Glow Serum<\/a>/)
+  assert.match(html, /<section class="hero" data-home-hero aria-labelledby="hero-h">/)
   assert.match(html, /Pay on delivery is available in selected states/)
 })
 
@@ -69,7 +70,7 @@ test('package prices use the real per-package arithmetic and discounts, and only
   assert.deepEqual({ pct: model.offer.pct, amount: model.offer.amount, subtotal: model.offer.subtotal }, { pct: '27.5', amount: 1957500, subtotal: 2700000 })
   assert.match(html, /Glow Serum: 2 bottles<\/h2><p>Save 27\.5%\. ₦19,575 instead of ₦27,000\./)
   // the toner has no discount: no badge, and it is not the offer
-  assert.doesNotMatch(html.match(/<li><a class="card" href="\/toner\/">.*?<\/a><\/li>/)[0], /card-badge/)
+  assert.doesNotMatch(html.match(/<li data-home-product><a class="card" href="\/toner\/">.*?<\/a><\/li>/)[0], /card-badge/)
   assert.equal(model.offer.item.slug, 'glow-serum')
 })
 
@@ -77,6 +78,21 @@ test('no discount anywhere means no offer section and no Offers link', () => {
   const { html, model } = render([row('glow-serum', 'Glow Serum', { packages: [pkg('one', '1 bottle', 1, 1500000)] })])
   assert.equal(model.offer, null)
   assert.doesNotMatch(html, /id="offers"|>Offers</)
+})
+
+test('responsive header uses reusable inline icons and a labelled mobile navigation control', () => {
+  const { html } = render([row('glow-serum', 'Glow Serum')])
+  assert.match(html, /<div class="hd-search" role="search">/)
+  assert.match(html, /type="search" placeholder="What are you looking for\?" autocomplete="off" data-home-search/)
+  assert.match(html, /data-home-search-status role="status" aria-live="polite"/)
+  assert.match(html, /data-home-products/)
+  assert.match(html, /<button class="hd-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="home-navigation" hidden>/)
+  assert.match(html, /<nav class="nav" id="home-navigation" aria-label="Main">/)
+  assert.match(html, /<symbol id="home-icon-search"/)
+  assert.match(html, /<symbol id="home-icon-menu"/)
+  assert.match(html, /<div class="hd-slot"><header class="hd" data-home-header>/)
+  assert.match(html, /<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-search"\/><\/svg>/)
+  assert.ok(html.match(/<symbol id="home-icon-search"[\s\S]*?<\/svg>/)[0].length < 1024, 'header icon sprite stays lightweight')
 })
 
 test('ratings: the seeded column defaults are never shown, real ones are, thousands separators are read correctly', () => {
@@ -167,9 +183,10 @@ test('same-origin /media delivery in transform mode serves the single original: 
 
 test('no checkout, no order API, no bot check, no cart, no forms, no inline scripts or styles', () => {
   const { html } = render([row('glow-serum', 'Glow Serum', { packages: [pkg('one', '1 bottle', 1, 1500000)], testimonials: [{ r2Key: null, title: 'A', description: 'B', kind: 'review' }] })])
-  for (const re of [/<form\b/i, /<input\b/i, /<select\b/i, /<textarea\b/i, /<iframe\b/i, /create-order|API_BASE|page-data/, /turnstile|challenges\.cloudflare/i, /\sstyle=/i, /\son[a-z]+=/i]) {
+  for (const re of [/<form\b/i, /<input\b(?![^>]*type="search")/i, /<select\b/i, /<textarea\b/i, /<iframe\b/i, /create-order|API_BASE|page-data/, /turnstile|challenges\.cloudflare/i, /\sstyle=/i, /\son[a-z]+=/i]) {
     assert.doesNotMatch(html.replace(SPRITE, ''), re, String(re))
   }
+  assert.equal((html.match(/<input\b[^>]*type="search"/gi) ?? []).length, 1, 'only the homepage product search field is present')
   const scripts = html.match(/<script\b[^>]*>/g)
   assert.equal(scripts.filter((s) => / src=/.test(s)).length, 1)
   assert.match(scripts.find((s) => / src=/.test(s)), /src="\/home\.bbbbbbbb\.min\.js"/)
