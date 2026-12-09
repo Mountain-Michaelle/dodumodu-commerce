@@ -57,6 +57,8 @@ function build(extraArgs = [], env = {}) {
     const childEnv = { ...process.env }
     delete childEnv.INLINE_JS
     delete childEnv.IMAGE_AVIF
+    delete childEnv.IMAGE_AVIF_HERO
+    delete childEnv.HTML_TRIM
     Object.assign(childEnv, { WORKER_URL, DEPLOY_TRIGGER_SECRET: SECRET, SITE_URL: 'https://shop.example.com', TURNSTILE_SITE_KEY: '', BUILD_ID: 'build_check_0001', OUT: join(dir, 'site.ts'), ASSETS_OUT: join(dir, 'assets'), ...env })
     const child = spawn(process.execPath, ['--import', 'tsx', join(here, 'build-site.mjs'), ...extraArgs], {
       env: childEnv,
@@ -189,11 +191,12 @@ check('IMAGE_AVIF=off: no AVIF file, no <picture>, no /avif/ copy (an explicit o
   assert.ok(!f.some((x) => x.endsWith('.avif') || x.includes('/avif/')))
   assert.ok(!/<picture>/.test(readFileSync(join(avOff.assets, 'glow-serum/index.html'), 'utf8')))
 })
-check('IMAGE_AVIF unset: the build behaves as ab (temporary test default): control page WebP, noindex AVIF copy', () => {
-  assert.ok(files.includes('glow-serum/avif/index.html'))
+check('IMAGE_AVIF unset: the build behaves as ab (temporary test default): control page WebP, AVIF twins made', () => {
+  assert.equal(JSON.parse(readFileSync(join(a.dir, 'build-meta.json'), 'utf8')).avifMode, 'ab')
+  assert.ok(files.some((f) => f.endsWith('.avif')))
   assert.ok(!/<picture>/.test(glow))
 })
-const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab' })
+const avAb = await build(['--snapshots'], { IMAGE_AVIF: 'ab', IMAGE_AVIF_HERO: 'on' })
 check('IMAGE_AVIF=ab: control page unchanged; /avif/ copy is noindex, uses <picture>, and every AVIF it names ships as a real, smaller file', () => {
   assert.equal(avAb.status, 0, avAb.log.slice(-600))
   const f = ls(avAb.assets)
@@ -208,7 +211,14 @@ check('IMAGE_AVIF=ab: control page unchanged; /avif/ copy is noindex, uses <pict
   assert.ok(!readFileSync(join(avAb.assets, 'sitemap.xml'), 'utf8').includes('/avif/'))
   assert.match(avAb.log, /avif: \d+ of \d+ photo\(s\) have an AVIF twin/)
 })
-const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on' })
+const avNoHero = await build(['--snapshots'], { IMAGE_AVIF: 'on' })
+check('IMAGE_AVIF=on without IMAGE_AVIF_HERO: the first-screen photo and its preload stay WebP', () => {
+  assert.equal(avNoHero.status, 0, avNoHero.log.slice(-600))
+  const h = readFileSync(join(avNoHero.assets, 'glow-serum/index.html'), 'utf8')
+  assert.ok(!/<link rel="preload"[^>]*avif/.test(h), 'preload is WebP')
+  assert.ok(!/<picture><source type="image\/avif" srcset=/.test(h), 'no live AVIF source on the first screen')
+})
+const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on', IMAGE_AVIF_HERO: 'on' })
 check('IMAGE_AVIF=on: the home page and the product page use AVIF; no /avif/ copy; the WebP files are still shipped (fallback)', () => {
   assert.equal(avOn.status, 0, avOn.log.slice(-600))
   for (const p of ['index.html', 'glow-serum/index.html']) assert.match(readFileSync(join(avOn.assets, p), 'utf8'), /<picture><source type="image\/avif"/, p)
@@ -219,6 +229,42 @@ check('IMAGE_AVIF=on: the home page and the product page use AVIF; no /avif/ cop
 })
 const avBad = await build(['--snapshots'], { IMAGE_AVIF: 'yes' })
 check('IMAGE_AVIF with a value that is not off/ab/on fails the build instead of guessing', () => { assert.notEqual(avBad.status, 0); assert.match(avBad.log, /IMAGE_AVIF must be off, ab or on/) })
+
+// 2d) HTML_TRIM: off changes nothing; ab adds a trimmed noindex copy at /<slug>/lean/; on trims every page. The trim only removes comments,
+// unused icons and the data-URI favicon (moved to one hashed file), and a failed safety check ships the page untouched.
+const trOff = await build(['--snapshots'], { HTML_TRIM: 'off', IMAGE_AVIF: 'off' })
+const trAb = await build(['--snapshots'], { HTML_TRIM: 'ab', IMAGE_AVIF: 'off' })
+const trOn = await build(['--snapshots'], { HTML_TRIM: 'on', IMAGE_AVIF: 'off' })
+const trUnset = await build(['--snapshots'], { IMAGE_AVIF: 'off' })
+const rd = (b, f) => readFileSync(join(b.assets, f), 'utf8')
+check('HTML_TRIM=off: no /lean/ copy, no favicon file, page keeps its data favicon', () => {
+  assert.equal(trOff.status, 0, trOff.log.slice(-600))
+  assert.ok(!ls(trOff.assets).some((x) => x.includes('/lean/') || /^fav\./.test(x)))
+  assert.match(rd(trOff, 'glow-serum/index.html'), /rel="icon"[^>]*href="data:image\/svg/)
+})
+check('HTML_TRIM unset: behaves as ab (temporary test default)', () => {
+  assert.equal(JSON.parse(readFileSync(join(trUnset.dir, 'build-meta.json'), 'utf8')).trimMode, 'ab')
+})
+check('HTML_TRIM=ab: control identical to off; /lean/ is smaller, noindex, favicon is a file, every <use> still resolves', () => {
+  assert.equal(trAb.status, 0, trAb.log.slice(-600))
+  assert.equal(rd(trAb, 'glow-serum/index.html'), rd(trOff, 'glow-serum/index.html'))
+  const lean = rd(trAb, 'glow-serum/lean/index.html')
+  assert.ok(lean.length < rd(trOff, 'glow-serum/index.html').length)
+  assert.match(lean, /name="robots" content="noindex/)
+  assert.ok(!/<!--/.test(lean.replace(/<script[\s\S]*?<\/script>/g, '')))
+  const fav = lean.match(/rel="icon"[^>]*href="(\/fav\.[a-f0-9]{8}\.svg)"/)
+  assert.ok(fav, 'favicon link points at a file')
+  assert.ok(ls(trAb.assets).includes(fav[1].slice(1)))
+  assert.match(rd(trAb, '_headers'), /\/fav\.[a-f0-9]{8}\.svg\n[^\n]*\n? *Cache-Control: public, max-age=31536000, immutable/)
+  for (const m of lean.matchAll(/<use\b[^>]*href="#([^"]+)"/g)) assert.ok(lean.includes(`id="${m[1]}"`), m[1])
+})
+check('HTML_TRIM=on: the page itself is trimmed, no /lean/ copy', () => {
+  assert.ok(!ls(trOn.assets).some((x) => x.includes('/lean/')))
+  assert.ok(rd(trOn, 'glow-serum/index.html').length < rd(trOff, 'glow-serum/index.html').length)
+  assert.equal(rd(trOn, 'index.html'), rd(trOn, 'glow-serum/index.html'))
+})
+const trBad = await build(['--snapshots'], { HTML_TRIM: 'yes' })
+check('HTML_TRIM with a value that is not off/ab/on fails the build instead of guessing', () => { assert.notEqual(trBad.status, 0); assert.match(trBad.log, /HTML_TRIM must be off, ab or on/) })
 
 server.close()
 console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nall checks passed')

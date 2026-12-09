@@ -450,6 +450,7 @@ if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
 // load TypeScript. Only a real build runs through tsx.
 const { buildAssetFiles, collectMediaKeys, parseInlineMode } = await import('../src/services/storefrontAssets.ts')
 const { parseAvifMode } = await import('../src/services/avifPage.ts')
+const { parseTrimMode } = await import('../src/services/htmlTrim.ts')
 const { addAvifTwins } = await import('./avif-encode.mjs')
 const inlineMode = parseInlineMode(process.env.INLINE_JS)
 const { mediaOrigin } = await import('../src/middleware/securityHeaders.ts')
@@ -483,6 +484,11 @@ if (runtime) {
 // To revert: change 'ab' to 'off' here (one word). Setting IMAGE_AVIF=off always wins over this default.
 const AVIF_WHEN_UNSET = 'ab'
 const avifMode = parseAvifMode(process.env.IMAGE_AVIF, AVIF_WHEN_UNSET)
+// TEMPORARY test default, same idea: with HTML_TRIM unset the build behaves as 'ab' (pages untouched, plus the trimmed noindex copy at /<slug>/lean/).
+// To revert: change 'ab' to 'off' here. HTML_TRIM=off always wins. A failed safety check ships the untrimmed page whatever the mode.
+const TRIM_WHEN_UNSET = 'ab'
+const trimMode = parseTrimMode(process.env.HTML_TRIM, TRIM_WHEN_UNSET)
+let trimReport = { pages: 0, fellBack: [], savedBytes: 0 }
 let avifFiles = new Set()
 if (avifMode !== 'off' && mediaFiles.size > 0) {
   const t = await addAvifTwins(mediaFiles)
@@ -497,7 +503,10 @@ const assetFiles = await buildAssetFiles({
   jsPath,
   inlineMode,
   avifMode,
+  trimMode,
+  onTrimReport: (r) => { trimReport = r },
   avifFiles,
+  avifHero: /^(1|true|on|yes)$/i.test((process.env.IMAGE_AVIF_HERO ?? '').trim()),
   checkJs,
   checkJsPath,
   siteUrl: runtime ? siteUrl : '',
@@ -517,11 +526,12 @@ for (const [file, bytes] of mediaFiles) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, bytes)
 }
+console.log(`  html trim: mode ${trimMode}; ${trimReport.pages} page(s) trimmed, ${trimReport.savedBytes} raw byte(s) removed${trimReport.fellBack.length ? `; FELL BACK on: ${trimReport.fellBack.join(' | ')}` : ''}`)
 console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size} file(s) in ${ASSETS_OUT}${runtime ? '' : ' (no pages: the Worker serves them)'}`)
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, avifMode, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, avifMode, trimMode, trimPages: Object.keys(assetFiles).filter((f) => f.endsWith('/lean/index.html')).map((f) => f.split('/')[0]), trimFellBack: trimReport.fellBack, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'
