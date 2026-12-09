@@ -15,6 +15,7 @@ import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderA
 import { robotsTxt, sitemapXml } from "../staticAssets";
 import { htmlCsp } from "../middleware/securityHeaders";
 import { inlineAppScript } from "./inlineScriptPage";
+import { trimPage, type TrimMode } from "./htmlTrim";
 import { avifPage, markNoindex, assertAvifShips, type AvifMode } from "./avifPage";
 
 /** off: every page loads its script as a file. ab: plus an inline copy of each page at /<slug>/fast/ for split traffic. on: every page is inline. */
@@ -67,6 +68,9 @@ export type AssetInput = {
   jsPath: string;                     // "/site.<hash>.min.js"
   inlineMode?: InlineMode;            // see InlineMode; default off
   avifMode?: AvifMode;                // off: WebP only. ab: plus an AVIF copy at /<slug>/avif/. on: every page uses AVIF. default off
+  avifHero?: boolean;                 // true: the first-screen photo is AVIF too (default false: it stays WebP, decoded instantly)
+  trimMode?: TrimMode;                // off: pages untouched. ab: plus a trimmed copy at /<slug>/lean/. on: every page trimmed. default off
+  onTrimReport?: (r: { pages: number; fellBack: string[]; savedBytes: number }) => void; // for build-meta and the build log
   avifFiles?: Set<string>;            // the AVIF twins that ship, as "/media/<key>.avif" (a page only ever names these)
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
@@ -105,17 +109,32 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
 
   const mode = input.inlineMode ?? "off";
   const avifMode = input.avifMode ?? "off";
+  const trimMode = input.trimMode ?? "off";
+  const favicons: string[] = [];
+  const trimReport: { pages: number; fellBack: string[]; savedBytes: number } = { pages: 0, fellBack: [], savedBytes: 0 };
   for (const page of input.pages) {
     const finalized = finalizePage(page.html, page.botCheckEnabled, input.runtime);
     const has = (path: string) => input.avifFiles?.has(path) ?? false;
-    const twinned = avifMode === "off" ? null : avifPage(finalized, has);
+    const twinned = avifMode === "off" ? null : avifPage(finalized, has, { hero: input.avifHero === true });
     if (twinned) assertAvifShips(twinned.urls, has, `page ${page.slug}`);
     const useAvif = avifMode === "on" && twinned !== null && twinned.images > 0;
-    const base = useAvif ? twinned!.html : finalized;
+    const picked = useAvif ? twinned!.html : finalized;
+    // Trimming is checked against the page it started from; if a check fails the page ships exactly as it was (the automatic fallback).
+    const trim = trimMode === "off" ? null : trimPage(picked, { extraText: input.js, faviconPath: (h) => `/fav.${h}.svg` });
+    if (trim?.fellBack) trimReport.fellBack.push(`${page.slug}: ${trim.fellBack}`);
+    const trimmed = trim && !trim.fellBack && trim.savedBytes > 0 ? trim : null;
+    if (trimmed) { trimReport.pages += 1; trimReport.savedBytes += trimmed.savedBytes; Object.assign(files, trimmed.files); favicons.push(...Object.keys(trimmed.files)); }
+    const base = trimMode === "on" && trimmed ? trimmed.html : picked;
     // Inlining happens AFTER finalizing: the policy and the page are final, so the hash written is the hash of what ships.
     files[`${page.slug}/index.html`] = mode === "on" ? await inlineAppScript(base, { jsPath: input.jsPath, js: input.js }) : base;
     if (mode === "ab") files[`${page.slug}/fast/index.html`] = await inlineAppScript(base, { jsPath: input.jsPath, js: input.js, variant: true });
     // The AVIF copy follows the control's script setting (inline or file), so the two differ in the photos only.
+    // The trimmed copy: the control's photos and script setting, differing only by what trimming removed.
+    if (trimMode === "ab" && trimmed) {
+      files[`${page.slug}/lean/index.html`] = mode === "on"
+        ? await inlineAppScript(trimmed.html, { jsPath: input.jsPath, js: input.js, variant: true })
+        : markNoindex(trimmed.html);
+    }
     if (avifMode === "ab" && twinned && twinned.images > 0) {
       files[`${page.slug}/avif/index.html`] = mode === "on"
         ? await inlineAppScript(twinned.html, { jsPath: input.jsPath, js: input.js, variant: true })
@@ -132,12 +151,15 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])));
   }
 
+  input.onTrimReport?.(trimReport);
   const blocks = [
     rule("/*", COMMON_HEADERS),
     rule("/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }),
     ...(mode === "ab" ? [rule("/:slug/fast/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
     ...(avifMode === "ab" ? [rule("/:slug/avif/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
     // The thank-you page has no <meta> policy of its own, so it gets the full one the Worker used to compute for it.
+    ...(trimMode === "ab" ? [rule("/:slug/lean/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
+    ...[...new Set(favicons)].map((f) => rule(`/${f}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE })),
     rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
     rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),
   ];
