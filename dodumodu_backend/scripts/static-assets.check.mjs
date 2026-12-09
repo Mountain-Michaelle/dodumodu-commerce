@@ -88,7 +88,16 @@ check("the Worker's Turnstile key and order address are baked in", () => {
   assert.match(glow, /<meta name="rt" content="\/rfdgttddj_fggfghhjh">/)
 })
 check('a product with the bot check off has no key', () => assert.match(cream, /id="cf-turnstile" data-sitekey=""/))
-check('the home page is the flagship', () => assert.equal(readFileSync(join(a.assets, 'index.html'), 'utf8'), glow))
+check('"/" is the new homepage (the Worker home page), not the flagship product page; it has its own policy header and its hashed script', () => {
+  const idx = readFileSync(join(a.assets, 'index.html'), 'utf8')
+  assert.notEqual(idx, glow)
+  const meta = JSON.parse(readFileSync(join(a.dir, 'build-meta.json'), 'utf8'))
+  const js = idx.match(/<script[^>]*src="(\/[^"]+\.js)"/)?.[1]
+  assert.ok(js && ls(a.assets).includes(js.slice(1)), 'the home script ships: ' + js)
+  assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\n\/\n {2}Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'sha256-/)
+  assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), new RegExp(js.replace(/[.]/g, '\\.') + '\\n {2}Content-Security-Policy: default-src \'none\''))
+  assert.ok(meta.staticPages)
+})
 check('nothing links away: pages carry their own CSP meta and the markers the verifier reads', () => {
   assert.match(glow, /http-equiv="Content-Security-Policy"/)
   assert.match(glow, /name="storefront-publish-id" content="pub_0123456789abcdef0123"/)
@@ -141,9 +150,9 @@ check('INLINE_JS=ab: main pages unchanged, /fast/ copies inline, noindex, every 
 })
 if (process.env.KEEP_ASSETS) cpSync(ab.assets, process.env.KEEP_ASSETS, { recursive: true }) // for scripts/perf-variants.mjs --dir
 const on = await build(['--snapshots'], { INLINE_JS: 'on' })
-check('INLINE_JS=on: every page and the home page are inline and covered by their policy; no /fast/ copy', () => {
+check('INLINE_JS=on: every product page is inline and covered by their policy; no /fast/ copy', () => {
   assert.equal(on.status, 0, on.log.slice(-600))
-  for (const p of ['index.html', 'glow-serum/index.html', 'night-cream/index.html']) {
+  for (const p of ['glow-serum/index.html', 'night-cream/index.html']) {
     const h = readFileSync(join(on.assets, p), 'utf8')
     assert.ok(!/<script[^>]*src="\/?site\./.test(h) && /<html data-pv="i"/.test(h), p)
     assert.deepEqual(policyOk(h), [], p)
@@ -219,9 +228,9 @@ check('IMAGE_AVIF=on without IMAGE_AVIF_HERO: the first-screen photo and its pre
   assert.ok(!/<picture><source type="image\/avif" srcset=/.test(h), 'no live AVIF source on the first screen')
 })
 const avOn = await build(['--snapshots'], { IMAGE_AVIF: 'on', IMAGE_AVIF_HERO: 'on' })
-check('IMAGE_AVIF=on: the home page and the product page use AVIF; no /avif/ copy; the WebP files are still shipped (fallback)', () => {
+check('IMAGE_AVIF=on: the product page uses AVIF; no /avif/ copy; the WebP files are still shipped (fallback)', () => {
   assert.equal(avOn.status, 0, avOn.log.slice(-600))
-  for (const p of ['index.html', 'glow-serum/index.html']) assert.match(readFileSync(join(avOn.assets, p), 'utf8'), /<picture><source type="image\/avif"/, p)
+  for (const p of ['glow-serum/index.html']) assert.match(readFileSync(join(avOn.assets, p), 'utf8'), /<picture><source type="image\/avif"/, p)
   const f = ls(avOn.assets); assert.ok(!f.some((x) => x.includes('/avif/')))
   assert.ok(f.some((x) => x.endsWith('.webp')) && f.some((x) => x.endsWith('.avif')))
   const meta = JSON.parse(readFileSync(join(avOn.dir, 'build-meta.json'), 'utf8'))
@@ -261,7 +270,6 @@ check('HTML_TRIM=ab: control identical to off; /lean/ is smaller, noindex, favic
 check('HTML_TRIM=on: the page itself is trimmed, no /lean/ copy', () => {
   assert.ok(!ls(trOn.assets).some((x) => x.includes('/lean/')))
   assert.ok(rd(trOn, 'glow-serum/index.html').length < rd(trOff, 'glow-serum/index.html').length)
-  assert.equal(rd(trOn, 'index.html'), rd(trOn, 'glow-serum/index.html'))
 })
 const trBad = await build(['--snapshots'], { HTML_TRIM: 'yes' })
 check('HTML_TRIM with a value that is not off/ab/on fails the build instead of guessing', () => { assert.notEqual(trBad.status, 0); assert.match(trBad.log, /HTML_TRIM must be off, ab or on/) })

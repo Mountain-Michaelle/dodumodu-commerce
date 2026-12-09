@@ -72,6 +72,7 @@ export type AssetInput = {
   trimMode?: TrimMode;                // off: pages untouched. ab: plus a trimmed copy at /<slug>/lean/. on: every page trimmed. default off
   onTrimReport?: (r: { pages: number; fellBack: string[]; savedBytes: number }) => void; // for build-meta and the build log
   avifFiles?: Set<string>;            // the AVIF twins that ship, as "/media/<key>.avif" (a page only ever names these)
+  home?: { html: string; csp: string; js: string; jsPath: string }; // the homepage at "/": its own page, own policy (a header: the page has no <meta> one) and own hashed script. Absent = "/" is the flagship page
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
@@ -142,7 +143,11 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     }
   }
   const flagship = input.pages.find((p) => p.slug === input.flagshipSlug);
-  if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
+  // "/" is the homepage when the build made one (the flagship product keeps its own /<slug>/ page); otherwise the flagship page.
+  if (input.home) {
+    files["index.html"] = input.home.html;
+    files[input.home.jsPath.replace(/^\//, "")] = input.home.js;
+  } else if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
   files["thank-you.html"] = input.thankYouHtml;
   files[jsFile] = input.js;
   if (input.checkJs && input.checkJsPath) files[input.checkJsPath.replace(/^\//, "")] = input.checkJs;
@@ -166,7 +171,10 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   if (input.checkJs && input.checkJsPath) {
     blocks.push(rule(input.checkJsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.checkJsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
   }
-  if (flagship) blocks.splice(2, 0, rule("/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+  if (input.home) {
+    blocks.splice(2, 0, rule("/", { "Content-Security-Policy": input.home.csp, "Cache-Control": HTML_CACHE }));
+    blocks.push(rule(input.home.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.home.jsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
+  } else if (flagship) blocks.splice(2, 0, rule("/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
   if (input.siteUrl) {
     blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
     blocks.push(rule("/sitemap.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));

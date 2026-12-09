@@ -498,6 +498,7 @@ if (avifMode !== 'off' && mediaFiles.size > 0) {
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
+  home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,
   thankYouHtml: read('thank-you.html'),
   js,
   jsPath,
@@ -531,7 +532,7 @@ console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, avifMode, trimMode, trimPages: Object.keys(assetFiles).filter((f) => f.endsWith('/lean/index.html')).map((f) => f.split('/')[0]), trimFellBack: trimReport.fellBack, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, homeJsPath: runtime ? homeJsPath : null, avifMode, trimMode, trimPages: Object.keys(assetFiles).filter((f) => f.endsWith('/lean/index.html')).map((f) => f.split('/')[0]), trimFellBack: trimReport.fellBack, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'
