@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { extractPageParts, buildCsp, inlineScriptHashes, assertScriptsCovered } from "../../scripts/build-site.mjs";
 import { renderProduct } from "../../build/render-product.mjs";
 import { avifPage } from "../services/avifPage.ts";
+import { trimPage } from "../services/htmlTrim.ts";
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -76,6 +77,8 @@ const gallerySnap = { ...snapshot, images: Array.from({ length: 4 }, (_, i) => (
 const galleryOpts = { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", imageMode: "derivative", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY };
 const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true, { hero: true }).html;
 const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
+// HTML trim: the same gallery page trimmed as the build does it (comments, unused icons, favicon moved to a file); it must look and behave the same.
+const TRIMMED = trimPage(HTML_GALLERY, { faviconPath: (h) => `/fav.${h}.svg`, extraText: readFileSync(join(DIST, JS), "utf8") });
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
@@ -85,6 +88,8 @@ before(async () => {
     const u = req.url.split("?")[0];
     if (u === "/serum-two-gallery") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_GALLERY);
     else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
+    else if (u === "/serum-two-trim") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(TRIMMED.html);
+    else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
@@ -752,6 +757,33 @@ test("LCP: the first photo is fetched alone; the other photos are released once 
   assert.equal(imgs.length, 4);
   assert.ok(imgs.every((i) => !i.held && i.src), "no photo is left held");
   await ctx.close();
+});
+
+test("HTML trim: the trimmed page paints pixel-for-pixel like the original, loads its favicon file under the CSP, and has no violations", async () => {
+  assert.equal(TRIMMED.fellBack, null, String(TRIMMED.fellBack));
+  assert.ok(TRIMMED.savedBytes > 0 && Object.keys(TRIMMED.files).length === 1);
+  const shot = async (path) => {
+    const { ctx, page, log, violations } = await open({ path });
+    await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.complete && !i.hasAttribute("data-src")));
+    await page.emulateMedia({ reducedMotion: "reduce" }); // (an injected <style> would itself break the page's CSP)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const png = await page.screenshot({ fullPage: true });
+    const v = await violations();
+    await ctx.close();
+    return { png, log, v };
+  };
+  const a = await shot("/serum-two-gallery");
+  const b = await shot("/serum-two-trim");
+  assert.deepEqual(b.v, [], "no CSP violation on the trimmed page");
+  // Compared pixel by pixel; a handful of anti-aliasing/timing pixels may differ between any two loads of the SAME page, so the bar is
+  // "no more than 0.05% of pixels", which a missing icon or a shifted line would exceed many times over.
+  const sharp = (await import("sharp")).default;
+  const [ra, rb] = await Promise.all([a.png, b.png].map((p) => sharp(p).raw().toBuffer({ resolveWithObject: true })));
+  assert.deepEqual([ra.info.width, ra.info.height], [rb.info.width, rb.info.height], "same page size");
+  let diff = 0;
+  for (let i = 0; i < ra.data.length; i += ra.info.channels) if (ra.data[i] !== rb.data[i] || ra.data[i + 1] !== rb.data[i + 1] || ra.data[i + 2] !== rb.data[i + 2]) diff += 1;
+  assert.ok(diff <= (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page`);
+  assert.ok(!JSON.stringify(b.log.failed).includes("/fav."), "the favicon file did not fail: " + JSON.stringify(b.log.failed));
 });
 
 test("AVIF: an AVIF browser fetches the AVIF files only (hero first, the rest after it), every photo is decoded and shown, and none is left held", async () => {
