@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { securityHeaders, htmlCsp } from "./securityHeaders";
 import { ADMIN_CONSOLE_HTML, ADMIN_LOGIN_HTML } from "../generated/adminPages";
 import { app as composed } from "../app";
+import * as site from "../generated/site";
 
 const mini = (html?: string) => {
   const a = new Hono<{ Bindings: { ENVIRONMENT?: string } }>();
@@ -67,15 +68,29 @@ test("a page that declares its own CSP (the storefront's <meta>) keeps it: no se
   assert.equal(r.headers.get("x-content-type-options"), "nosniff", "the other protections still apply");
 });
 
-test("the real storefront pages keep their own meta CSP; the self-contained thank-you page gets the hashed header CSP", async () => {
+test("the homepage carries its own complete header CSP (the middleware leaves it alone); real product pages keep their own meta CSP", async (t) => {
   const env = { DATABASE_URL: "postgres://x", ENVIRONMENT: "production" } as never;
-  for (const path of ["/"]) {
-    const r = await composed.fetch(new Request(`https://shop.example.com${path}`), env);
-    assert.equal(r.status, 200, path);
-    assert.equal(r.headers.get("content-security-policy"), "frame-ancestors 'none'", `${path} is governed by its own meta CSP; the header only forbids framing`);
-    assert.doesNotMatch(await r.clone().text(), /frame-ancestors/, `${path}: no frame-ancestors in the meta CSP (browsers reject it there with a console error)`);
-    assert.match(await r.text(), /http-equiv="Content-Security-Policy"/, `${path} carries the meta CSP`);
-  }
+
+  // "/" is the homepage: a build-time page with a hashed inline sheet, governed by ONE complete header policy. It has no meta CSP.
+  const home = await composed.fetch(new Request("https://shop.example.com/"), env);
+  assert.equal(home.status, 200);
+  assert.equal(home.headers.get("content-security-policy"), site.HOME_CSP, "the policy built with the page is the one served");
+  assert.match(home.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.doesNotMatch(await home.text(), /http-equiv="Content-Security-Policy"/i, "the homepage has no meta CSP to conflict with the header");
+
+  // A product page is governed by its own meta CSP; the header only forbids framing. (None is baked in an application build, only in the
+  // publish build CI runs this after, so without one there is nothing to check here.)
+  const slug = Object.keys(JSON.parse(site.PRODUCTS) as Record<string, unknown>)[0];
+  if (!slug) return t.skip("no product page is baked in an application build");
+  const page = await composed.fetch(new Request(`https://shop.example.com/${slug}/`), env);
+  assert.equal(page.status, 200, slug);
+  assert.equal(page.headers.get("content-security-policy"), "frame-ancestors 'none'", `/${slug}/ is governed by its own meta CSP; the header only forbids framing`);
+  assert.doesNotMatch(await page.clone().text(), /frame-ancestors/, `/${slug}/: no frame-ancestors in the meta CSP (browsers reject it there with a console error)`);
+  assert.match(await page.text(), /http-equiv="Content-Security-Policy"/, `/${slug}/ carries the meta CSP`);
+});
+
+test("the self-contained thank-you page gets the hashed header CSP", async () => {
+  const env = { DATABASE_URL: "postgres://x", ENVIRONMENT: "production" } as never;
   const ty = await composed.fetch(new Request("https://shop.example.com/thank-you.html"), env);
   assert.match(ty.headers.get("content-security-policy") ?? "", /script-src 'self' 'sha256-/, "thank-you has no CSP of its own, so it gets the hashed one");
 });

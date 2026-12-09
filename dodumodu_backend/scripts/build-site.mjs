@@ -13,6 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
 import { renderProduct, productTemplate } from '../build/render-product.mjs'
+import { renderHome } from '../build/render-home.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -355,6 +356,26 @@ if (!flagshipHtml) {
 }
 
 // ---------------------------------------------------------------------------
+// 3b) The homepage (/): its own page, its own inline sheet, its own hashed script.
+//     Built from the same published snapshots as the product pages, and only from products that were actually baked above,
+//     so it never links to a page that does not exist. Nothing here touches PRODUCTS, the product CSS/JS or the checkout.
+//     INDEX_HTML (the flagship copy) is still written below for anything that reads it; "/" no longer serves it.
+// ---------------------------------------------------------------------------
+const homeFrame = read('home/frame.html')
+const homeCssFile = homeFrame.match(LINK)?.[1]
+const homeJsPath = homeFrame.match(SCRIPT)?.[1]
+if (!homeCssFile || !homeJsPath) throw new Error('home/frame.html must link its own stylesheet and script (run the site build first)')
+const home = renderHome(homeFrame, products.filter((p) => PRODUCTS[p.slug]), {
+  css: read(homeCssFile),
+  sprite: parts.sprite,
+  deliveryBase: parts.imageDeliveryBase,
+  imageMode: parts.imageMode,
+  siteUrl,
+  flagshipSlug,
+})
+const homeJs = read(homeJsPath)
+
+// ---------------------------------------------------------------------------
 // 4) Write src/generated/site.ts
 // ---------------------------------------------------------------------------
 mkdirSync(dirname(OUT), { recursive: true })
@@ -363,6 +384,12 @@ const out =
   lit('BUILD_ID', BUILD_ID) +
   lit('INDEX_HTML', flagshipHtml) +
   lit('INDEX_ETAG', etag(flagshipHtml)) +
+  lit('HOME_HTML', home.html) +
+  lit('HOME_ETAG', etag(home.html)) +
+  lit('HOME_CSP', home.csp) +
+  lit('HOME_JS_PATH', homeJsPath) +
+  lit('HOME_JS', homeJs) +
+  lit('HOME_JS_ETAG', etag(homeJs)) +
   lit('PRODUCTS', JSON.stringify(PRODUCTS)) +
   lit('THANK_YOU_HTML', read('thank-you.html')) +
   // Everything the Worker needs to render a stored snapshot at request time, with THIS build's hashed JS/CSS and CSP.
@@ -392,6 +419,7 @@ console.log(
     `  BUILD_ID ${BUILD_ID}\n` +
     `  products rendered: ${Object.keys(PRODUCTS).length} (${Object.keys(PRODUCTS).join(', ')})\n` +
     `  index.html ${kb(flagshipHtml)}  ${jsPath} ${kb(js)}\n` +
+    `  home (/) ${kb(home.html)} with ${home.model.items.length} products, ${home.model.reviews.length} reviews, offer: ${home.model.offer ? 'yes' : 'no'}  ${homeJsPath} ${kb(homeJs)}\n` +
     `  CSP hashes: ${scriptHashes.length} script, ${styleHashes.length} style | img origins: ${[...imgOrigins].join(', ') || 'self'}${parts.turnstileSiteKey ? ' | turnstile allowed' : ''}`
   )
 }

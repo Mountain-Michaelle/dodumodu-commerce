@@ -30,3 +30,7 @@ export const SITE_STYLES = [
 // brand-motion.css is shared: the logo keyframes must reach the admin
 // (splash + top-bar activity light) as well as the site pages.
 export const ADMIN_STYLES = ["admin.css", "brand-motion.css"];
+
+// The homepage (/) is an independent page with its own sheet. It shares only the brand tokens: no product, checkout, pricing or
+// carousel CSS reaches it, and none of its CSS is ever added to SITE_STYLES (the product pages' bundle).
+export const HOME_STYLES = ["tokens.css", "home.css"];

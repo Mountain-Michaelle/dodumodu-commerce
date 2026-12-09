@@ -7,7 +7,7 @@ import { isSchemaBehind } from "./shared/schemaDrift";
 import { Hono, type Context, type Next } from "hono";
 import { cors } from "hono/cors";
 import { isOriginAllowed } from "./originAllowed";
-import { resolveOrderApi, injectOrderApi, isOrderPath } from "./config/orderApi";
+import { resolveOrderApi, isOrderPath } from "./config/orderApi";
 import type { Env } from "./env";
 import { apiRateLimit, adminRateLimit, adminWriteRateLimit } from "./middleware/rateLimit";
 import { catalogRoute } from "./routes/catalog";
@@ -17,7 +17,6 @@ import { adminRoute } from "./routes/admin";
 import { ciRoute } from "./routes/ci";
 import { productPageHandler } from "./routes/productPage";
 import { livePage, liveSlugs } from "./services/livePage";
-import { injectTurnstile, stripTurnstile } from "./services/turnstileInjection";
 import { PUBLIC_ORIGIN_HEADER } from "./auth/public-origin";
 import { authRoute as adminAuthRoute, adminRoute as adminAuthAdminRoute } from "./auth/routes";
 import { adminBasePath, isLegacyAdminPath, rewriteAdminHtml } from "./config/adminBase";
@@ -32,6 +31,7 @@ import { visitorAnalyticsRoute } from "./routes/visitorAnalytics";
 import { visitorRetentionRoute } from "./routes/visitorRetention";
 import * as site from "./generated/site";
 import { robotsTxt, sitemapXml } from "./staticAssets";
+import { homeAssetHandler, homeHandler } from "./routes/home";
 import { HTTPException } from "hono/http-exception";
 import { logError, logWarn } from "./shared/logger";
 import { reportConfigOnce } from "./config/configCheck";
@@ -246,14 +246,11 @@ async function adminNamespaceDispatcher(c: Context<{ Bindings: Env }>, next: Nex
 // CSP) and the content-hashed JS (immutable cache). Registered last so every
 // API and admin route above wins its own path first; anything else falls
 // through to mountStatic (local dev) or 404 (Worker).
-// The flagship product is the home page. When this build baked no products (an application-only rebuild) it is
-// rendered from its verified snapshot, exactly like its /glow-serum/ page.
-app.get("/", async (c) => {
-  const flagship = await livePage(c.env, "glow-serum").catch(() => null);
-  const page = flagship?.html ?? site.INDEX_HTML;
-  const on = flagship ? flagship.botCheckEnabled : true; // the flagship's own baked switch; the empty-catalog page keeps the check on
-  return c.html(injectOrderApi(on ? injectTurnstile(page, c.env.TURNSTILE_SITE_KEY).html : stripTurnstile(page).html, resolveOrderApi(c.env)));
-});
+// The homepage: its own pre-rendered page (a catalogue of the published products), not a copy of any product page. It is a
+// build-time string with its own CSP, so there is no snapshot read, no order API and no Turnstile here. The old behaviour (the
+// flagship's page served at "/") is gone; /glow-serum/ and every other /:slug/ page is untouched and served below.
+app.get("/", homeHandler({ html: site.HOME_HTML, etag: site.HOME_ETAG, csp: site.HOME_CSP }));
+app.get(site.HOME_JS_PATH, homeAssetHandler({ body: site.HOME_JS, etag: site.HOME_JS_ETAG }));
 
 // Root-level product pages: /:slug serves the prerendered snapshot captured at
 // build time. No database read happens here — every page is pre-rendered into
