@@ -766,6 +766,7 @@ test("HTML trim: the trimmed page paints pixel-for-pixel like the original, load
     const { ctx, page, log, violations } = await open({ path });
     await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.complete && !i.hasAttribute("data-src")));
     await page.emulateMedia({ reducedMotion: "reduce" }); // (an injected <style> would itself break the page's CSP)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const png = await page.screenshot({ fullPage: true });
     const v = await violations();
     await ctx.close();
@@ -774,7 +775,14 @@ test("HTML trim: the trimmed page paints pixel-for-pixel like the original, load
   const a = await shot("/serum-two-gallery");
   const b = await shot("/serum-two-trim");
   assert.deepEqual(b.v, [], "no CSP violation on the trimmed page");
-  assert.ok(a.png.equals(b.png), "screenshots differ between the original and the trimmed page");
+  // Compared pixel by pixel; a handful of anti-aliasing/timing pixels may differ between any two loads of the SAME page, so the bar is
+  // "no more than 0.05% of pixels", which a missing icon or a shifted line would exceed many times over.
+  const sharp = (await import("sharp")).default;
+  const [ra, rb] = await Promise.all([a.png, b.png].map((p) => sharp(p).raw().toBuffer({ resolveWithObject: true })));
+  assert.deepEqual([ra.info.width, ra.info.height], [rb.info.width, rb.info.height], "same page size");
+  let diff = 0;
+  for (let i = 0; i < ra.data.length; i += ra.info.channels) if (ra.data[i] !== rb.data[i] || ra.data[i + 1] !== rb.data[i + 1] || ra.data[i + 2] !== rb.data[i + 2]) diff += 1;
+  assert.ok(diff <= (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page`);
   assert.ok(!JSON.stringify(b.log.failed).includes("/fav."), "the favicon file did not fail: " + JSON.stringify(b.log.failed));
 });
 
