@@ -122,6 +122,23 @@ async function problems() {
             found.push(...await avifProblems(SITE_URL, `/${slug}/avif/`, vh, { expectAvif: true, variant: true }))
           }
         }
+        // The favicon file any trimmed page names must really be served as an SVG; and the trimmed copy must be from this build.
+        const favs = [...new Set([html, ...[]].flatMap((h) => [...h.matchAll(/rel="icon"[^>]*href="(\/fav\.[a-f0-9]{8}\.svg)"/g)].map((m) => m[1])))]
+        if ((meta.trimPages ?? []).includes(slug) && meta.trimMode === 'ab') {
+          const v = await fetch(`${SITE_URL}/${slug}/lean/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
+          if (!v.ok) found.push(`/${slug}/lean/ answered HTTP ${v.status}`)
+          else {
+            const vh = await v.text()
+            if (readMarker(vh, 'storefront-build-id') !== buildId) found.push(`/${slug}/lean/ is not from build ${buildId}`)
+            if (!/name="robots" content="noindex/.test(vh)) found.push(`/${slug}/lean/ is not noindex`)
+            favs.push(...[...vh.matchAll(/rel="icon"[^>]*href="(\/fav\.[a-f0-9]{8}\.svg)"/g)].map((m) => m[1]))
+          }
+        }
+        for (const f of new Set(favs)) {
+          const r = await fetch(`${SITE_URL}${f}`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier' } })
+          const body = r.ok ? await r.text() : ''
+          if (!r.ok || !/^\s*<svg/.test(body) || !/image\/svg\+xml/.test(r.headers.get('content-type') ?? '')) found.push(`favicon ${f} is not served as an SVG (HTTP ${r.status})`)
+        }
         if (meta.inlineMode === 'ab') {
           const v = await fetch(`${SITE_URL}/${slug}/fast/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
           if (!v.ok) found.push(`/${slug}/fast/ answered HTTP ${v.status}`)

@@ -56,6 +56,7 @@ env:
   TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
   INLINE_JS: ${{ vars.INLINE_JS }}
   IMAGE_AVIF_HERO: ${{ vars.IMAGE_AVIF_HERO }}   # on = the first-screen photo is AVIF too (default: it stays WebP)
+  HTML_TRIM: ${{ vars.HTML_TRIM }}   # off | ab (trimmed copy at /<slug>/lean/) | on (every page); unset = ab for now; see docs/storefront-performance.md
   IMAGE_AVIF: ${{ vars.IMAGE_AVIF }}   # off (default) | ab (AVIF copy at /<slug>/avif/) | on (every page); see docs/storefront-performance.md
 
 jobs:
