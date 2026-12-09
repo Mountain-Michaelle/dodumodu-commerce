@@ -1,0 +1,76 @@
+// The homepage (/) ships its own sheet and script, isolated from the product pages and the checkout. This test pins that:
+//   - the manifests keep it out of the product and admin bundles (and the product bundle out of it)
+//   - its CSS and JS use nothing the product pages' older-device floor forbids, and the JS makes no request and keeps no state
+//   - the built files are content-hashed, separate from site.*, and within budget
+//   - the product bundle contains no homepage code (and the existing size-budget test pins that its hashes did not move)
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { transformSync } from "esbuild";
+import { ADMIN_STYLES, HOME_STYLES, SITE_STYLES } from "../build/styles.manifest.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "dist");
+const read = (p) => readFileSync(join(root, p), "utf8");
+const gz = (s) => gzipSync(Buffer.from(s), { level: 9 }).length;
+let checks = 0;
+const ok = (cond, msg) => { assert.ok(cond, msg); checks += 1; console.log(`PASS  ${msg}`); };
+
+// ---- manifests -----------------------------------------------------------------------------------------------------------
+ok(JSON.stringify(HOME_STYLES) === JSON.stringify(["tokens.css", "home.css"]), "HOME_STYLES is exactly the shared tokens plus home.css");
+ok(!SITE_STYLES.includes("home.css") && !ADMIN_STYLES.includes("home.css"), "home.css is in neither SITE_STYLES (product pages) nor ADMIN_STYLES");
+ok(HOME_STYLES.every((f) => existsSync(join(root, "shared/styles", f))), "every HOME_STYLES file exists");
+ok(!HOME_STYLES.some((f) => SITE_STYLES.includes(f) && f !== "tokens.css"), "the homepage shares only the brand tokens with the product pages");
+
+// ---- the source CSS --------------------------------------------------------------------------------------------------------------
+const css = read("shared/styles/home.css");
+const code = css.replace(/\/\*[\s\S]*?\*\//g, ""); // comments may name what is banned
+for (const [re, why] of [
+  [/:has\(/, ":has() (Chrome 105)"], [/[^-\w]gap\s*:/, "flex/grid gap"], [/aspect-ratio/, "aspect-ratio (Chrome 88)"],
+  [/[^-\w]inset\s*:/, "inset (Chrome 87)"], [/[^-\w](min|max|clamp)\(/, "min()/max()/clamp() (Chrome 79)"],
+  [/@import/, "@import"], [/url\(/, "any url() (the page loads no CSS-referenced file)"], [/@font-face/, "@font-face (no web fonts)"],
+]) ok(!re.test(code), `home.css avoids ${why}`);
+ok(/:focus\s*\{|:focus,/.test(code) && /:focus:not\(:focus-visible\)/.test(code), "home.css keeps keyboard focus visible (:focus with a :focus-visible refinement)");
+ok(/prefers-reduced-motion/.test(code), "home.css honours prefers-reduced-motion");
+const productOnly = /\.(order|package|quantity|checkout|field|radio|cf-|carousel|gallery|stepper|review-|price-|thumbs?|sticky)[\w-]*/g;
+ok(!productOnly.test(code), `home.css names no checkout or product-page selector (${(code.match(productOnly) ?? []).join(", ") || "none"})`);
+
+// ---- the source JS --------------------------------------------------------------------------------------------------------------
+const js = read("shared/scripts/home.js");
+const jsCode = js.replace(/\/\/.*$/gm, "");
+ok(!/^\s*import\s|\bimport\(/m.test(jsCode), "home.js imports nothing (no checkout, pricing or API module)");
+for (const banned of ["fetch", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "localStorage", "sessionStorage", "indexedDB", "document.cookie", "eval", "new Function", "innerHTML", "insertAdjacentHTML", "document.write", "turnstile", "orchestrate"]) {
+  ok(!new RegExp(`\\b${banned.replace(".", "\\.")}\\b`).test(jsCode), `home.js never uses ${banned}`);
+}
+assert.doesNotThrow(() => transformSync(js, { target: "es2015" }), "home.js must be ES2015");
+ok(true, "home.js is ES2015 (the product pages' floor)");
+
+// ---- the built files ----------------------------------------------------------------------------------------------------------------
+const files = readdirSync(dist);
+const homeCss = files.find((f) => /^home\.[0-9a-f]{8}\.min\.css$/.test(f));
+const homeJs = files.find((f) => /^home\.[0-9a-f]{8}\.min\.js$/.test(f));
+ok(homeCss && homeJs, `own content-hashed files exist (${homeCss}, ${homeJs})`);
+ok(existsSync(join(dist, "home", "frame.html")) && !existsSync(join(dist, "home", "index.html")), "the frame is dist/home/frame.html (never a page-looking index.html)");
+const builtCss = readFileSync(join(dist, homeCss), "utf8");
+const builtJs = readFileSync(join(dist, homeJs), "utf8");
+const HOME_CSS_BUDGET = 3.1 * 1024; // 2.81 KB measured: tokens + the whole homepage sheet, gzipped (it is inlined into the HTML)
+const HOME_JS_BUDGET = 0.6 * 1024; // 0.42 KB measured: header shadow + review arrows
+ok(gz(builtCss) <= HOME_CSS_BUDGET, `home sheet ${(gz(builtCss) / 1024).toFixed(2)} KB gzipped <= ${(HOME_CSS_BUDGET / 1024).toFixed(1)} KB`);
+ok(gz(builtJs) <= HOME_JS_BUDGET, `home script ${(gz(builtJs) / 1024).toFixed(2)} KB gzipped <= ${(HOME_JS_BUDGET / 1024).toFixed(1)} KB`);
+
+const frame = readFileSync(join(dist, "home", "frame.html"), "utf8");
+ok(/<link rel="stylesheet" href="\/home\.[0-9a-f]{8}\.min\.css">/.test(frame) && /<script src="\/home\.[0-9a-f]{8}\.min\.js" defer><\/script>/.test(frame), "the frame links only its own hashed sheet and script");
+ok(!/<style|<form|API_BASE|IMAGE_DELIVERY_BASE|turnstile/i.test(frame), "the frame carries no inline style, form, runtime config or bot check");
+const tokens = [...frame.matchAll(/\{\{([A-Z_]+)\}\}/g)].map((m) => m[1]).sort();
+ok(JSON.stringify(tokens) === JSON.stringify(["HOME_FOOTER", "HOME_HEAD", "HOME_HEADER", "HOME_MAIN", "SPRITE"]), `the frame has exactly the five fill-in tokens (${tokens.join(", ")})`);
+
+// ---- the product bundle holds none of it ------------------------------------------------------------------------------------------
+const siteCss = readFileSync(join(dist, files.find((f) => /^site\.[0-9a-f]{8}\.min\.css$/.test(f))), "utf8");
+const siteJs = readFileSync(join(dist, files.find((f) => /^site\.[0-9a-f]{8}\.min\.js$/.test(f))), "utf8");
+for (const marker of [".hero-in", ".rv-track", ".card-badge", ".promo-copy", ".hd-in"]) ok(!siteCss.includes(marker), `the product stylesheet has no homepage rule (${marker})`);
+for (const marker of ["data-reviews-track", "data-home-header"]) ok(!siteJs.includes(marker), `the product script has no homepage code (${marker})`);
+ok(!builtCss.includes("order-form") && !builtJs.includes("create-order"), "the homepage assets contain no checkout code");
+
+console.log(`${checks} HOME ASSET CHECKS PASSED`);

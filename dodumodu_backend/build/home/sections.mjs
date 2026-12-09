@@ -1,0 +1,111 @@
+// One function per homepage module. Each takes the model (and the image delivery settings) and returns an HTML string, or '' when
+// its data is absent. Every dynamic value is escaped here; nothing is ever written with a style="" attribute, an inline handler or
+// an inline script, so the page's CSP can stay strict. No cart, no form, no order or checkout markup exists on this page.
+import { escapeHtml, escapeHtmlAttr, escapeUrl } from '../render-core.mjs'
+import { imageUrl, srcsetFor, DEFAULT_QUALITY } from '../../../dodumodu_site/shared/scripts/imageUrls.js'
+import { formatBps, formatNaira } from '../../../dodumodu_site/shared/scripts/pricing.js'
+
+const LOGO = (cls, w, h) => `<svg class="${cls}" viewBox="1 -16 2142 504" width="${w}" height="${h}" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg>`
+
+// The widths each slot really has (and, in "derivative" mode, really has as uploaded files) come from imageUrls.js, so this page
+// can never ask for a width that does not exist. Cards use the gallery slot, the lead image and the offer use the hero slot.
+const SLOT = { card: { slot: 'gallery', src: 640 }, hero: { slot: 'hero', src: 768 } }
+const SIZES = {
+  card: '(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 262px',
+  hero: '(max-width: 767px) 100vw, 480px',
+}
+
+/** The URL, srcset and sizes for a published product image. One computation feeds both the <img> and the preload hint. */
+export function imageSources(image, kind, { deliveryBase, imageMode }) {
+  if (!image) return null
+  const { slot, src: width } = SLOT[kind]
+  const opts = { key: image.key, slot, mode: imageMode, deliveryBase }
+  const src = imageUrl({ ...opts, width, quality: DEFAULT_QUALITY[slot] })
+  if (!src) return null
+  return { src, srcset: srcsetFor(opts), sizes: SIZES[kind] }
+}
+
+/** One responsive <img> for a published product image. `kind` is "card" or "hero". */
+export function productImg(image, kind, ctx, { alt = '', eager = false } = {}) {
+  const s = imageSources(image, kind, ctx)
+  if (!s) return ''
+  const dims = image.width && image.height ? ` width="${image.width}" height="${image.height}"` : ''
+  return `<img src="${escapeUrl(s.src)}"${s.srcset ? ` srcset="${escapeHtmlAttr(s.srcset)}" sizes="${s.sizes}"` : ''}${dims} alt="${escapeHtmlAttr(alt)}"${eager ? ' fetchpriority="high" decoding="async"' : ' loading="lazy" decoding="async"'}>`
+}
+
+const priceText = (price) => `${price.ranged ? 'From ' : ''}${formatNaira(price.from)}`
+
+// ---- header (logo, section links, one button) ----------------------------------------------------------------------------
+export function renderHeader(model) {
+  const links = []
+  if (model.items.length) links.push(['#products', 'Products'])
+  if (model.offer) links.push(['#offers', 'Offers'])
+  if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  const nav = links.length
+    ? `<nav class="nav" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
+    : ''
+  const cta = model.items.length ? '<a class="btn btn-primary btn-sm" href="#products">Shop now</a>' : ''
+  return `<header class="hd" data-home-header data-scrolled="false"><div class="wrap hd-in"><a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${nav}${cta}</div></header>`
+}
+
+// ---- hero ----------------------------------------------------------------------------------------------------------------
+export function renderHero(model, ctx) {
+  const f = model.featured
+  const lead = f
+    ? `Choose a product, pick the package that suits you and place your order online.${model.hasCod ? ' Pay on delivery is available in selected states.' : ''}`
+    : 'Our collection is being prepared. Please check back soon.'
+  const media = f && f.image
+    ? `<a class="hero-media" href="${escapeUrl(f.href)}">${productImg(f.image, 'hero', ctx, { alt: f.image.alt || f.name, eager: true })}<span class="chip"><span class="visually-hidden">${escapeHtml(f.name)}, </span><strong>${escapeHtml(priceText(f.price))}</strong></span></a>`
+    : ''
+  const cta = f
+    ? `<div class="hero-cta"><a class="btn btn-primary" href="${escapeUrl(f.href)}">Shop ${escapeHtml(f.name)}</a>${model.items.length > 1 ? '<a class="btn btn-ghost" href="#products">Browse all products</a>' : ''}</div>`
+    : ''
+  return `<section class="hero" aria-labelledby="hero-h"><div class="wrap"><div class="hero-in"><div class="hero-copy"><p class="eyebrow">DODUMODU Skincare</p><h1 id="hero-h">Skincare, simply delivered.</h1><p>${escapeHtml(lead)}</p>${cta}</div>${media}</div></div></section>`
+}
+
+// ---- product grid ----------------------------------------------------------------------------------------------------------
+function card(item, ctx) {
+  const img = productImg(item.image, 'card', ctx)
+  const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(item.name.charAt(0).toUpperCase())}</span>`
+  const badge = item.price.maxBps > 0 ? `<span class="card-badge">Save up to ${escapeHtml(formatBps(item.price.maxBps))}%</span>` : ''
+  const r = item.rating
+  const rating = r
+    ? `<span class="card-rate"><span class="star" aria-hidden="true">&#9733;</span> ${escapeHtml(r.value)} <span class="visually-hidden">out of 5, </span>(${escapeHtml(r.countText)}<span class="visually-hidden"> reviews</span>)</span>`
+    : ''
+  const was = item.price.deal && !item.price.ranged
+    ? `<span class="card-was"><span class="visually-hidden">was </span>${escapeHtml(formatNaira(item.price.deal.subtotal))}</span>` : ''
+  return `<li><a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a></li>`
+}
+
+export function renderProducts(model, ctx) {
+  if (!model.items.length) return ''
+  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><ul class="grid" role="list">${model.items.map((i) => card(i, ctx)).join('')}</ul></div></section>`
+}
+
+// ---- offer (a package that really carries a discount) ----------------------------------------------------------------------
+export function renderOffer(model, ctx) {
+  const o = model.offer
+  if (!o) return ''
+  const it = o.item
+  const media = it.image ? `<a class="promo-media" href="${escapeUrl(it.href)}" tabindex="-1" aria-hidden="true">${productImg(it.image, 'hero', ctx)}</a>` : ''
+  return `<section class="promo" id="offers" aria-labelledby="offers-h"><div class="wrap promo-in">${media}<div class="promo-copy"><p class="eyebrow">Package offer</p><h2 id="offers-h">${escapeHtml(it.name)}: ${escapeHtml(o.label)}</h2><p>Save ${escapeHtml(o.pct)}%. ${escapeHtml(formatNaira(o.amount))} instead of ${escapeHtml(formatNaira(o.subtotal))}.</p><a class="btn btn-light" href="${escapeUrl(it.href)}">See this offer</a></div></div></section>`
+}
+
+// ---- reviews (real published reviews that have text) -------------------------------------------------------------------------
+export function renderReviews(model) {
+  if (!model.reviews.length) return ''
+  const cards = model.reviews.map((r) => `<li class="rv"><figure><blockquote><p>${escapeHtml(r.quote)}</p></blockquote><figcaption><span class="rv-av" aria-hidden="true">${escapeHtml(r.author.charAt(0).toUpperCase())}</span><span><span class="rv-name">${escapeHtml(r.author)}</span><span class="rv-about">About <a href="${escapeUrl(r.about.href)}">${escapeHtml(r.about.name)}</a></span></span></figcaption></figure></li>`).join('')
+  const chevron = (id) => `<svg width="22" height="22" aria-hidden="true" focusable="false"><use href="#${id}"/></svg>`
+  return `<section class="reviews" id="reviews" aria-labelledby="reviews-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">Reviews</p><h2 id="reviews-h">Honest reviews from customers</h2></div></div><div class="wrap rv-wrap"><button class="rv-btn rv-prev" type="button" data-reviews-prev hidden aria-label="Previous reviews">${chevron('icon-chevron-left')}</button><ul class="rv-track" role="list" tabindex="0" data-reviews-track aria-label="Customer reviews">${cards}</ul><button class="rv-btn rv-next" type="button" data-reviews-next hidden aria-label="Next reviews">${chevron('icon-chevron-right')}</button></div></section>`
+}
+
+// ---- footer --------------------------------------------------------------------------------------------------------------------
+export function renderFooter(model) {
+  const links = [['/', 'Home']]
+  if (model.items.length) links.push(['#products', 'Products'])
+  if (model.offer) links.push(['#offers', 'Offers'])
+  if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  const f = model.footer
+  const notes = `<p>${escapeHtml(f?.copyright || '\u00a9 DODUMODU')}</p>`
+  return `<footer class="ft"><div class="wrap"><div class="ft-in"><a class="ft-brand" href="/" aria-label="DODUMODU home">${LOGO('dm', 128, 30)}</a><nav aria-label="Footer"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav></div>${notes}</div></footer>`
+}

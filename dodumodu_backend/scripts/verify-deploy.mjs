@@ -97,6 +97,19 @@ function inlineProblems(label, html, { variant }) {
 
 async function problems() {
   const found = []
+  // "/" must be the new homepage (its own script), not a product page, and its script must really be served.
+  if (meta.homeJsPath) {
+    try {
+      const r = await fetch(`${SITE_URL}/`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier', 'Cache-Control': 'no-cache' } })
+      const h = r.ok ? await r.text() : ''
+      if (!r.ok) found.push(`/ answered HTTP ${r.status}`)
+      else if (!h.includes(`src="${meta.homeJsPath}"`) || /id="cf-turnstile"/.test(h)) found.push('/ is not the new homepage (its script is missing or it is a product page)')
+      else {
+        const j = await fetch(`${SITE_URL}${meta.homeJsPath}`, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'dodumodu-deploy-verifier' } })
+        if (!j.ok || !/javascript/.test(j.headers.get('content-type') ?? '')) found.push(`the homepage script ${meta.homeJsPath} is not served as JavaScript (HTTP ${j.status})`)
+      }
+    } catch (err) { found.push(`/ could not be fetched (${err.name ?? err})`) }
+  }
   for (const slug of slugs) {
     try {
       const res = await fetch(`${SITE_URL}/${slug}/`, {

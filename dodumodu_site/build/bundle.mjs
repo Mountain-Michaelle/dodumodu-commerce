@@ -7,7 +7,7 @@ import {
 import { createHash } from "node:crypto";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADMIN_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
+import { ADMIN_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(__dirname, "..");
@@ -372,6 +372,31 @@ async function emitHtml(srcPath, replacements, cssMode) {
   return { rel, before, after: Buffer.byteLength(final), cssMode };
 }
 
+/**
+ * The homepage frame (home/index.html) -> dist/home/index.html, with ITS OWN hashed sheet and script.
+ *
+ * Deliberately not emitHtml(): that adds the checkout runtime config (API base, order address, publish id), which a page with no
+ * order form and no requests must never carry. The product sections (hero, grid, offers, reviews) are filled in later by the
+ * backend build from the published snapshots, so the {{HOME_*}} tokens are left as they are. They are tokens and not HTML
+ * comments because slimMarkup() strips comments.
+ */
+function emitHome(srcPath, homeCss, homeJs) {
+  let html = readFileSync(srcPath, "utf8");
+  html = html
+    .replaceAll("__HOME_CSS__", homeCss.filename)
+    .replaceAll("__HOME_JS__", homeJs)
+    .replaceAll("https://yoursite.com", config.siteUrl);
+  const before = Buffer.byteLength(html);
+  const final = slimMarkup(html);
+  // Named "frame", not "index": dist is also what the local dev server serves from, and a file called index.html would be a
+  // public page at /home/ showing the unfilled {{HOME_*}} tokens. The backend build reads this and writes the real page.
+  const rel = join("home", "frame.html");
+  const outPath = join(distDir, rel);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, final);
+  return { rel, before, after: Buffer.byteLength(final) };
+}
+
 /** Copies a file into dist, applying the same placeholder replacements as HTML. */
 function copyStaticFile(name, replacements = {}) {
   const src = join(siteRoot, name);
@@ -401,6 +426,11 @@ async function main() {
   // bundle carries its hashed name, so the two always travel together and a cached main script never points at a missing file.
   const checkJs = await bundleJs("turnstileChunk.js", "check", { squeeze: true });
   const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
+
+  // Homepage bundle: its own sheet and script, built from its own list. Nothing here feeds SITE_STYLES or the checkout bundle,
+  // so the product pages' hashed files are byte-identical with or without a homepage.
+  const homeCss = await bundleCss(HOME_STYLES, "home");
+  const homeJs = await bundleJs("home.js", "home", { squeeze: true });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
@@ -446,6 +476,9 @@ async function main() {
   const adminPath = join(siteRoot, "admin", "index.html");
   if (existsSync(adminPath)) await emitHtml(adminPath, replacements, "minify");
 
+  const homePath = join(siteRoot, "home", "index.html");
+  const homePage = existsSync(homePath) ? emitHome(homePath, homeCss, homeJs) : null;
+
   copyStaticFile("sitemap.xml", replacements);
   copyStaticFile("robots.txt", replacements);
 
@@ -458,6 +491,9 @@ async function main() {
   console.log("Build complete:");
   console.log(`  ${siteCss.filename}`);
   console.log(`  ${siteJs}`);
+  console.log(`  ${homeCss.filename}`);
+  console.log(`  ${homeJs}`);
+  if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
   console.log(`  ${adminCss.filename}`);
   console.log(`  ${adminJs}`);
   console.log(`  _headers (hashed assets cached 1y, HTML revalidated)`);
