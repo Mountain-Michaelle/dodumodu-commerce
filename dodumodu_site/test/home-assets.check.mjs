@@ -55,8 +55,8 @@ ok(homeCss && homeJs, `own content-hashed files exist (${homeCss}, ${homeJs})`);
 ok(existsSync(join(dist, "home", "frame.html")) && !existsSync(join(dist, "home", "index.html")), "the frame is dist/home/frame.html (never a page-looking index.html)");
 const builtCss = readFileSync(join(dist, homeCss), "utf8");
 const builtJs = readFileSync(join(dist, homeJs), "utf8");
-const HOME_CSS_BUDGET = 3.1 * 1024; // 2.81 KB measured: tokens + the whole homepage sheet, gzipped (it is inlined into the HTML)
-const HOME_JS_BUDGET = 0.6 * 1024; // 0.42 KB measured: header shadow + review arrows
+const HOME_CSS_BUDGET = 3.5 * 1024; // 3.36 KB measured: tokens + responsive header + homepage sheet, gzipped
+const HOME_JS_BUDGET = 1.0 * 1024; // 0.89 KB measured: header, debounced search + review arrows
 ok(gz(builtCss) <= HOME_CSS_BUDGET, `home sheet ${(gz(builtCss) / 1024).toFixed(2)} KB gzipped <= ${(HOME_CSS_BUDGET / 1024).toFixed(1)} KB`);
 ok(gz(builtJs) <= HOME_JS_BUDGET, `home script ${(gz(builtJs) / 1024).toFixed(2)} KB gzipped <= ${(HOME_JS_BUDGET / 1024).toFixed(1)} KB`);
 

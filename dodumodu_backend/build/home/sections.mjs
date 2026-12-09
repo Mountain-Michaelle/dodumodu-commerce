@@ -42,10 +42,17 @@ export function renderHeader(model) {
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
   const nav = links.length
-    ? `<nav class="nav" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
+    ? `<nav class="nav" id="home-navigation" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
     : ''
-  const cta = model.items.length ? '<a class="btn btn-primary btn-sm" href="#products">Shop now</a>' : ''
-  return `<header class="hd" data-home-header data-scrolled="false"><div class="wrap hd-in"><a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${nav}${cta}</div></header>`
+  const search = model.items.length
+    ? '<div class="hd-search" role="search"><label class="visually-hidden" for="home-product-search">Search products</label><input class="hd-search-input" id="home-product-search" type="search" placeholder="What are you looking for?" autocomplete="off" data-home-search><span class="hd-search-scope" aria-hidden="true">Products</span><button class="hd-search-submit" type="button" aria-label="Show matching products" data-home-search-submit><svg aria-hidden="true" focusable="false"><use href="#home-icon-search"/></svg></button></div>'
+    : ''
+  const cta = model.items.length ? '<a class="btn btn-primary btn-sm hd-cta" href="#products">Shop now</a>' : ''
+  const menu = nav
+    ? '<button class="hd-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="home-navigation" hidden><svg aria-hidden="true" focusable="false"><use href="#home-icon-menu"/></svg></button>'
+    : ''
+  const icons = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="home-icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="home-icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol></svg>'
+  return `<header class="hd" data-home-header data-scrolled="false">${icons}<div class="wrap hd-in">${menu}<a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${search}${nav}${cta}</div></header>`
 }
 
 // ---- hero ----------------------------------------------------------------------------------------------------------------
@@ -74,12 +81,12 @@ function card(item, ctx) {
     : ''
   const was = item.price.deal && !item.price.ranged
     ? `<span class="card-was"><span class="visually-hidden">was </span>${escapeHtml(formatNaira(item.price.deal.subtotal))}</span>` : ''
-  return `<li><a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a></li>`
+  return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>`
 }
 
 export function renderProducts(model, ctx) {
   if (!model.items.length) return ''
-  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><ul class="grid" role="list">${model.items.map((i) => card(i, ctx)).join('')}</ul></div></section>`
+  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><p class="search-status" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul></div></section>`
 }
 
 // ---- offer (a package that really carries a discount) ----------------------------------------------------------------------

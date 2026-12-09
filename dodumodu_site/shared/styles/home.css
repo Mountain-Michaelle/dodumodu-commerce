@@ -2,7 +2,7 @@
    backend build. It is NEVER part of SITE_STYLES, so nothing here reaches a product page and no product, checkout or carousel
    rule reaches this one.
 
-   Older-device floor, same as the product pages: flexbox (not CSS grid or flex gap), no aspect-ratio, :has(), min()/clamp()
+   Older-device floor, same as the product pages: flexbox (no CSS grid or flex gap), no aspect-ratio, :has(), min()/clamp()
    or inset, and :focus with a :focus-visible refinement. Display type is a system serif: no web font, so the CSP loads nothing
    from anywhere. No style="" attribute is ever written into the page (the build refuses one). */
 
@@ -66,20 +66,50 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 .btn-sm { min-height: 44px; padding: 0 18px; font-size: .9rem; }
 
 /* ---------- Header ---------- */
-.hd { position: sticky; top: 0; z-index: 30; background: rgba(255, 248, 245, .94); transition: box-shadow .2s; }
+.hd { position: sticky; top: 0; z-index: 30; background: rgba(255, 248, 245, .96); transition: box-shadow .2s; }
 .hd[data-scrolled="true"] { box-shadow: 0 1px 0 var(--color-border), 0 8px 24px rgba(43, 35, 32, .06); }
-.hd-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 64px; }
-.logo { display: block; padding: 8px 0; line-height: 0; }
-.logo .dm { width: 144px; }
-.hd .btn { margin-left: 12px; }
-.nav { width: 100%; order: 3; }
-.nav ul { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 0 10px; }
+.hd-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
+.hd-in {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 10px;
+}
+.hd-menu {
+  display: inline-flex; flex: 0 0 40px; align-items: center; justify-content: center; width: 40px; height: 40px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--h-ink); cursor: pointer;
+}
+.hd-menu[hidden] { display: none; }
+.hd-menu svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.logo { display: block; flex: 1 1 auto; padding: 8px 0; line-height: 0; }
+.logo .dm { width: 132px; }
+.hd-cta { order: 2; flex: 0 0 auto; margin: 0; }
+.hd-search {
+  order: 3; display: flex; flex: 1 0 100%; align-items: center; min-width: 0; min-height: 48px; margin-top: 4px; padding: 4px 5px 4px 16px;
+  border: 1px solid transparent; border-radius: 999px; background: #f2f1f4; color: var(--color-text-muted);
+  -webkit-tap-highlight-color: transparent;
+}
+.hd-search-input {
+  flex: 1 1 auto; width: 0; min-width: 0; min-height: 38px; padding: 0; border: 0; outline: 0;
+  background: transparent; color: var(--h-ink); font: inherit; font-size: .88rem;
+}
+.hd-search-input::placeholder { color: var(--color-text-muted); opacity: 1; }
+.hd-search:focus-within { border-color: var(--color-primary-text); outline: 2px solid var(--color-primary-text); outline-offset: 2px; }
+.hd-search-scope { flex: 0 0 auto; margin: 0 10px; color: var(--h-ink); font-size: .82rem; font-weight: 600; }
+.hd-search-submit {
+  display: inline-flex; flex: 0 0 38px; align-items: center; justify-content: center; width: 38px; height: 38px;
+  padding: 0; border: 0; border-radius: 50%; background: #e83e83; color: #fff; cursor: pointer;
+}
+.hd-search-submit svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.nav { order: 4; display: block; width: 100%; }
+.hd[data-menu-ready="true"] .nav { display: none; }
+.hd[data-menu-ready="true"][data-menu-open="true"] .nav { display: block; }
+.nav ul { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 0 2px; }
 .nav li { flex: 0 0 auto; margin-right: 4px; }
 .nav a {
   display: block; padding: 10px 16px; border-radius: 999px; font-size: .9rem; font-weight: 600;
   color: var(--color-text-muted); text-decoration: none;
 }
 .nav a:hover { background: var(--h-tint); color: var(--h-ink); }
+.search-status { margin: 0; color: var(--color-text-muted); font-size: .9rem; }
+.search-status:empty { display: none; }
 
 /* ---------- Hero ---------- */
 .hero { padding: 8px 0 28px; }
@@ -201,11 +231,17 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 @media (min-width: 768px) {
   .wrap { padding: 0 32px; }
   html { scroll-padding-top: 84px; }
-  .hd-in { flex-wrap: nowrap; min-height: 76px; }
-  .logo .dm { width: 176px; }
-  .nav { width: auto; order: 0; margin: 0 auto; }
-  .nav ul { padding: 0; overflow: visible; }
-  .hd .btn { margin-left: 0; }
+  .hd-in { flex-wrap: nowrap; min-height: 76px; padding-top: 0; padding-bottom: 0; }
+  .hd-menu { display: none; }
+  .logo { flex: 0 0 auto; }
+  .logo .dm { width: 150px; }
+  .hd-search { order: 1; flex: 1 1 280px; max-width: 390px; min-width: 180px; margin: 0 0 0 22px; }
+  .hd-search-scope { margin-left: auto; }
+  .hd[data-menu-ready="true"] .nav, .nav { order: 2; display: block; flex: 1 1 auto; width: auto; margin-left: 12px; }
+  .nav ul { justify-content: flex-end; padding: 0; overflow: visible; }
+  .nav li { margin-right: 0; margin-left: 2px; }
+  .nav a { padding: 10px 12px; white-space: nowrap; }
+  .hd-cta { order: 3; flex: 0 0 auto; margin-left: 8px; }
   .hero { padding: 12px 0 40px; }
   .hero-in { flex-direction: row; align-items: center; padding: 48px; }
   .hero-copy { flex: 1 1 52%; padding-right: 32px; }
