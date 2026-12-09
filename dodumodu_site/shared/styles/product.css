@@ -76,6 +76,10 @@ h2{line-height:1.3}
   flex-wrap: wrap;
   width: 100%;
 }
+.breadcrumbs { padding-top: 0; padding-bottom: 0; gap: 0 6px; align-items: center; }
+.breadcrumbs li { min-width: 0; display: flex; align-items: center; overflow-wrap: anywhere; }
+.breadcrumbs a, .footer-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 6px; }
+.breadcrumbs .icon, .footer-links .icon { width: 16px; height: 16px; flex: none; }
 .breadcrumbs li + li::before { content: "/"; margin-right: 6px; color: var(--color-primary); }
 
 /* ---- Mobile-first product layout: image on top, copy below ---- */
@@ -239,6 +243,8 @@ details.faq-item p { margin: 10px 0 0; font-size: 0.85rem; color: var(--color-te
   flex-wrap: wrap;
 }
 .footer-links:empty { display: none; }
+.footer-links { gap: 0 8px; }
+.footer-links li { min-width: 0; overflow-wrap: anywhere; }
 .footer-copyright { max-width: 68ch; margin: 0 auto; overflow-wrap: anywhere; }
 
 /* The bot check (Cloudflare Turnstile) is created only after the customer first interacts with the form, and sits directly
@@ -280,3 +286,16 @@ body { overflow-anchor: none; }
   .product-summary { padding: 0; }
   .benefits-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---- Hero text that always fits ----
+   The title, summary, badge and trust lines come from the dashboard (any length, any language, long unbroken words, long prices).
+   Nothing here may push the page sideways or get cut off, whatever is typed: every text box can shrink (min-width:0), long words
+   break, the title scales with the screen, and the pill badge becomes a rounded box when its text needs two lines. */
+.product-summary, .product-summary > * { min-width: 0; max-width: 100%; }
+.product-summary h1 { font-size: clamp(1.3rem, 6.2vw, 1.9rem); overflow-wrap: anywhere; hyphens: auto; text-wrap: balance; }
+.product-summary p, .rating-badge, .trust-item, .badge { overflow-wrap: anywhere; }
+.badge { max-width: 100%; white-space: normal; border-radius: 18px; line-height: 1.3; }
+.price-row { min-width: 0; }
+.trust-item { align-items: flex-start; }
+.trust-item .icon, .badge .icon, .rating-badge .icon { flex: none; }
+.cta-btn { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-wrap: balance; }

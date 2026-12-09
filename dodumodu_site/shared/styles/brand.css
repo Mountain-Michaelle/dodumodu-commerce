@@ -17,17 +17,17 @@
 
 /* Header: compact, logo left, one clear action right */
 .site-header{padding:10px 0;gap:12px;min-height:58px}
-.site-logo{display:inline-flex;align-items:center;padding:4px 0;line-height:0}
+.site-logo{display:inline-flex;align-items:center;min-height:44px;padding:4px 0;line-height:0}
 .site-logo .dm{width:clamp(136px,40vw,176px)}
 .site-nav{display:flex}
 
 /* Footer: the brand as a quiet sign-off above the links */
-.footer-brand{display:flex;justify-content:center;padding:6px 0;margin:0 0 12px;line-height:0}
+.footer-brand{display:flex;align-items:center;justify-content:center;min-height:44px;padding:6px 0;margin:0 0 12px;line-height:0}
 .dm-foot{width:120px;opacity:.92}
 @media (min-width:768px){.site-logo .dm{width:184px}.dm-foot{width:132px}}
 
 /* "Order Now" as a real button. #084d02 on white is 9.4:1 contrast */
-.site-nav a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;text-decoration:none;-webkit-tap-highlight-color:transparent;border-radius:999px;background:var(--color-primary-dark);color:#fff;font-size:.8rem;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.site-nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;text-decoration:none;-webkit-tap-highlight-color:transparent;border-radius:999px;background:var(--color-primary-dark);color:#fff;font-size:.8rem;font-weight:700;letter-spacing:.02em;white-space:nowrap}
 .site-nav a:hover{background:#0a5f03;text-decoration:none}
 .site-nav a:focus-visible{outline:3px solid var(--color-primary-text);outline-offset:2px}
 
