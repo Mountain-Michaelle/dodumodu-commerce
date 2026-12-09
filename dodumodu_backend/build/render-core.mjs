@@ -297,6 +297,15 @@ function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
 // This page is a lead funnel: nothing on it may lead away from it. A footer link is kept only if it stays on the page (#anchor), is
 // customer care (tel:, mailto:), or is a site path, which is sent to THIS product page (so a saved "/" Home link cannot reach the homepage).
 // Any other destination (https://, another path) is dropped, even if an older save still holds it.
+// One small shared icon per kind of link (the sprite is already in the page): a bigger, clearer thing to tap than a bare word.
+function footerIcon(target, label) {
+  if (target.startsWith('#order-form')) return 'icon-cart'
+  if (/^tel:/i.test(target)) return 'icon-phone'
+  if (/^mailto:/i.test(target)) return 'icon-mail'
+  if (/^\/[^/]*\/?$/.test(target)) return 'icon-home'
+  return /support|help|contact|whatsapp|chat/i.test(label) ? 'icon-chat' : 'icon-chevron-right'
+}
+
 function footerLinks(storefront, orderEnabled, home) {
   return storefront.footer.links.flatMap((link) => {
     const label = link.label.trim()
@@ -304,7 +313,7 @@ function footerLinks(storefront, orderEnabled, home) {
     if (!label || !isSafeFooterHref(href)) return []
     if (href === '#order-form' && !orderEnabled) return []
     const target = href.startsWith('/') ? (href === '/' ? home : '') : /^(#|tel:|mailto:)/i.test(href) ? href : ''
-    return target ? [`<li><a href="${escapeUrl(target)}">${escapeHtml(label)}</a></li>`] : []
+    return target ? [`<li><a href="${escapeUrl(target)}"><svg class="icon" aria-hidden="true"><use href="#${footerIcon(target, label)}"></use></svg>${escapeHtml(label)}</a></li>`] : []
   }).join('')
 }
 

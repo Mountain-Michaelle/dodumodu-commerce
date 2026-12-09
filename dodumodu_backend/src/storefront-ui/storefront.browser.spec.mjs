@@ -79,6 +79,13 @@ const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true, 
 const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
 // HTML trim: the same gallery page trimmed as the build does it (comments, unused icons, favicon moved to a file); it must look and behave the same.
 const TRIMMED = trimPage(HTML_GALLERY, { faviconPath: (h) => `/fav.${h}.svg`, extraText: readFileSync(join(DIST, JS), "utf8") });
+// Hero text that always fits: the same page with absurdly long dashboard text (a long unbroken word, a long badge, a long button label).
+const LONG = "Supercalifragilisticexpialidocious".repeat(3);
+const HTML_LONG = HTML
+  .replace(/(<h1 id="product-title">)[^<]*/, `$1${LONG} Serum`)
+  .replace(/(<span class="badge"><svg[^>]*><use[^>]*><\/use><\/svg>)[^<]*/, `$1 Free delivery everywhere in Lagos, Ogun, Oyo, Abuja and every other state we can reach ${LONG}`)
+  .replace(/(<a class="cta-btn cta-summary"[^>]*>)[^<]*/, `$1Order Now · Pay on Delivery · ${LONG}`)
+  .replace(/(<div class="trust-item" role="listitem"><svg[^>]*><use[^>]*><\/use><\/svg>)[^<]*/, `$1 ${LONG} tested`);
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
@@ -90,6 +97,7 @@ before(async () => {
     else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
     else if (u === "/serum-two-trim") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(TRIMMED.html);
     else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
+    else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
@@ -756,6 +764,33 @@ test("LCP: the first photo is fetched alone; the other photos are released once 
   const imgs = await page.evaluate(() => [...document.querySelectorAll(".carousel img")].map((i) => ({ held: i.hasAttribute("data-src"), src: i.getAttribute("src") })));
   assert.equal(imgs.length, 4);
   assert.ok(imgs.every((i) => !i.held && i.src), "no photo is left held");
+  await ctx.close();
+});
+
+test("hero text always fits: very long titles, badges, buttons and trust lines never push the page sideways or leave the screen, at 320 px", async () => {
+  assert.notEqual(HTML_LONG, HTML, "the stress text was applied");
+  for (const width of [320, 360, 412]) {
+    const { ctx, page } = await open({ viewport: { width, height: 700 }, path: "/serum-two-long" });
+    const r = await page.evaluate(() => {
+      const out = [];
+      for (const e of document.querySelectorAll(".product-summary, .product-summary *")) {
+        const b = e.getBoundingClientRect();
+        if (b.width > 0 && (b.right > innerWidth + 0.5 || b.left < -0.5)) out.push(`${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0]} ${Math.round(b.left)}..${Math.round(b.right)}`);
+      }
+      return { out: out.slice(0, 8), overflow: document.documentElement.scrollWidth - innerWidth, h1: getComputedStyle(document.querySelector("#product-title")).fontSize };
+    });
+    assert.equal(r.overflow, 0, `no sideways scroll at ${width}px`);
+    assert.deepEqual(r.out, [], `nothing in the hero leaves the screen at ${width}px`);
+    await ctx.close();
+  }
+});
+
+test("tap targets: header, breadcrumb and footer links are at least 44 px tall and carry a small icon from the shared sprite", async () => {
+  const { ctx, page } = await open({ viewport: { width: 360, height: 640 } });
+  const r = await page.evaluate(() => [...document.querySelectorAll(".site-logo, .site-nav a, .breadcrumbs a, .footer-links a, .footer-brand")].map((a) => ({ n: (a.textContent || "").trim().slice(0, 20) || a.className, h: Math.round(a.getBoundingClientRect().height), w: Math.round(a.getBoundingClientRect().width), icon: !!a.querySelector("svg use[href^='#icon-']") })));
+  assert.ok(r.length >= 4, JSON.stringify(r));
+  for (const x of r) assert.ok(x.h >= 44 && x.w >= 24, `too small to tap: ${JSON.stringify(x)}`);
+  assert.ok(r.filter((x) => /^(Home|Order|Customer Support)$/.test(x.n)).every((x) => x.icon), "text links carry their icon: " + JSON.stringify(r));
   await ctx.close();
 });
 
