@@ -80,6 +80,11 @@ jobs:
         run: |
           pip install --quiet pillow numpy scikit-image
           python3 scripts/avif-check.py --url "$SITE_URL" --path "${{ github.event.inputs.path || '/' }}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Which compression does the edge really send?
+        if: ${{ github.event.inputs.report == 'true' }}
+        run: |
+          for ae in "br" "gzip" "br, gzip, deflate, zstd" "identity"; do curl -sS -o /tmp/b -D /tmp/h -w "accept-encoding [$ae] -> %{size_download}B " -H "Accept-Encoding: $ae" -A "Mozilla/5.0 Chrome/120" "$SITE_URL${{ github.event.inputs.path || '/' }}"; grep -i "^content-encoding" /tmp/h | tr -d '\r' || echo "(no content-encoding)"; done
+          curl -sS -o /dev/null -D - -H "Accept-Encoding: br" "$SITE_URL${{ github.event.inputs.path || '/' }}" | tr -d '\r' | sed -n 1,30p | cut -c1-160
       - name: HTML byte report (read-only)
         if: ${{ github.event.inputs.report == 'true' }}
         run: |
