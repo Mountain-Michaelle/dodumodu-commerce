@@ -50,7 +50,7 @@ export function parsePaymentRules(raw) {
 
 function denied(reason, state, rules) {
   const message = reason === "state"
-    ? `Pay on delivery isn't available in ${state || "your area"} yet. Please pay online: quick, secure, ships today.`
+    ? `Pay on delivery isn't available in ${state || "your area"} yet. Please pay now.`
     : codBulkMessage(rules);
   return { allowed: false, reason, message };
 }
@@ -62,8 +62,8 @@ function denied(reason, state, rules) {
  */
 function codBulkMessage(rules) {
   const covered = rules.codBulkThreshold - 1;
-  if (covered < 1) return `Pay on delivery isn't available for this quantity. Please pay online.`;
-  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"}. Larger orders pay online: quick, secure, ships right away.`;
+  if (covered < 1) return `Pay on delivery isn't available for this quantity. Please pay now.`;
+  return `Pay on delivery covers up to ${covered} ${covered === 1 ? "item" : "items"}. Please pay now for larger orders.`;
 }
 
 /** decideCod on the backend, minus the DB read. Check order matches it too. */

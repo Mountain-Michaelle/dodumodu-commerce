@@ -1,14 +1,13 @@
 // The compact "review your order" shown above the Place order button. Pure data in, rows out; the DOM part only prints them.
 // Every figure comes from the price card's own breakdown (the same numbers the server recomputes), so this adds no pricing rule.
 import { formatNaira, formatBps } from "./pricing.js";
-import { deliveryKind, FREE_DELIVERY_TEXT, WAYBILL_TEXT } from "./deliveryNote.js";
 
-const PAYMENT_TEXT = { pay_now: "Pay Now (secure online payment)", cod: "Pay on Delivery" };
+const PAYMENT_TEXT = { pay_now: "Pay Now", cod: "Pay on Delivery" };
 const NOT_CHOSEN = "Not chosen yet";
 
 /**
  * @param {object} v  product name, package label (or null), quantity, breakdown ({subtotal, discountAmount, discountBps | discountPercent,
- *                    amount}), state, freeStates, deliveryDay (label or ""), paymentMethod.
+ *                    amount}), deliveryDay (label or ""), paymentMethod.
  * @returns {Array<{label:string, value:string, tone?:string}>} empty when there is nothing to review yet.
  */
 export function reviewRows(v) {
@@ -23,10 +22,7 @@ export function reviewRows(v) {
     const pct = b.discountBps != null ? formatBps(b.discountBps) : String(b.discountPercent);
     rows.push({ label: "Discount saved", value: `−${formatNaira(b.discountAmount)} (${pct}%)`, tone: "discount" });
   } else rows.push({ label: "Discount saved", value: "None" });
-  if (Array.isArray(v.freeStates)) { // a page without the backend's delivery rules makes no delivery claim
-    const kind = deliveryKind(v.state, v.freeStates);
-    rows.push({ label: "Delivery", value: kind === "free" ? FREE_DELIVERY_TEXT : kind ? WAYBILL_TEXT : NOT_CHOSEN });
-  }
+  rows.push({ label: "Total to pay", value: formatNaira(b.amount), tone: "total" }); // the price card's own total, straight after the breakdown
   rows.push({ label: "Delivery Day", value: v.deliveryDay || NOT_CHOSEN });
   rows.push({ label: "Payment", value: PAYMENT_TEXT[v.paymentMethod] || NOT_CHOSEN });
   return rows;

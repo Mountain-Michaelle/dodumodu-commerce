@@ -271,10 +271,22 @@ app.get(site.APP_JS_PATH, (c) => {
   });
 });
 
+// The bot check's own script (fetched at the first selection in the order form). Normally a static asset; this is the fallback.
+if (site.CHECK_JS_PATH) {
+  app.get(site.CHECK_JS_PATH, (c) => c.body(site.CHECK_JS, 200, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=31536000, immutable",
+  }));
+}
+
 // Order confirmation page — served by the Worker in production (no Pages). The HTML is the
 // BUILT dodumodu_site/thank-you.html (scripts/build-site.mjs writes it into generated/site.ts),
 // so there is no second hand-maintained copy to drift from the source page.
-app.get("/thank-you.html", (c) => c.html(site.THANK_YOU_HTML, 200, { "Cache-Control": "no-cache" }));
+// "/thank-you" is the address customers are sent to (it is what Workers Static Assets serves without a redirect); "/thank-you.html" is
+// the older one, kept working for links already out there. Both are the same page.
+const thankYou = (c: Context<{ Bindings: Env }>) => c.html(site.THANK_YOU_HTML, 200, { "Cache-Control": "no-cache" });
+app.get("/thank-you.html", thankYou);
+app.get("/thank-you", thankYou);
 
 // robots.txt — cacheable, sitemap URL filled from SITE_URL.
 app.get("/robots.txt", (c) => c.text(robotsTxt(c.env.SITE_URL), 200, {

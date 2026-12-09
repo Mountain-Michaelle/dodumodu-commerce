@@ -1,6 +1,6 @@
-import { getPageData, createOrder, sendOrderTiming, warmConnection } from "./apiClient.js";
+import { getPageData, createOrder, sendOrderTiming, warmConnection, markPageReady } from "./apiClient.js";
 import {
-  renderCarousel, renderTestimonials, renderDeliveryOptions,
+  renderCarousel, releaseHeldImages, renderTestimonials, renderDeliveryOptions,
   renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
@@ -10,7 +10,7 @@ import { deliveryChoices } from "./deliveryOptions.js";
 import { deliveryNote } from "./deliveryNote.js";
 import { reviewRows, renderReview } from "./review.js";
 import { saveDraft, loadDraft, applyDraft, clearDraft } from "./draftStore.js";
-import { armTurnstile, freshToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstile.js";
+import { armTurnstile, freshToken, checkSignal, abandonCheck, syncTurnstile, resetTurnstile, disposeTurnstile, trace, traceTail } from "./turnstileLazy.js";
 import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 
@@ -217,6 +217,7 @@ export function initProductPage({ slug, productId }) {
       renderCarousel(carouselContainer, gallery.map((g) => ({ key: g.key, altText: g.alt })), imageOptions());
     }
   } catch (e) { /* malformed attribute: keep the static first photo */ }
+  releaseHeldImages(); // the later photos start loading once the first one is in (see render.js)
 
   /** @returns {import("./pageData").PageData | null} */
   function readEmbeddedPageData() {
@@ -388,7 +389,7 @@ export function initProductPage({ slug, productId }) {
       const ready = validateOrderForm(form, { maxOrderQuantity: pricing.maxOrderQuantity, requirePackage: hasPackages() }).valid;
       renderReview(reviewSection, reviewList, ready && pricing.product ? reviewRows({
         productName: pricing.product.name, packageLabel: chosenPackage()?.label || "", quantity: pricing.quantity, breakdown: lastBreakdown,
-        state, freeStates: freeDeliveryStates, deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
+        deliveryDay: day, paymentMethod: form.elements["paymentMethod"].value,
       }) : []);
     });
   }
@@ -590,10 +591,11 @@ export function initProductPage({ slug, productId }) {
 
   // The submit and retry handlers exist: the bundled app now owns the form (the page's guard and preview fallback stand down).
   form.dataset.enhanced = "true";
+  markPageReady();
   owned = true;
 
   function navigateAfterOrder(result) {
-    window.location.href = result.checkoutUrl || "/thank-you.html";
+    window.location.href = result.checkoutUrl || "/thank-you";
   }
 
   /** The order is already recorded; never send it again during response handling. */
@@ -728,6 +730,7 @@ export function initProductPage({ slug, productId }) {
     tick = setInterval(show, 1000);
     (manualRetryButton.disabled ? retryClose : manualRetryButton).focus();
   }
+  retryBanner.addEventListener("keydown", (e) => { if (e.key === "Escape") retryClose.click(); }); // a dialog closes with Escape
   retryClose.addEventListener("click", () => { clearInterval(tick); retryBanner.dataset.visible = "false"; form.scrollIntoView({ block: "center" }); });
 
   optional("page-data", startPageData);

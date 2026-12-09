@@ -54,10 +54,34 @@ export function warmConnection() {
 }
 
 /** Sends the numbers for an ACCEPTED order, once, as a silent beacon (no preflight, survives the page change). */
+// PAGE LOAD (numbers only, sent inside the same order-timing beacon, so it costs no request): which kind of page this was (script inside
+// the page "i", or a separate file "e"), when the form became ready, when DOMContentLoaded finished, how many bytes the page document
+// cost, and whether this browser had opened a product page before (a flag in its own storage; it identifies nobody).
+let pageReadyMs = 0, repeatVisit;
+export function markPageReady() {
+  try {
+    pageReadyMs = Math.round(performance.now());
+    try { repeatVisit = localStorage.getItem("dm_seen") === "1"; localStorage.setItem("dm_seen", "1"); } catch { /* storage blocked: unknown */ }
+  } catch { /* measuring must never matter */ }
+}
+function pageStats() {
+  try {
+    const n = /** @type {any} */ (performance.getEntriesByType("navigation")[0]);
+    const r = (v) => (v > 0 && v < 600000 ? Math.round(v) : undefined);
+    return {
+      pv: document.documentElement.dataset.pv === "i" ? "i" : "e",
+      ...(r(pageReadyMs) !== undefined ? { pr: r(pageReadyMs) } : {}),
+      ...(n && r(n.domContentLoadedEventEnd) !== undefined ? { pd: r(n.domContentLoadedEventEnd) } : {}),
+      ...(n && Number.isFinite(n.transferSize) && n.transferSize >= 0 && n.transferSize < 5000000 ? { pb: Math.round(n.transferSize) } : {}),
+      ...(typeof repeatVisit === "boolean" ? { rv: repeatVisit } : {}),
+    };
+  } catch { return {}; }
+}
+
 export function sendOrderTiming(reference, attempts, payment) {
   try {
     if (!lastNet || !reference) return;
-    const body = JSON.stringify({ ref: String(reference).slice(0, 40), attempts, pay: payment === "pay_now" ? "pay_now" : "cod", warm, ...lastNet });
+    const body = JSON.stringify({ ref: String(reference).slice(0, 40), attempts, pay: payment === "pay_now" ? "pay_now" : "cod", warm, ...lastNet, ...pageStats() });
     lastNet = null;
     const url = `${API_BASE}/order-timing`;
     if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) return;

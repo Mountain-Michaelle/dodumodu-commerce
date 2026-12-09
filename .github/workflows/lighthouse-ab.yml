@@ -1,0 +1,90 @@
+name: lighthouse-ab
+
+# Runs Lighthouse (the engine behind PageSpeed Insights, same mobile settings) against the LIVE storefront: the normal page and its
+# inline-script copy (/<slug>/fast/, exists while INLINE_JS=ab). Writes a table of medians into the run summary. Read-only: it
+# changes nothing and deploys nothing. Run it from the Actions tab (Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Product slug (blank = the first one in the live sitemap)"
+        required: false
+        default: ""
+      path:
+        description: "measure this address alone (e.g. / when the product is served at the root)"
+        required: false
+        default: ""
+      pair:
+        description: "true = measure /<slug>/ AGAINST the page in 'path' (e.g. /glow-serum/avif/ while IMAGE_AVIF=ab), alternating runs"
+        required: false
+        default: "false"
+      net:
+        description: "3g = slower, bandwidth-bound connection (default: Lighthouse simulated slow 4G)"
+        required: false
+        default: ""
+      method:
+        description: "devtools = Chrome really shapes the connection (real slow start) instead of Lighthouse's model"
+        required: false
+        default: ""
+      cpu:
+        description: "CPU slowdown multiplier (default 4; 6 = weaker phone)"
+        required: false
+        default: ""
+      avif:
+        description: "true = only report how much smaller AVIF would be than the served WebP (no Lighthouse)"
+        required: false
+        default: "false"
+      runs:
+        description: "Runs per page kind"
+        required: false
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SITE_URL: ${{ secrets.SITE_URL }}
+    defaults:
+      run:
+        working-directory: dodumodu_backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Lighthouse and a Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund lighthouse playwright
+          npx playwright install --with-deps chromium
+      - name: Is the site answering?
+        run: |
+          for p in / /glow-serum/ /sitemap.xml /health; do curl -sS -o /dev/null -w "$p %{http_code} %{time_total}s %{size_download}B\n" -A "Mozilla/5.0 Chrome/120" "$SITE_URL$p" || true; done
+          curl -sS "$SITE_URL/sitemap.xml"; echo; curl -sS "$SITE_URL/" | grep -oE "href=\"/[a-z0-9-]+/\"" | sort -u | head
+      - name: What the AVIF page names for its first photo
+        run: |
+          curl -sS -A "Mozilla/5.0 Chrome/120" "$SITE_URL/glow-serum/avif/" -o /tmp/avif.html
+          grep -oE '<link rel="preload"[^>]*>' /tmp/avif.html | cut -c1-600
+          grep -oE '<picture>.{0,700}' /tmp/avif.html | head -2 | cut -c1-700
+          echo "pictures: $(grep -o '<picture>' /tmp/avif.html | wc -l)  imgs: $(grep -o '<img ' /tmp/avif.html | wc -l)"
+          for u in $(grep -oE '/media/[^ ",]+\.avif' /tmp/avif.html | sort -u | head -12); do curl -sS -o /tmp/f -w "$u %{http_code} %{size_download}B\n" "$SITE_URL$u"; done
+      - name: AVIF size check (read-only)
+        if: ${{ github.event.inputs.avif == 'true' }}
+        run: |
+          pip install --quiet pillow numpy scikit-image
+          python3 scripts/avif-check.py --url "$SITE_URL" --path "${{ github.event.inputs.path || '/' }}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure
+        if: ${{ github.event.inputs.avif != 'true' }}
+        run: |
+          SLUG="${{ github.event.inputs.slug }}"
+          if [ -z "$SLUG" ]; then SLUG=$(curl -fsS "$SITE_URL/sitemap.xml" | grep -oE "<loc>[^<]+</loc>" | sed -E 's#<loc>https?://[^/]+/([^/<]+)/?</loc>#\1#' | grep -v '^<loc>' | head -1); fi
+          echo "slug: $SLUG"
+          [ -n "$SLUG" ] || { echo "no slug"; exit 1; }
+          PATH_ARG=""
+          if [ -n "${{ github.event.inputs.path }}" ]; then
+            if [ "${{ github.event.inputs.pair }}" = "true" ]; then PATH_ARG="--path ${{ github.event.inputs.path }}"; else PATH_ARG="--only inline --path ${{ github.event.inputs.path }}"; fi
+          fi
+          node scripts/lighthouse-variants.mjs --url "$SITE_URL" --slug "$SLUG" --runs "${{ github.event.inputs.runs }}" $PATH_ARG ${{ github.event.inputs.net && format('--net {0}', github.event.inputs.net) }} ${{ github.event.inputs.method && format('--method {0}', github.event.inputs.method) }} ${{ github.event.inputs.cpu && format('--cpu {0}', github.event.inputs.cpu) }}

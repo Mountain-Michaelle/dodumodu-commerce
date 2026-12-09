@@ -13,6 +13,8 @@ export const SECTION_LABELS = {
 };
 export const CTA_ALIGNMENTS = /** @type {const} */ (['left', 'center', 'right', 'justify']);
 export const CTA_BACKGROUNDS = /** @type {const} */ (['none', 'subtle']);
+// Description text size of a call-to-action: the site's own size (about 14.7px), or 16px or 20px.
+export const CTA_FONT_SIZES = /** @type {const} */ (['default', '16', '20']);
 export const DEFAULT_TRUST_BADGES = [
   { icon: 'shield', text: 'Dermatologist tested' },
   { icon: 'truck', text: 'Pay on delivery available' },
@@ -23,7 +25,7 @@ const section = (order) => ({ enabled: true, order });
 const cta = (description, buttonText, note) => ({
   showHeading: true, showDescription: true, description,
   showButton: true, buttonText, showNote: true, note,
-  alignment: 'center', background: 'none',
+  alignment: 'center', background: 'none', fontSize: 'default',
 });
 
 export const DEFAULT_STOREFRONT = {
@@ -116,18 +118,14 @@ export function mergeStorefront(existing, patch) {
   return normalizeStorefront(merged(existing, patch));
 }
 
-/** Only local paths/anchors, telephone, email, and credential-free HTTPS links. */
+/** A funnel page links nowhere else: #anchors, telephone and email only, plus "/" (rendered as THIS product page, never the homepage). */
 export function isSafeFooterHref(href) {
   if (typeof href !== 'string') return false;
   const value = href.trim();
   if (!value || value.length > 300 || /[\u0000-\u0020\\]/.test(value) || /%0[0-9a-f]|%1[0-9a-f]|%7f/i.test(value)) return false;
   if (value.startsWith('#')) return /^#[A-Za-z][A-Za-z0-9_-]*$/.test(value);
-  if (value.startsWith('/')) return !value.startsWith('//');
+  if (value.startsWith('/')) return value === '/';
   if (/^tel:/i.test(value)) return /^tel:\+?[0-9(). -]{3,40}$/i.test(value);
   if (/^mailto:/i.test(value)) return /^mailto:[^\s@?<>]+@[^\s@?<>]+\.[^\s@?<>]+(?:\?[^\s<>]*)?$/i.test(value);
-  if (!/^https:/i.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password && url.hostname.includes('.');
-  } catch { return false; }
+  return false;
 }

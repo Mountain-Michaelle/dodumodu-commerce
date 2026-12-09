@@ -8,7 +8,7 @@
 //
 // No database read happens at request time: every product page is pre-rendered
 // at build time and served from memory.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
@@ -23,6 +23,8 @@ if (existsSync(rootEnvPath)) process.loadEnvFile(rootEnvPath)
 
 const IN = process.env.WEB_DIR ?? join(__dirname, '..', '..', 'dodumodu_site', 'dist')
 const OUT = process.env.OUT ?? join(__dirname, '..', 'src', 'generated', 'site.ts')
+// The static-assets directory wrangler.toml serves BEFORE the Worker runs (see src/services/storefrontAssets.ts).
+const ASSETS_OUT = process.env.ASSETS_OUT ?? join(__dirname, '..', 'public-assets')
 const read = (f) => readFileSync(join(IN, f), 'utf8')
 const sha = (s, enc) => createHash('sha256').update(s).digest(enc)
 const etag = (s) => `"${sha(s, 'hex').slice(0, 16)}"`
@@ -176,6 +178,11 @@ const jsMatch = baseHtml.match(SCRIPT)
 if (!jsMatch) throw new Error('index.html must contain <script src="..." defer></script>')
 const jsPath = jsMatch[1]
 const js = read(jsMatch[1])
+// The bot check's own file (check.<hash>.min.js, see dodumodu_site/build/bundle.mjs): a second script the page fetches at the first
+// selection in the form. Optional, so a site build from before the split still works.
+const checkJsName = readdirSync(IN).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
+const checkJsPath = checkJsName ? `/${checkJsName}` : ''
+const checkJs = checkJsName ? read(checkJsName) : ''
 
 // 1c) strict CSP validation + hashes
 const bad = baseHtml.match(/\sstyle="|\son[a-z]+="/)
@@ -403,14 +410,118 @@ const out =
   })) +
   lit('APP_JS', js) +
   lit('APP_JS_PATH', jsPath) +
+  lit('CHECK_JS', checkJs) +
+  lit('CHECK_JS_PATH', checkJsPath) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
 writeFileSync(OUT, out)
+
+// ---------------------------------------------------------------------------
+// 5) The same pages as STATIC ASSETS, so a page view never starts the Worker (and never counts against its request quota).
+//
+// The pages are only emitted when this build really baked the published products AND could read what the Worker writes into
+// every page (its Turnstile key and order address). A build that cannot (an application build with no WORKER_URL, an unreachable
+// Worker) emits NO page, robots.txt or sitemap.xml: an empty catalog page there would sit in front of the Worker and hide the
+// pages it can still serve from its own copy. The JS bundle, thank-you page and headers are always written.
+// ---------------------------------------------------------------------------
+let runtime = null
+if (!bootstrap && Object.keys(PRODUCTS).length > 0) {
+  try {
+    const live = await ci('/runtime-config')
+    runtime = {
+      // A repository Variable wins, exactly as it does at deploy time (`wrangler deploy --var TURNSTILE_SITE_KEY:...`).
+      turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY ?? '').trim() || String(live.turnstileSiteKey ?? ''),
+      orderPublicApi: String(live.orderPublicApi ?? ''),
+      adminBasePath: String(live.adminBasePath ?? ''),
+      imageKeyPrefix: String(live.imageKeyPrefix ?? 'uploads'),
+    }
+  } catch (err) {
+    if (err?.status === 404) {
+      // The Worker that is live now predates /ci/runtime-config (this very deploy brings it), so the settings it writes into pages
+      // cannot be read yet. Guessing them could ship a page without its bot check, so NO static page is emitted by this build: the
+      // Worker keeps serving them, and the next build (which can read the settings) switches them to static assets.
+      console.warn("build-site: the live Worker has no /ci/runtime-config yet (first deploy of static assets); static pages are skipped this once. Run the deploy again afterwards.")
+    } else if (wantSnapshots) throw new Error(`cannot read the Worker's page settings (GET /ci/runtime-config): ${String(err?.message ?? err).slice(0, 200)}`)
+    else console.warn(`build-site: ${String(err?.message ?? err).slice(0, 160)}; static pages are NOT emitted, the Worker keeps serving them.`)
+  }
+}
+// Loaded here, not at the top: other scripts and tests import this file under plain Node (for buildCsp, extractPageParts), which cannot
+// load TypeScript. Only a real build runs through tsx.
+const { buildAssetFiles, collectMediaKeys, parseInlineMode } = await import('../src/services/storefrontAssets.ts')
+const { parseAvifMode } = await import('../src/services/avifPage.ts')
+const { addAvifTwins } = await import('./avif-encode.mjs')
+const inlineMode = parseInlineMode(process.env.INLINE_JS)
+const { mediaOrigin } = await import('../src/middleware/securityHeaders.ts')
+// Uploaded photos the pages use, fetched from the live Worker and shipped as static files at the SAME /media/... addresses, so the
+// page needs no change and an image view stops costing a Worker request and an R2 read. Best effort by design: an image that cannot
+// be fetched is simply left to the Worker, which still serves it, so this can never break a page.
+const mediaFiles = new Map()
+if (runtime) {
+  const hosts = [workerUrl, siteUrl].map((u) => { try { return new URL(u).host } catch { return '' } })
+  const keys = collectMediaKeys(Object.values(PRODUCTS).map((p) => p.html), hosts, runtime.imageKeyPrefix || 'uploads')
+  const MAX_FILE = 8 * 1024 * 1024, MAX_TOTAL = 150 * 1024 * 1024
+  let total = 0, skipped = 0
+  const queue = [...keys]
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let key = queue.shift(); key !== undefined; key = queue.shift()) {
+      try {
+        const res = await fetch(`${workerUrl}/media/${key.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(20_000) })
+        const bytes = res.ok && /^image\//i.test(res.headers.get('content-type') ?? '') ? Buffer.from(await res.arrayBuffer()) : null
+        if (!bytes || bytes.length > MAX_FILE || total + bytes.length > MAX_TOTAL) { skipped += 1; continue }
+        total += bytes.length
+        mediaFiles.set(`media/${key}`, bytes)
+      } catch { skipped += 1 }
+    }
+  }))
+  console.log(`  media: ${mediaFiles.size} image(s), ${(total / 1024).toFixed(0)} KB shipped as static files${skipped ? `; ${skipped} left to the Worker` : ''}`)
+}
+
+// AVIF twins (IMAGE_AVIF=off|ab|on, default off). Twins are encoded only when the mode asks for them, only for photos that ship as
+// static files, and only kept where they are really smaller; the page transform (avifPage) then names only twins that exist.
+// TEMPORARY test default: with IMAGE_AVIF unset the build behaves as 'ab' (WebP pages untouched, plus the noindex AVIF copy at /<slug>/avif/).
+// To revert: change 'ab' to 'off' here (one word). Setting IMAGE_AVIF=off always wins over this default.
+const AVIF_WHEN_UNSET = 'ab'
+const avifMode = parseAvifMode(process.env.IMAGE_AVIF, AVIF_WHEN_UNSET)
+let avifFiles = new Set()
+if (avifMode !== 'off' && mediaFiles.size > 0) {
+  const t = await addAvifTwins(mediaFiles)
+  avifFiles = t.files
+  console.log(`  avif: ${t.kept} of ${t.tried} photo(s) have an AVIF twin${t.kept ? ` (${(t.bytesWebp / 1024).toFixed(0)} KB -> ${(t.bytesAvif / 1024).toFixed(0)} KB, ${(100 * (t.bytesAvif - t.bytesWebp) / t.bytesWebp).toFixed(0)}%)` : ''}; mode ${avifMode}`)
+}
+const assetFiles = await buildAssetFiles({
+  pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
+  flagshipSlug,
+  thankYouHtml: read('thank-you.html'),
+  js,
+  jsPath,
+  inlineMode,
+  avifMode,
+  avifFiles,
+  checkJs,
+  checkJsPath,
+  siteUrl: runtime ? siteUrl : '',
+  imageOrigin: mediaOrigin(parts.imageDeliveryBase),
+  runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },
+  mediaPrefix: runtime ? (runtime.imageKeyPrefix || 'uploads') : undefined,
+})
+
+rmSync(ASSETS_OUT, { recursive: true, force: true })
+for (const [file, body] of Object.entries(assetFiles)) {
+  const target = join(ASSETS_OUT, file)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, body)
+}
+for (const [file, bytes] of mediaFiles) {
+  const target = join(ASSETS_OUT, file)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, bytes)
+}
+console.log(`  static assets: ${Object.keys(assetFiles).length + mediaFiles.size} file(s) in ${ASSETS_OUT}${runtime ? '' : ' (no pages: the Worker serves them)'}`)
 // What the verifier must find on the live pages once this build is deployed.
 writeFileSync(
   join(dirname(OUT), 'build-meta.json'),
-  JSON.stringify({ buildId: BUILD_ID, expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
+  JSON.stringify({ buildId: BUILD_ID, staticPages: Boolean(runtime), inlineMode, avifMode, avifPages: Object.keys(assetFiles).filter((f) => f.endsWith('/avif/index.html')).map((f) => f.split('/')[0]), avifOnPages: avifMode === 'on' ? Object.entries(assetFiles).filter(([f, h]) => f.endsWith('/index.html') && !f.includes('/avif/') && !f.includes('/fast/') && /type="image\/avif"/.test(h)).map(([f]) => f.split('/')[0]) : [], runtime, media: [...mediaFiles.keys()], checks: Object.fromEntries(Object.entries(PRODUCTS).map(([slug, p]) => [slug, p.botCheckEnabled])), expected: Object.fromEntries(products.filter((p) => PRODUCTS[p.slug]).map((p) => [p.slug, p.publishRef])) }, null, 2),
 )
 
 const kb = (s) => (Buffer.byteLength(s) / 1024).toFixed(1) + ' KB'

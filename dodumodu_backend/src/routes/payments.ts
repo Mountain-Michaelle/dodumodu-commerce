@@ -376,7 +376,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
       eventType: "payment_review_required",
       payload: { orderId: order.id, reference: order.reference, amount: order.amount, currency: order.currency, reason: "callback_verification_mismatch" },
     }).onConflictDoNothing();
-    const destination = new URL("/thank-you.html", c.env.SITE_URL);
+    const destination = new URL("/thank-you", c.env.SITE_URL);
     destination.searchParams.set("reference", order.reference);
     return c.redirect(destination.toString(), 303);
   }
@@ -397,7 +397,7 @@ paymentsRoute.get("/paystack/callback", async (c) => {
       providerStatus: verified.rawStatus,
     });
   }
-  const destination = new URL("/thank-you.html", c.env.SITE_URL);
+  const destination = new URL("/thank-you", c.env.SITE_URL);
   destination.searchParams.set("reference", order.reference);
   return c.redirect(destination.toString(), 303);
 });

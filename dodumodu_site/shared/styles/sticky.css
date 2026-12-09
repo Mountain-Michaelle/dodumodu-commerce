@@ -32,17 +32,25 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 .cta-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:14px 18px;border-radius:var(--radius-md);background:var(--color-primary-dark);color:#fff;font-size:1rem;font-weight:700;text-align:center;text-decoration:none;touch-action:manipulation;box-shadow:0 6px 16px rgba(8,77,2,.22)}
 .cta-btn:hover{background:#0a5f03;text-decoration:none}
 .cta-btn:active{transform:translateY(1px)}
-.cta-btn:focus-visible{outline:3px solid rgba(207,127,0,.5)}
+.cta-btn:focus-visible{outline:3px solid var(--color-primary-text);outline-offset:3px}
 .cta-summary{margin:var(--space-3) 0 var(--space-4)}
 .cta-band{text-align:center}
 .cta-band h2{margin:0 0 var(--space-2)}
 .cta-line{margin:0 0 var(--space-4);color:var(--color-text-muted);font-size:.92rem}
 .cta-note{margin:var(--space-3) 0 0;font-size:.8rem;color:var(--color-text-muted)}
 /* Admin-managed CTA copy: readable measure, safe wrapping, a closed set of alignments and one optional panel. */
-.cta-copy{max-width:62ch;margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
+.cta-copy{margin-inline:auto;line-height:1.6;overflow-wrap:anywhere}
 .cta-copy+.cta-copy{margin-top:calc(-1 * var(--space-2))}
 .cta-copy--left{text-align:left}.cta-copy--center{text-align:center}.cta-copy--right{text-align:right}.cta-copy--justify{text-align:justify;hyphens:auto}
+/* Admin-chosen text size, in rem so a phone's own font setting still applies: 1rem = 16px and 1.25rem = 20px at the default setting. */
+.cta-copy--fs16{font-size:1rem}.cta-copy--fs20{font-size:1.25rem}
 .cta-copy--panel{padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-cta-panel);color:var(--color-text);box-shadow:var(--shadow-card)}
+/* Justified text needs a long line: on a phone, 20px leaves only 3-4 words per line and the gaps stretch to several times a normal space.
+   So on phones a justified description is shown at 16px at most (the 20px choice still applies from 481px up) and its panel gives the
+   text a little more width. */
+@media (max-width:480px){.cta-copy--justify.cta-copy--fs20{font-size:1rem}.cta-copy--justify.cta-copy--panel{padding-left:12px;padding-right:12px}}
+@media (max-width:340px){.cta-copy--justify.cta-copy--panel{padding-left:8px;padding-right:8px}}
+.cta-copy--justify{text-wrap:pretty}
 .order-intro{margin:0;overflow-wrap:anywhere}.order-intro+.order-intro{margin-top:var(--space-2)}
 .cta-stack{display:grid;gap:var(--space-3);max-width:420px;margin:0 auto}
 .submit-note{margin:0 0 var(--space-3);font-size:.82rem;color:var(--color-text-muted);text-align:center}
@@ -63,7 +71,7 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
   body.stick-on:not(.dock-off) .order-dock{visibility:visible;transform:none;transition:transform .25s ease}
   .order-dock-btn{display:flex;align-items:center;justify-content:center;max-width:420px;min-height:48px;margin:0 auto;padding:12px 20px;border-radius:999px;background:rgba(8,77,2,.88);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:1rem;font-weight:700;text-decoration:none;text-shadow:0 1px 1px rgba(0,0,0,.35);box-shadow:0 4px 14px rgba(43,35,32,.2);pointer-events:auto;-webkit-tap-highlight-color:transparent}
   .order-dock-btn:active{transform:translateY(1px)}
-  .order-dock-btn:focus-visible{outline:3px solid rgba(207,127,0,.5)}
+  .order-dock-btn:focus-visible{outline:3px solid var(--color-primary-text);outline-offset:3px}
 }
 /* a landscape phone has no height to spare: the bar would cover a third of the screen */
 @media (max-width:767px) and (max-height:430px){.order-dock{display:none}}

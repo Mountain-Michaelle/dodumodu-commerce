@@ -629,6 +629,11 @@ export const orderTimings = pgTable("order_timings", {
   stallMs: integer("stall_ms"), // the browser's wait before the request could start
   downloadMs: integer("download_ms"), // first byte -> last byte of the answer
   warm: boolean("warm"), // true = the connection warm-up had been sent before this order
+  pageVariant: text("page_variant"), // 'i' = script inside the page, 'e' = separate file (migrations/0051)
+  pageReadyMs: integer("page_ready_ms"), // navigation start -> order form ready
+  pageDclMs: integer("page_dcl_ms"), // navigation start -> DOMContentLoaded finished
+  pageBytes: integer("page_bytes"), // transfer size of the page document (0 = from cache)
+  repeatVisit: boolean("repeat_visit"), // the browser had opened a product page before
 }, (t) => ({ createdIdx: index("order_timings_created_idx").on(t.createdAt) }));
 
 export const visitorAnalyticsMeta = pgTable("visitor_analytics_meta", {

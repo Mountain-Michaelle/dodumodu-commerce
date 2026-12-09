@@ -224,7 +224,8 @@ function lazyTestimonialImg(cls, t, deliveryBase, mode, alt, size) {
   const src = imageUrl({ ...o, width: widths[widths.length - 1], quality: DEFAULT_QUALITY.testimonial })
   if (!src) return ''
   const set = srcsetFor(o)
-  return `<img class="${cls}" src="${escapeUrl(src)}"${set ? ` srcset="${escapeHtmlAttr(set)}" sizes="${TESTIMONIAL_SIZES}"` : ''} alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async" fetchpriority="low"${size}>`
+  // held like the carousel's later photos (data-src, released once the hero has loaded): they sit far below the first screen
+  return `<img class="${cls}" data-src="${escapeUrl(src)}"${set ? ` data-srcset="${escapeHtmlAttr(set)}" sizes="${TESTIMONIAL_SIZES}"` : ''} alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async" fetchpriority="low"${size}>`
 }
 
 function testimonialsSection(snapshot, deliveryBase, mode = 'transform') {
@@ -262,10 +263,13 @@ function trustRow(page) {
 
 // Plain admin copy becomes escaped paragraphs: blank lines separate paragraphs and
 // single line breaks become <br>. No submitted HTML or inline CSS is accepted.
-export function textParagraphs(text, className) {
+export function textParagraphs(text, className, hyphenate) {
+  // hyphenate (optional): inserts soft hyphens (U+00AD) so justified lines can break inside long words. They are invisible unless a
+  // line actually breaks there, and escapeHtml leaves them alone. Supplied by the node-side entry (render-product.mjs) only.
+  const prepare = typeof hyphenate === 'function' ? (line) => hyphenate(line) : (line) => line
   return String(text ?? '').replace(/\r\n?/g, '\n').split(/\n\s*\n/)
     .map((paragraph) => paragraph.trim()).filter(Boolean)
-    .map((paragraph) => `<p class="${className}">${paragraph.split('\n').map((line) => escapeHtml(line.trim())).join('<br>')}</p>`)
+    .map((paragraph) => `<p class="${className}">${paragraph.split('\n').map((line) => escapeHtml(prepare(line.trim()))).join('<br>')}</p>`)
     .join('')
 }
 
@@ -273,13 +277,13 @@ const CTA_IDS = {
   middleCta: { section: 'cta-middle', title: 'cta-mid-title' },
   finalCta: { section: 'cta-final', title: 'cta-end-title' },
 }
-function ctaSection(key, page, storefront, orderEnabled) {
+function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
   const config = storefront[key]
   const ids = CTA_IDS[key]
   const title = sectionTitle(page, key, DEFAULT_SECTION_TITLES[key])
   const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
   const description = config.showDescription
-    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}`)
+    ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`, config.alignment === 'justify' ? hyphenate : undefined)
     : ''
   // A button only points at the order form while that form is on the page.
   const button = config.showButton && orderEnabled && config.buttonText.trim()
@@ -290,11 +294,18 @@ function ctaSection(key, page, storefront, orderEnabled) {
   return `<section class="section cta-band" id="${ids.section}" ${label}>${heading}${description}${button}${note}</section>`
 }
 
-function footerLinks(storefront, orderEnabled) {
-  return storefront.footer.links.filter((link) => {
-    if (!link.label.trim() || !isSafeFooterHref(link.href)) return false
-    return orderEnabled || link.href.trim() !== '#order-form'
-  }).map((link) => `<li><a href="${escapeUrl(link.href.trim())}">${escapeHtml(link.label.trim())}</a></li>`).join('')
+// This page is a lead funnel: nothing on it may lead away from it. A footer link is kept only if it stays on the page (#anchor), is
+// customer care (tel:, mailto:), or is a site path, which is sent to THIS product page (so a saved "/" Home link cannot reach the homepage).
+// Any other destination (https://, another path) is dropped, even if an older save still holds it.
+function footerLinks(storefront, orderEnabled, home) {
+  return storefront.footer.links.flatMap((link) => {
+    const label = link.label.trim()
+    const href = String(link.href ?? '').trim()
+    if (!label || !isSafeFooterHref(href)) return []
+    if (href === '#order-form' && !orderEnabled) return []
+    const target = href.startsWith('/') ? (href === '/' ? home : '') : /^(#|tel:|mailto:)/i.test(href) ? href : ''
+    return target ? [`<li><a href="${escapeUrl(target)}">${escapeHtml(label)}</a></li>`] : []
+  }).join('')
 }
 
 /**
@@ -370,7 +381,10 @@ export function renderProductWith(template, snapshot, opts = {}) {
     const set = i === 0 ? heroSrcset : srcsetFor({ key: img.r2Key, slot: 'gallery', mode: imageMode, deliveryBase })
     const alt = i === 0 ? heroAlt : (img.altText ?? '')
     const dim = widths[widths.length - 1]
-    return `<div class="carousel-slide"><img src="${escapeUrl(src)}"${set ? ` srcset="${escapeHtmlAttr(set)}" sizes="${escapeHtmlAttr(DEFAULT_SIZES.gallery)}"` : ''} alt="${escapeHtmlAttr(alt)}" width="${dim}" height="${dim}"${i === 0 ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></div>`
+    // Photos after the first are HELD (data-src): printed as ordinary src they were fetched at the same moment as the hero and shared a slow
+    // connection with it. releaseHeldImages() (site bundle) turns them into real src/srcset as soon as the hero has loaded.
+    const held = i === 0 ? ['src', 'srcset'] : ['data-src', 'data-srcset']
+    return `<div class="carousel-slide"><img ${held[0]}="${escapeUrl(src)}"${set ? ` ${held[1]}="${escapeHtmlAttr(set)}" sizes="${escapeHtmlAttr(DEFAULT_SIZES.gallery)}"` : ''} alt="${escapeHtmlAttr(alt)}" width="${dim}" height="${dim}"${i === 0 ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></div>`
   }
   const slides = heroSrcOpt ? images.map(slideHtml).join('') : ''
   const heroHtml = slides
@@ -422,6 +436,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
       ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Place your order now')}</a></div>` : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
+    PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
     CATEGORY_TEXT: escapeHtml(storefront.nav.categoryText),
     BREADCRUMB_NAME: escapeHtml(p.name),
@@ -443,9 +458,9 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ORDER_SUBMIT_NOTE: storefront.order.submitNote.trim()
       ? `<p class="submit-note">${escapeHtml(storefront.order.submitNote.trim())}</p>` : '',
     ...orderLabelSlots,
-    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled),
-    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled),
-    FOOTER_LINKS: footerLinks(storefront, orderEnabled),
+    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled, opts.hyphenate),
+    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled, opts.hyphenate),
+    FOOTER_LINKS: footerLinks(storefront, orderEnabled, `/${snapshot.slug}/`),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
     STATE_OPTIONS: stateOptions(),

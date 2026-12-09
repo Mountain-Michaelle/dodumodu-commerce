@@ -152,7 +152,7 @@ setQuantity(5);
 assert.equal(codRadio.disabled, true, "COD is withdrawn at the bulk ceiling");
 assert.equal(codOption.dataset.unavailable, "true");
 assert.equal(payNowRadio.checked, true, "a checked COD radio is moved back to pay now");
-assert.ok(/up to 4/.test(qtyNote.textContent) && /pay online/.test(qtyNote.textContent), `bulk reason is explained under the quantity: ${qtyNote.textContent}`);
+assert.ok(/up to 4/.test(qtyNote.textContent) && /pay now/.test(qtyNote.textContent), `bulk reason is explained under the quantity: ${qtyNote.textContent}`);
 assert.equal(qtyNote.dataset.tone, "info", "the notice reuses the message design (info tone), not an error");
 assert.equal(codHint.textContent, "", "the payment hint does not repeat the bulk sentence");
 console.log("PASS: COD withdrawn at quantity 5 and the selection corrected to pay now");

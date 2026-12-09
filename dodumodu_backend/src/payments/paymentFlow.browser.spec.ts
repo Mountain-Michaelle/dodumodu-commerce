@@ -34,6 +34,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f))!;
+const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f));
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f))!;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
@@ -182,9 +183,10 @@ before(async () => {
     const u = req.url!.split("?")[0];
     try {
       if (u === "/product") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PRODUCT_HTML);
+      if (CHECK && u === `/${CHECK}`) return void res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
       if (u === `/${JS}`) return void res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
       if (u.startsWith("/media/")) return void res.writeHead(200, { "content-type": "image/png" }).end(PNG);
-      if (u === "/thank-you.html") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(THANK_YOU());
+      if ((u === "/thank-you" || u === "/thank-you.html")) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(THANK_YOU());
       // Everything else is the real Worker.
       const body = ["GET", "HEAD"].includes(req.method!) ? undefined : await readBody(req);
       const headers = new Headers();
@@ -325,7 +327,7 @@ test("HAPPY PATH: Pay now -> hosted checkout -> pay -> back on the site, order i
   assert.ok(preAttempt.checkoutUrl?.startsWith("https://checkout.paystack.com/"));
 
   await s.page.click("#pay");
-  await s.page.waitForURL("**/thank-you.html**", { timeout: 10_000 });
+  await s.page.waitForURL("**/thank-you**", { timeout: 10_000 });
   await s.page.waitForFunction(() => /Payment successful/.test(document.body.innerText), null, { timeout: 15_000 });
   console.log(`  [timing] tap Pay (on Paystack) -> "payment confirmed" shown: ${Date.now() - s.log.t.atCheckout} ms`);
 
@@ -415,7 +417,7 @@ test("AMOUNT MISMATCH: provider says a different amount -> NOT paid, flagged for
   await toCheckout(s);
   fake.verifyAmountDelta = -100; // Paystack reports N1 less than the order
   await s.page.click("#pay");
-  await s.page.waitForURL("**/thank-you.html**", { timeout: 10_000 });
+  await s.page.waitForURL("**/thank-you**", { timeout: 10_000 });
   await settleBackground();
   const order = (await ordersOf(s)).slice(-1)[0];
   await waitFor(async () => (await auditFor(order.id)).some((e) => /mismatch/.test(e.eventType)), 6000, "mismatch audit event");

@@ -16,7 +16,7 @@ import { isNonProduction } from "../config/environment";
 
 const inlineHashes = new Map<string, string>();
 
-async function sha256b64(text: string): Promise<string> {
+export async function sha256b64(text: string): Promise<string> {
   const cached = inlineHashes.get(text);
   if (cached) return cached;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

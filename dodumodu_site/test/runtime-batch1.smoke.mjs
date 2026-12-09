@@ -1,5 +1,5 @@
 import { JSDOM, VirtualConsole } from "jsdom";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 
 /* Batch 1 runtime corrections, against the BUILT page and bundle (npm run build first):
@@ -57,6 +57,17 @@ async function boot({ mutate, respond } = {}) {
   window.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, ms === 10000 ? 300 : ms === 600 ? 40 : ms, ...a);
   window.requestIdleCallback = (fn) => realSetTimeout(() => fn({ didTimeout: false }), 5);
   window.cancelIdleCallback = (id) => window.clearTimeout(id);
+  // jsdom fetches no external script: the bot check's own file (check.<hash>.min.js, fetched at the first form selection) is served from dist.
+  const checkName = readdirSync(new URL(".", DIST)).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f));
+  const headAppend = window.document.head.appendChild.bind(window.document.head);
+  window.document.head.appendChild = (node) => {
+    if (node && node.tagName === "SCRIPT" && /\/check\.[a-f0-9]{8}\.min\.js$/.test(node.src || "")) {
+      (window.__checkRequests ??= []).push(node.src);
+      realSetTimeout(() => { window.eval(readFileSync(new URL(checkName, DIST), "utf8")); node.onload && node.onload(); }, 5);
+      return node;
+    }
+    return headAppend(node);
+  };
   if (mutate) mutate(window, window.document);
   window.eval(js);
   await sleep(60);
@@ -270,6 +281,20 @@ async function withCheck(opts = {}) {
   const last = () => { try { return JSON.parse(t.window.sessionStorage.getItem("skincare_last_order")); } catch { return null; } };
   return { ...t, status, button, solve, last };
 }
+
+// 4-lazy. the bot check's own file is not fetched at load; the first selection in the form fetches it once, and the check then runs as before
+{
+  const t = await withCheck();
+  await sleep(200);
+  assert.equal((t.window.__checkRequests || []).length, 0, "nothing for the check is requested at page load");
+  const field = t.doc.querySelector("[name='customerName']");
+  field.dispatchEvent(new t.window.FocusEvent("focusin", { bubbles: true })); await sleep(60);
+  field.dispatchEvent(new t.window.FocusEvent("focusin", { bubbles: true })); await sleep(60);
+  assert.equal(t.window.__checkRequests.length, 1, "the first selection fetches it, once");
+  assert.ok(t.window.document.head.querySelector('script[src*="challenges.cloudflare.com"]'));
+  t.window.close();
+}
+console.log("PASS  bot check file: not fetched at load, fetched once at the first form selection");
 
 // 4a. a fresh token is already in the form: it goes out with the order, straight away
 {

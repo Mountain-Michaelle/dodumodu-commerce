@@ -40,7 +40,7 @@ const mk = (over = {}) => {
       });
       return true;
     }
-    if (u === "/thank-you.html") return res.writeHead(200, { "content-type": "text/html" }).end("<p>thanks</p>"), true;
+    if ((u === "/thank-you" || u === "/thank-you.html")) return res.writeHead(200, { "content-type": "text/html" }).end("<p>thanks</p>"), true;
     return false;
   };
   return { st, handle };

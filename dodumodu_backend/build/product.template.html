@@ -37,7 +37,7 @@
 {{SVG_SPRITE}}
 {{SKIP_LINK}}
 <header class="site-header" role="banner"{{HEADER_STICK_ATTRS}}>
-<a href="/" class="site-logo"><svg class="dm" viewBox="1 -16 2142 504" width="136" height="32" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
+<a href="{{PRODUCT_HOME}}" class="site-logo"><svg class="dm" viewBox="1 -16 2142 504" width="136" height="32" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
 <nav class="site-nav" aria-label="Main Navigation">
 {{NAV_CTA}}
 </nav>
@@ -46,11 +46,11 @@
 <nav aria-label="Breadcrumb">
 <ol class="breadcrumbs" itemscope itemtype="https://schema.org/BreadcrumbList">
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-<a itemprop="item" href="/"><span itemprop="name">{{HOME_TEXT}}</span></a>
+<a itemprop="item" href="{{PRODUCT_HOME}}"><span itemprop="name">{{HOME_TEXT}}</span></a>
 <meta itemprop="position" content="1">
 </li>
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-<a itemprop="item" href="/#products"><span itemprop="name">{{CATEGORY_TEXT}}</span></a>
+<a itemprop="item" href="{{PRODUCT_HOME}}"><span itemprop="name">{{CATEGORY_TEXT}}</span></a>
 <meta itemprop="position" content="2">
 </li>
 <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem" aria-current="page">
@@ -107,7 +107,7 @@
 <div class="quantity-row">
 <div class="quantity-stepper" id="quantity-stepper">
 <button type="button" class="quantity-stepper-btn" data-action="decrement" aria-label="Decrease quantity"><span aria-hidden="true">&minus;</span></button>
-<input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required aria-label="Item quantity">
+<input id="quantity-input" name="quantity" type="number" min="1" max="{{MAX_ORDER_QUANTITY}}" value="1" inputmode="numeric" required>
 <button type="button" class="quantity-stepper-btn" data-action="increment" aria-label="Increase quantity"><span aria-hidden="true">+</span></button>
 </div>
 </div>
@@ -134,13 +134,13 @@
 </div>
 <div class="field" data-field="address">
 <label for="address">{{LABEL_ADDRESS}}</label>
-<textarea id="address" name="address" rows="2" required placeholder="House/Street number, landmark, area"></textarea>
+<textarea id="address" name="address" rows="2" autocomplete="street-address" required placeholder="House/Street number, landmark, area"></textarea>
 <div class="field-error"></div>
 </div>
 <div class="field-row">
 <div class="field" data-field="state">
 <label for="state">{{LABEL_STATE}}</label>
-<select id="state" name="state" required>
+<select id="state" name="state" autocomplete="address-level1" required>
 <option value="">Select your state</option>
 {{STATE_OPTIONS}}
 </select>
@@ -170,7 +170,7 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <input type="radio" name="paymentMethod" value="pay_now"><span class="radio-copy"><strong>Pay Now</strong><small>Secure online payment. Your order is confirmed only after we verify the payment.</small></span>
 </label>
 <label class="radio-option" data-pay-option="cod">
-<input type="radio" name="paymentMethod" value="cod"><span class="radio-copy"><strong>Pay on Delivery</strong><small>Pay when the package arrives, if your state and quantity are eligible.</small></span>
+<input type="radio" name="paymentMethod" value="cod"><span class="radio-copy"><strong>Pay on Delivery</strong><small>Pay when the package arrives, where available.</small></span>
 </label>
 </div>
 </fieldset>
@@ -205,7 +205,7 @@ It's past our same-day cutoff &mdash; we'll still note your preference, but deli
 <!--section:footer:start-->
 <footer class="site-footer" role="contentinfo">
 <div class="footer-brand-row">
-<a href="/" class="footer-brand"><svg class="dm dm-foot" viewBox="1 -16 2142 504" width="120" height="28" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
+<a href="{{PRODUCT_HOME}}" class="footer-brand"><svg class="dm dm-foot" viewBox="1 -16 2142 504" width="120" height="28" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg><span class="visually-hidden">DODUMODU</span></a>
 </div>
 <ul class="footer-links">{{FOOTER_LINKS}}</ul>
 {{FOOTER_COPY}}

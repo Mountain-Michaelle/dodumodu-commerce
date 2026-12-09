@@ -34,6 +34,7 @@ const MOCK_PAGE_DATA = {
 const UNIT_PRICE_NAIRA = 15000; // ₦15,000, from the price above (which is in kobo)
 
 const CONFIRMED_COD = {
+  page: "/glow-serum/",
   reference: "ddmd-9f2c41ab07e5d30",
   status: "confirmed_cod",
   unitPrice: 1500000,
@@ -232,7 +233,8 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   // refreshed or shared thank-you page, and guarantees nothing about the form.
   const back = doc.querySelector("a.back-link");
   assert.ok(back, "the thank-you page offers a way back");
-  assert.equal(back.getAttribute("href"), "/", "it goes back to the store");
+  assert.equal(back.getAttribute("href"), "/glow-serum/", "it goes back to the product page the order came from, never the homepage");
+  assert.equal(doc.querySelector("a.brand-bar").getAttribute("href"), "/glow-serum/", "the logo too");
   assert.ok(back.textContent.trim().length > 0, "the control is labelled, not a bare arrow");
 
   // Informational: what kind of order this is, and what happens next.

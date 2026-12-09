@@ -8,3 +8,6 @@ dist/
 **/.media/
 *.log
 .wrangler/
+
+# Static assets written by dodumodu_backend/scripts/build-site.mjs
+dodumodu_backend/public-assets/

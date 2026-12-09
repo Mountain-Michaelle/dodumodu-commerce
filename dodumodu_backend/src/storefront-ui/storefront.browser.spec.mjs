@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { extractPageParts, buildCsp, inlineScriptHashes, assertScriptsCovered } from "../../scripts/build-site.mjs";
 import { renderProduct } from "../../build/render-product.mjs";
+import { avifPage } from "../services/avifPage.ts";
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -28,6 +29,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
+const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -37,7 +39,7 @@ const SITEKEY = "0x4AAAAAAAtest123";
 const parts = extractPageParts(SOURCE);
 const snapshot = {
   publishRef: "pub_0123456789abcdef0123", slug: "serum-two",
-  product: { id: 7, slug: "serum-two", name: "Serum Two", description: "d", price: 1500000, packageOptions: [{ id: 1, label: "One bottle" }, { id: 2, label: "Two bottles" }] },
+  product: { id: 7, slug: "serum-two", name: "Serum Two", description: "d", price: 1500000, packageOptions: [{ id: "pkg-one", label: "One bottle" }, { id: "pkg-two", label: "Two bottles" }] /* string ids, as stored: a radio value is always a string */ },
   page: { benefits: [{ icon: "shield", title: "B1", body: "x" }, { icon: "shield", title: "B2", body: "y" }], faq: [{ q: "q?", a: "a" }], howToUse: [{ title: "t", body: "b" }] },
   images: [{ r2Key: "uploads/p0.png", altText: "hero", width: 640, height: 640 }],
   testimonials: Array.from({ length: 6 }, (_, i) => ({ r2Key: i % 2 ? `uploads/t${i}.png` : null, title: `Customer ${i}`, description: `Said ${i}`, kind: "review" })),
@@ -55,17 +57,48 @@ const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos
 const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const HTML_CHECKOUT = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: [] }, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 }, freeDeliveryStates: ["Lagos", "Ogun"] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 
+// The same page with the script INSIDE it (INLINE_JS=ab|on), made by the real build function, under the same enforced policy.
+const { inlineAppScript } = await import("../services/inlineScriptPage.ts");
+const APP_JS = readFileSync(join(DIST, JS), "utf8");
+const HTML_INLINE = await inlineAppScript(HTML, { jsPath: `/${JS}`, js: APP_JS });
+const HTML_INLINE_BROKEN = HTML_INLINE.replace('type="text/plain">' + APP_JS.slice(0, 20), 'type="text/plain">/*changed after the hash was taken*/' + APP_JS.slice(0, 20));
+
+// A page whose packages carry discounts, so the discount badges and the price card (the small green text) are on screen for the a11y audit.
+const PRICED = [
+  { id: "pkg-one", label: "1 bottle", quantity: 1, price: 1500000, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 3, discountBps: 1000 }] },
+  { id: "pkg-two", label: "Sadoer collagen face cream and serum", quantity: 2, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 2, discountBps: 2500 }] },
+];
+const HTML_GALLERY = renderProduct({ ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// AVIF: the same gallery with AVIF twins (real AVIF files made by sharp), as the build would ship them; and a copy whose AVIF <source> has a
+// type this browser cannot use, which is what a browser without AVIF sees: it must fall back to the WebP/PNG <img> and still show every photo.
+const AVIF_BYTES = await (await import("sharp")).default({ create: { width: 8, height: 8, channels: 3, background: "#c33" } }).avif().toBuffer();
+const gallerySnap = { ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) };
+const galleryOpts = { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", imageMode: "derivative", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY };
+const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true).html;
+const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
+const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
+
 let server, base, browser;
 before(async () => {
   server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
+    if (u === "/serum-two-gallery") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_GALLERY);
+    else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
+    else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
+    else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
+    else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
+    else if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
+    else if (u.startsWith("/media/") && u.endsWith(".avif")) res.writeHead(200, { "content-type": "image/avif" }).end(AVIF_BYTES);
     else if (u.startsWith("/media/")) res.writeHead(200, { "content-type": "image/png" }).end(PNG);
-    else if (u === "/thank-you.html") res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
+    else if (u === "/order-timing") res.writeHead(204).end(); // the order-speed beacon
+    else if (u === "/health") res.writeHead(200, { "content-type": "application/json" }).end("{\"ok\":true}"); // the connection warm-up GET
+    else if ((u === "/thank-you" || u === "/thank-you.html")) res.writeHead(200, { "content-type": "text/html" }).end("<h1>THANKS</h1>");
     else res.writeHead(404).end();
   }).listen(0);
   base = `http://localhost:${server.address().port}`;
@@ -153,7 +186,7 @@ test("CSP is enforced in this browser, and the storefront itself raises no viola
   await p.waitForTimeout(900);
   assert.deepEqual(await t.violations(), [], "no CSP violation from the storefront on the form page (read before leaving it)");
   await p.click("button[type=submit]");
-  await p.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await p.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.deepEqual(ownErrors(t.log), [], "no console error or warning from the storefront");
   await t.ctx.close();
 });
@@ -208,7 +241,7 @@ test("Turnstile: a real cross-origin iframe is allowed by frame-src, freed after
   assert.equal(await page.$eval("#cf-turnstile iframe", (f) => f.getAttribute("sandbox")), "allow-scripts allow-same-origin", "the sandbox attribute is Cloudflare's, set from outside the application's code");
   await page.waitForFunction(() => !document.querySelector("#cf-turnstile iframe") && document.querySelector("input[name='turnstileToken']")?.value, null, { timeout: 8000 });
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.match(log.posts[0].turnstileToken, /^tok-/, "the order carries the token");
   assert.equal(log.requests.filter((r) => /\/frame/.test(r.url)).length, 1, "one challenge frame for the whole visit");
   assert.deepEqual(await violations().catch(() => []), []);
@@ -234,7 +267,7 @@ test("order button: an unexpected exception restores it in a real browser, and t
   assert.deepEqual(log.console.filter((m) => !/favicon/.test(m.text)), [], "nothing at all was written to the browser console");
   await page.evaluate(() => { window.__boom = false; });
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.ok(log.posts.length >= 1 && log.posts.length <= 2, "one send, or a quiet send plus the token send");
   assert.equal(log.orders.size, 1, "the retry is the same order");
   await ctx.close();
@@ -284,7 +317,7 @@ test("Pay on Delivery: an early tap never waits for the check: the order is sent
   await page.check('[name="paymentMethod"][value="cod"]');
   const t0 = Date.now();
   await page.click("button[type=submit]"); // tapped long before the human check can have finished
-  await page.waitForURL("**/thank-you.html", { timeout: 3000 });
+  await page.waitForURL("**/thank-you**", { timeout: 3000 });
   const took = Date.now() - t0;
   assert.ok(took < 2500, `COD was not blocked on Turnstile (${took} ms)`);
   assert.equal(log.posts.length, 1, "exactly one order request");
@@ -376,7 +409,7 @@ test("a reload while the order is in flight cannot create a second order: the sa
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   await fillForm(page, { keepKey: true });
   await page.click("button[type=submit]"); // no token yet after the reload: Place order holds for the check, then sends under the same key
-  await page.waitForURL("**/thank-you.html", { timeout: 10000 });
+  await page.waitForURL("**/thank-you**", { timeout: 10000 });
   assert.equal(log.posts.length, 2, "the page did send again after the reload...");
   assert.equal(log.posts[1].idempotencyKey, log.posts[0].idempotencyKey, "...under the SAME idempotency key");
   assert.equal(log.orders.size, 1, "so the server holds exactly one order");
@@ -420,8 +453,11 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or a state ou
   const cod = page.locator('[name="paymentMethod"][value="cod"]');
   const note = page.locator("#cod-qty-note");
   await page.selectOption("[name=state]", "Lagos");
+  await page.locator('label[for="package-0"]').click(); // a quantity only counts once a package is chosen: before that the page puts it back to 1
   const qty = page.locator("[name=quantity]");
   assert.ok(await qty.count() > 0, "the page has a quantity input");
+  await qty.fill("5"); await qty.dispatchEvent("input");
+  assert.equal(await qty.inputValue(), "5", "the quantity is kept once a package is chosen (the loop below would otherwise test nothing)");
   for (const n of [1, 5]) {
     await qty.fill(String(n)); await qty.dispatchEvent("input");
     assert.equal(await cod.isDisabled(), false, `${n} item(s): Pay on delivery is offered`);
@@ -433,7 +469,7 @@ test("Payment choice: up to 5 items offer both options; 6 or more (or a state ou
   assert.equal(await cod.isDisabled(), true, "6 items: Pay on delivery is switched off even though it was selected");
   assert.equal(await page.locator('[name="paymentMethod"]:checked').getAttribute("value"), "pay_now", "and Pay now is the one option");
   const text = await note.textContent();
-  assert.ok(/up to 5/.test(text) && /pay online/i.test(text), `friendly note: ${text}`);
+  assert.ok(/up to 5/.test(text) && /pay now/i.test(text), `friendly note: ${text}`);
   assert.equal(await note.getAttribute("data-tone"), "info", "uses the existing message design, as information, not an error");
   await qty.fill("5"); await qty.dispatchEvent("input");
   assert.equal(await cod.isDisabled(), false, "back to 5: offered again");
@@ -497,7 +533,7 @@ test("a Pay on delivery order is a success: it still goes to the thank-you page"
   await page.selectOption("[name=state]", "Lagos");
   await page.check('[name="paymentMethod"][value="cod"]');
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 9000 });
+  await page.waitForURL("**/thank-you**", { timeout: 9000 });
   await ctx.close();
 });
 
@@ -541,22 +577,22 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   await page.selectOption("[name=state]", "Ogun");
   assert.equal(await text("#delivery-note"), "Free delivery.");
   await page.selectOption("[name=state]", "Benue");
-  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(await text("#delivery-note"), "Delivery may attract extra charges.");
   await page.selectOption("[name=state]", "Abuja");
-  assert.equal(await text("#delivery-note"), "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(await text("#delivery-note"), "Delivery may attract extra charges.");
   // Every state the form offers, one by one: free delivery for exactly the backend's list (Lagos, Ogun), waybill for all the others.
   const offered = await page.$$eval("[name=state] option", (o) => o.map((x) => x.value).filter(Boolean));
   assert.equal(offered.length, 37);
   for (const st of offered) {
     await page.selectOption("[name=state]", st);
-    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Waybill is paid separately to the delivery rider on arrival.";
+    const want = st === "Lagos" || st === "Ogun" ? "Free delivery." : "Delivery may attract extra charges.";
     assert.equal(await text("#delivery-note"), want, `delivery note for ${st}`);
   }
   assert.equal(await page.locator('[name="paymentMethod"][value="pay_now"]').isDisabled(), false, "Pay Now is available in every state");
 
   // The payment explainer, and the review follows the choices without touching the amount.
   assert.ok((await text('[data-pay-option="pay_now"]')).includes("Secure online payment. Your order is confirmed only after we verify the payment."));
-  assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, if your state and quantity are eligible."));
+  assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, where available."));
   await page.selectOption("[name=state]", "Kano");
   assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
   // Complete the form (no WhatsApp number): the review now opens, growing downward rather than jumping.
@@ -578,8 +614,9 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(r.Subtotal, "₦15,000");
   assert.equal(r["Discount saved"], "None");
   assert.equal(r["Product amount"], undefined, "the Product amount row is not part of the review");
-  assert.equal(r.Payment, "Pay Now (secure online payment)", "Pay Now was chosen for the customer, and the review says so");
-  assert.equal(r.Delivery, "Waybill is paid separately to the delivery rider on arrival.");
+  assert.equal(r.Payment, "Pay Now", "Pay Now was chosen for the customer, and the review says so");
+  assert.equal(r.Delivery, undefined, "the review has no Delivery row");
+  assert.equal(r["Total to pay"], "₦15,000");
   assert.equal(r["Delivery Day"], "Tomorrow");
   await page.locator("#order-review").screenshot({ path: process.env.SHOTS_DIR ? `${process.env.SHOTS_DIR}/review-open.png` : "/tmp/review-open.png" });
   // Breaking the form closes it again.
@@ -605,7 +642,7 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   await page.evaluate(() => { const d = document.querySelector("[name=deliveryDate]"); const o = [...d.options].find((x) => x.value === "next_tomorrow"); d.value = o.value; d.dispatchEvent(new Event("change", { bubbles: true })); });
   assert.equal((await review())["Delivery Day"], "Next Tomorrow");
   await page.click("button[type=submit]");
-  await page.waitForURL("**/thank-you.html", { timeout: 8000 });
+  await page.waitForURL("**/thank-you**", { timeout: 8000 });
   assert.equal(log.posts.length, 1, "exactly one order was sent");
   const sent = log.posts[0];
   assert.ok(!("whatsapp" in sent), "no WhatsApp number is sent when none is given");
@@ -614,5 +651,128 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   assert.equal(sent.deliveryDate, "next_tomorrow", "the stored value is unchanged: only the label was renamed");
   assert.ok(!("expectedAmount" in sent) && !("deliveryFee" in sent), "no price or delivery fee travels from the page");
   assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("INLINE script page: runs under the enforced CSP with no violation, no console noise, and no request for the main script", async () => {
+  const beacons = [];
+  const { ctx, page, log, violations } = await open({ path: "/serum-two-inline", tweak: (p) => p.route("**/order-timing", (rt) => { beacons.push(rt.request().postData()); rt.fulfill({ status: 204 }); }) });
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.pv), "i");
+  assert.deepEqual(await violations(), [], "the inline script is allowed by the page's own policy");
+  assert.deepEqual(ownErrors(log), []);
+  assert.ok(!log.requests.some((r) => r.url.includes(`/${JS}`)), "the main script was never requested as a file");
+  await fillForm(page);
+  await page.click(".submit-button");
+  await page.waitForFunction(() => location.pathname.startsWith("/thank-you"), null, { timeout: 8000 });
+  assert.equal(log.posts.length, 1, "an order can be placed from the inline page");
+  await page.waitForTimeout(300);
+  const report = beacons.map((b) => { try { return JSON.parse(b); } catch { return null; } }).find((b) => b && b.pv);
+  assert.ok(report, "the order-speed report carries the page kind");
+  assert.equal(report.pv, "i");
+  assert.ok(report.pr > 0 && report.pd > 0, "form-ready and DOMContentLoaded times are present");
+  assert.equal(typeof report.pb, "number");
+  assert.equal(report.rv, false, "first visit in a fresh browser");
+  assert.deepEqual(Object.keys(report).filter((k) => /name|phone|address|email/i.test(k)), [], "no customer data in it");
+  assert.deepEqual(ownErrors(log), []);
+  await ctx.close();
+});
+
+test("INLINE script page: a script changed after its hash was taken is REFUSED by the browser (so the build check is not vacuous)", async () => {
+  const ctx = await browser.newContext(); const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__v = []; document.addEventListener("securitypolicyviolation", (e) => window.__v.push(e.violatedDirective)); });
+  await page.goto(`${base}/serum-two-inline-broken`);
+  await page.waitForTimeout(500);
+  assert.ok((await page.evaluate(() => window.__v)).some((d) => /script-src/.test(d)), "the browser blocked it");
+  assert.notEqual(await page.evaluate(() => document.getElementById("order-form")?.dataset.enhanced), "true", "and the form was left to the page's own fallback");
+  await ctx.close();
+});
+
+test("ACCESSIBILITY: axe finds no WCAG 2.2 AA violation on the page, with a package chosen, with its discount badge on screen, and after a refused submit (phone and desktop)", async () => {
+  for (const vp of [{ width: 360, height: 740 }, { width: 1280, height: 900 }]) {
+    const { ctx, page } = await open({ path: "/serum-two-priced", viewport: vp });
+    await page.evaluate(axeSource);
+    const audit = async (label) => {
+      const res = await page.evaluate(() => axe.run(document, { rules: { "frame-title": { enabled: false } } /* the only iframe is the test double of Cloudflare's own challenge frame */, runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } }));
+      assert.deepEqual(res.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 2).map((n) => n.target.join(" ")).join(" | ")}`), [], `${vp.width}px ${label}`);
+    };
+    assert.ok(await page.locator(".package-badge").count() > 0, "the discount badge is on the page, so its contrast is really audited");
+    await audit("initial");
+    await page.locator('label[for="package-1"]').click(); await page.waitForTimeout(150);
+    await audit("package chosen (selected card tint behind the badge)");
+    await page.click(".submit-button"); await page.waitForTimeout(400);
+    await audit("after a refused submit");
+    await ctx.close();
+  }
+});
+
+test("ACCESSIBILITY: a refused field is announced (aria-invalid + the message as its description), focus lands on it, and both clear when it is fixed", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-priced" });
+  await page.click(".submit-button"); await page.waitForTimeout(400);
+  const first = await page.evaluate(() => {
+    const el = document.activeElement;
+    const msg = el && el.getAttribute("aria-describedby") ? document.getElementById(el.getAttribute("aria-describedby").split(" ").pop()) : null;
+    return { tag: el && el.tagName, invalid: el && el.getAttribute("aria-invalid"), message: msg ? msg.textContent.trim() : null };
+  });
+  assert.equal(first.invalid, "true");
+  assert.ok(first.message && first.message.length > 3, "the focused field points at its message: " + JSON.stringify(first));
+  await page.fill("#customerName", "Chioma Adeyemi");
+  const after = await page.evaluate(() => ({ invalid: document.getElementById("customerName").getAttribute("aria-invalid"), described: document.getElementById("customerName").getAttribute("aria-describedby") }));
+  assert.deepEqual(after, { invalid: null, described: null });
+  await ctx.close();
+});
+
+test("ACCESSIBILITY: every focusable control shows a solid focus ring of at least 3:1 against the page", async () => {
+  const { ctx, page } = await open({ path: "/serum-two-priced" });
+  const bad = [];
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Tab");
+    const r = await page.evaluate(() => {
+      const el = document.activeElement; if (!el || el === document.body) return null;
+      const cs = getComputedStyle(el);
+      const lum = (c) => { const m = c.match(/[\d.]+/g).map(Number); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+      const ring = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2 ? cs.outlineColor : null;
+      const halo = cs.boxShadow !== "none" ? cs.boxShadow.match(/rgba?\([^)]+\)/)?.[0] : null;
+      const color = ring || halo;
+      if (!color) return { id: el.id || el.className || el.tagName, ring: "none" };
+      const a = lum(color), b = lum("rgb(255, 248, 245)");
+      return { id: el.id || el.className || el.tagName, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+    });
+    if (r && (r.ring === "none" || r.ratio < 3)) bad.push(r);
+  }
+  assert.deepEqual(bad, [], "controls whose focus ring is missing or too faint");
+  await ctx.close();
+});
+
+test("LCP: the first photo is fetched alone; the other photos are released once it has loaded, and every photo is then really on the page", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-gallery" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.getAttribute("src")));
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(/g0\.png/.test(media[0]), "the hero is requested first: " + media[0]);
+  const imgs = await page.evaluate(() => [...document.querySelectorAll(".carousel img")].map((i) => ({ held: i.hasAttribute("data-src"), src: i.getAttribute("src") })));
+  assert.equal(imgs.length, 4);
+  assert.ok(imgs.every((i) => !i.held && i.src), "no photo is left held");
+  await ctx.close();
+});
+
+test("AVIF: an AVIF browser fetches the AVIF files only (hero first, the rest after it), every photo is decoded and shown, and none is left held", async () => {
+  const { ctx, page, log, violations } = await open({ path: "/serum-two-avif" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.currentSrc && i.complete && i.naturalWidth > 0));
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(media.length >= 4 && media.every((u) => /\.avif(\?|$)/.test(u)), "only AVIF files were downloaded: " + media.join(" "));
+  assert.ok(/g0/.test(media[0]), "the hero is first");
+  const state = await page.evaluate(() => [...document.querySelectorAll(".carousel picture")].map((p) => ({ held: !!p.querySelector("[data-srcset]") || p.querySelector("img").hasAttribute("data-src"), cur: p.querySelector("img").currentSrc })));
+  assert.equal(state.length, 4); assert.ok(state.every((x) => !x.held && /\.avif$/.test(x.cur)), JSON.stringify(state));
+  assert.deepEqual(await violations(), [], "no CSP violation");
+  const box = await page.evaluate(() => { const s = document.querySelector(".carousel-slide"), i = s.querySelector("img"); return [Math.round(s.getBoundingClientRect().width), Math.round(i.getBoundingClientRect().width), Math.round(i.getBoundingClientRect().height)]; });
+  assert.equal(box[0], box[1], "the photo fills its slide exactly as without <picture>"); assert.equal(box[1], box[2], "and stays square");
+  await ctx.close();
+});
+
+test("AVIF: a browser that cannot use the AVIF source falls back to the same photos as before and shows all of them", async () => {
+  const { ctx, page, log } = await open({ path: "/serum-two-noavif" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.currentSrc && i.complete)); // (the test PNG is 1x1: no size check)
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".carousel img")].every((i) => /\.png$/.test(i.currentSrc))), "every photo came from the <img>, not the AVIF source");
+  const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
+  assert.ok(media.length >= 4 && media.every((u) => !/\.avif/.test(u)), "no AVIF was requested: " + media.join(" "));
   await ctx.close();
 });

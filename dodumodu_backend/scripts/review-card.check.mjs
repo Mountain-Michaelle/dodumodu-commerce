@@ -22,7 +22,7 @@ try {
     await page.goto(`${srv.base}/p/`, { waitUntil: "load" }); await sleep(500);
     await page.evaluate(() => {
       const dl = document.getElementById("order-review-list");
-      [["Product", "Radiance Glow Serum"], ["Package", "Sadoer collagen body lotion"], ["Quantity", "2"], ["Price per item", "₦28,000"], ["Subtotal", "₦56,000"], ["Discount saved", "₦5,600", "review-discount"], ["Delivery Day", "Today"], ["Payment", "Pay Now (secure online payment)"]]
+      [["Product", "Radiance Glow Serum"], ["Package", "Sadoer collagen body lotion"], ["Quantity", "2"], ["Price per item", "₦28,000"], ["Subtotal", "₦56,000"], ["Discount saved", "₦5,600", "review-discount"], ["Total to pay", "₦50,400", "review-total"], ["Delivery Day", "Today"], ["Payment", "Pay Now"]]
         .forEach(([k, v, c]) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; if (c) dd.className = c; dl.append(dt, dd); });
       const r = document.getElementById("order-review"); r.setAttribute("data-open", ""); r.scrollIntoView({ block: "center" });
     });

@@ -304,7 +304,7 @@ ok("shared form.css: validation line still reserves its space", formCss.includes
 /* Shared pricing.css carries the price card's discount badge and ladder, and the package radios. */
 ok("shared pricing.css: the quantity row still wraps", /\.quantity-row \{[\s\S]*?flex-wrap: wrap/.test(pricingCss));
 ok("shared pricing.css: active discount tier is marked", pricingCss.includes('.price-breakdown-tier[data-active="true"]'));
-ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success\)/.test(pricingCss));
+ok("shared pricing.css: discount badge", /\.price-breakdown-badge \{[\s\S]*?var\(--color-success-text\)/.test(pricingCss));
 ok("shared pricing.css: the old price box rules are gone", !pricingCss.includes(".quantity-price"));
 ok("shared pricing.css: a checked package radio fills its dot with the radio colour",
   /\.package-radio:checked \+ \.package-option \.package-dot \{[^}]*var\(--color-radio\)/.test(pricingCss));
@@ -463,9 +463,9 @@ ok("server and browser both compute the ceiling as threshold - 1",
   policySource.includes("rules.codBulkThreshold - 1") && browserSource.includes("rules.codBulkThreshold - 1"));
 for (const fragment of [
   "Pay on delivery isn't available in",
-  "Please pay online: quick, secure, ships today.",
+  "yet. Please pay now.",
   "Pay on delivery covers up to",
-  "Larger orders pay online: quick, secure, ships right away.",
+  "Please pay now for larger orders.",
 ]) {
   ok(`server and browser share the wording "${fragment.slice(0, 34)}..."`,
     policySource.includes(fragment) && browserSource.includes(fragment));
@@ -659,8 +659,8 @@ ok("reference: the webhook's lookup folds case, or paid orders are never marked 
 const thankYou = readFileSync(new URL("../thank-you.html", import.meta.url), "utf8");
 // "/" and not /products/<slug>/: the Worker serves the flagship at "/" and product pages at /<slug>/,
 // it has no /products/ route, so the old target was a 404 in production.
-ok("thank-you: there is a real link back to the order page",
-  /<a class="back-link" href="\/">/.test(thankYou));
+ok("thank-you: the way back is the product page the order came from, never the homepage",
+  /id="home-back"/.test(thankYou) && !/<a class="back-link" href="\/"/.test(thankYou) && !/class="brand-bar" href="\/"/.test(thankYou) && /productPage/.test(thankYou));
 ok("thank-you: makes no stylesheet request (the /__SITE_CSS__ link 404'd from the Worker)",
   !/<link[^>]+rel="stylesheet"/.test(thankYou) && !thankYou.includes("__SITE_CSS__"));
 ok("thank-you: carries the current logo artwork, not the old 2030-wide one",

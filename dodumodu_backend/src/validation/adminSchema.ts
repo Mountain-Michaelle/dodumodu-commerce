@@ -4,7 +4,7 @@ import { z } from "zod";
 // than one here and one there. Matching still never depends on the display form:
 // normalizeState is applied to both sides first.
 import { normalizeState, displayState } from "../services/nigeriaStates";
-import { CTA_ALIGNMENTS, CTA_BACKGROUNDS, isSafeFooterHref } from "../../../dodumodu_site/shared/scripts/storefrontSections.js";
+import { CTA_ALIGNMENTS, CTA_BACKGROUNDS, CTA_FONT_SIZES, isSafeFooterHref } from "../../../dodumodu_site/shared/scripts/storefrontSections.js";
 
 export const statusUpdateSchema = z.object({
   toStatus: z.enum(["awaiting_payment", "paid", "failed", "confirmed_cod", "delivered"]),
@@ -270,7 +270,7 @@ const ctaSchema = z.object({
   description: plainText(3000).optional(), showButton: z.boolean().optional(),
   buttonText: plainText(120).optional(), showNote: z.boolean().optional(),
   note: plainText(300).optional(), alignment: z.enum(CTA_ALIGNMENTS).optional(),
-  background: z.enum(CTA_BACKGROUNDS).optional(),
+  background: z.enum(CTA_BACKGROUNDS).optional(), fontSize: z.enum(CTA_FONT_SIZES).optional(),
 }).strict();
 const SECTION_KEYS = ["gallery", "summary", "benefits", "testimonials", "middleCta", "whatsapp", "howToUse", "order", "faq", "finalCta", "footer"] as const;
 const LABEL_KEYS = ["package", "quantity", "customerName", "phone", "whatsapp", "address", "state", "deliveryDate", "paymentMethod", "questionNotes", "submit"] as const;
@@ -295,7 +295,7 @@ export const storefrontSchema = z.object({
     copyright: plainText(300).optional(), text: plainText(2000).optional(),
     links: z.array(z.object({
       label: labelText(80),
-      href: z.string().trim().min(1).max(300).refine(isSafeFooterHref, "Use a site path, #anchor, tel:, mailto: or https:// link"),
+      href: z.string().trim().min(1).max(300).refine(isSafeFooterHref, "Use a #anchor, tel: or mailto: link (this page is a lead funnel, so links cannot leave it)"),
     }).strict()).max(10).optional(),
   }).strict().optional(),
 }).strict();
