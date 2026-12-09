@@ -471,6 +471,7 @@ const assetFiles = await buildAssetFiles({
   inlineMode,
   avifMode,
   avifFiles,
+  avifHero: /^(1|true|on|yes)$/i.test((process.env.IMAGE_AVIF_HERO ?? '').trim()),
   checkJs,
   checkJsPath,
   siteUrl: runtime ? siteUrl : '',

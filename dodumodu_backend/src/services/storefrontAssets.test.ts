@@ -133,8 +133,8 @@ test("the inline page still gets what the Worker writes in (bot check key) exact
 // ---- IMAGE_AVIF -----------------------------------------------------------------------------------------------------------------
 const avPage = () => `<!doctype html><html lang="en"><head><meta name="robots" content="index, follow"><meta http-equiv="Content-Security-Policy" content="${INL_CSP.replace(/'/g, "&#39;")}"><link rel="preload" as="image" href="/media/uploads/h.w640.webp" imagesrcset="/media/uploads/h.w320.webp 320w, /media/uploads/h.w640.webp 640w" imagesizes="100vw" fetchpriority="high"></head><body><div class="carousel-slide"><img src="/media/uploads/h.w640.webp" srcset="/media/uploads/h.w320.webp 320w, /media/uploads/h.w640.webp 640w" sizes="100vw" alt="x" width="960" height="960" fetchpriority="high"></div><div id="cf-turnstile" data-sitekey=""></div><script src="/site.0123abcd.min.js" defer></script></body></html>`;
 const TWINS = new Set(["/media/uploads/h.w320.avif", "/media/uploads/h.w640.avif"]);
-const avInput = (avifMode: "off" | "ab" | "on", inlineMode: "off" | "on" = "off", avifFiles: Set<string> = TWINS) =>
-  input({ avifMode, avifFiles, inlineMode, js: "console.log(1)", mediaPrefix: "uploads", pages: [{ slug: "glow-serum", html: avPage(), botCheckEnabled: true }] });
+const avInput = (avifMode: "off" | "ab" | "on", inlineMode: "off" | "on" = "off", avifFiles: Set<string> = TWINS, avifHero = true) =>
+  input({ avifMode, avifFiles, avifHero, inlineMode, js: "console.log(1)", mediaPrefix: "uploads", pages: [{ slug: "glow-serum", html: avPage(), botCheckEnabled: true }] });
 
 test("IMAGE_AVIF=off: the page is the WebP page, there is no /avif/ copy and no rule for one", async () => {
   const files = await buildAssetFiles(avInput("off"));
@@ -175,4 +175,10 @@ test("IMAGE_AVIF with INLINE_JS=on: the AVIF copy is inlined too (same script se
   assert.match(files["glow-serum/avif/index.html"], /noindex, follow/);
   assert.match(files["glow-serum/avif/index.html"], /<picture><source type="image\/avif"/);
   assert.ok(!/<picture>/.test(files["glow-serum/index.html"]));
+});
+
+test("IMAGE_AVIF: the first-screen photo stays WebP unless avifHero is set (so a page with only that photo gets no AVIF copy)", async () => {
+  const files = await buildAssetFiles(avInput("ab", "off", TWINS, false));
+  assert.ok(!Object.keys(files).some((f) => f.includes("/avif/")));
+  assert.ok(!/<picture>/.test((await buildAssetFiles(avInput("on", "off", TWINS, false)))["glow-serum/index.html"]));
 });

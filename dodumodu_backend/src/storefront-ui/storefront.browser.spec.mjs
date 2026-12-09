@@ -74,7 +74,7 @@ const HTML_GALLERY = renderProduct({ ...snapshot, images: Array.from({ length: 4
 const AVIF_BYTES = await (await import("sharp")).default({ create: { width: 8, height: 8, channels: 3, background: "#c33" } }).avif().toBuffer();
 const gallerySnap = { ...snapshot, images: Array.from({ length: 4 }, (_, i) => ({ r2Key: `uploads/g${i}.png`, altText: "g" + i })) };
 const galleryOpts = { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", imageMode: "derivative", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY };
-const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true).html;
+const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true, { hero: true }).html;
 const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");

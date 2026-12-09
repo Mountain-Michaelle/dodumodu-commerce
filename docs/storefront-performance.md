@@ -191,3 +191,10 @@ is not slower on a cheap phone and shows a smaller largest paint in Lighthouse. 
 **What the upload does not need to change.** The admin still renders and uploads WebP derivatives (browsers cannot encode AVIF with
 `canvas.toBlob`); AVIF is made from those at build. The one limit: the AVIF is encoded from an already-compressed WebP. If you later keep
 an original (or a lossless master) per upload, encoding AVIF from that would be a little sharper at the same size.
+
+**The first-screen photo stays WebP (`IMAGE_AVIF_HERO`, default off).** On a real phone the AVIF page showed an empty box before the hero appeared, where
+the WebP page showed it at once, even though Lighthouse rated them the same. The likely cause (not proven on that phone) is decode time: a phone
+decodes AVIF slower than WebP, and for the one photo the visitor is waiting for that is visible. So the build now keeps the first-screen photo and
+its preload WebP, and uses AVIF for every photo further down (held photos are decoded off-screen, so a slower decode costs nothing visible) - that
+is about three quarters of the bytes. Set the repository variable `IMAGE_AVIF_HERO=on` to put AVIF on the hero too (about 8 KB more saved, with the
+decode risk above). Test any change to this on a real cheap phone.
