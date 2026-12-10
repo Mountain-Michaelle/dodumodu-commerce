@@ -13,14 +13,18 @@
 
   function paintHeader() {
     if (header && productSection) {
-      var threshold = Math.min(320, window.innerHeight * 0.8);
+      var threshold = header.offsetHeight + 16;
       var pinned = productSection.getBoundingClientRect().top <= threshold;
-      if (pinned && header.getAttribute("data-sticky") !== "true") header.setAttribute("data-sticky", "true");
-      else if (!pinned && header.getAttribute("data-sticky") === "true") header.removeAttribute("data-sticky");
+      if (pinned !== (header.getAttribute("data-sticky") === "true")) {
+        if (pinned) header.setAttribute("data-sticky", "true");
+        else header.removeAttribute("data-sticky");
+      }
     }
   }
 
-  if (hero) hero.addEventListener("transitionend", paintHeader);
+  function scrollProducts(target) {
+    target.scrollIntoView();
+  }
 
   if (header && menu) {
     menu.hidden = false;
@@ -43,19 +47,20 @@
   var searchTimer = 0;
   function filterProducts(reveal) {
     if (!search || !productList) return;
-    var query = search.value.trim().toLocaleLowerCase();
+    var query = search.value.trim().toLowerCase();
+    var wasHidden = hero && hero.hasAttribute("inert");
     var products = productList.querySelectorAll("[data-home-product]");
     var matches = 0;
     for (var i = 0; i < products.length; i += 1) {
-      var visible = !query || products[i].textContent.toLocaleLowerCase().indexOf(query) !== -1;
+      var visible = !query || products[i].textContent.toLowerCase().indexOf(query) !== -1;
       products[i].hidden = !visible;
       if (visible) matches += 1;
     }
     if (searchStatus) {
       searchStatus.textContent = query
         ? matches
-          ? matches + (matches === 1 ? " product found" : " products found")
-          : "No products found. Try again."
+          ? matches + " result" + (matches > 1 ? "s" : "")
+          : "No results"
         : "";
     }
     if (hero) {
@@ -68,7 +73,11 @@
       }
       paintHeader();
     }
-    if (query && reveal && productSection) productSection.scrollIntoView();
+    if (reveal && productSection) {
+      var target = query && searchStatus ? searchStatus : productSection;
+      if (hero && !!query !== wasHidden) searchTimer = window.setTimeout(function () { scrollProducts(target); }, 320);
+      else scrollProducts(target);
+    }
   }
 
   function scheduleSearch() {
@@ -78,8 +87,7 @@
 
   function runSearch() {
     window.clearTimeout(searchTimer);
-    filterProducts(false);
-    if (productSection) productSection.scrollIntoView();
+    filterProducts(true);
   }
 
   if (search) search.addEventListener("input", scheduleSearch);
