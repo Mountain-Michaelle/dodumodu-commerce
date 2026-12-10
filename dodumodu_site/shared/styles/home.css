@@ -67,11 +67,17 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 .btn-sm { min-height: 44px; padding: 0 18px; font-size: .9rem; }
 
 /* ---------- Header ---------- */
-/* Pure CSS stickiness: the slot (a direct child of <body>) sticks to the top for the whole page. It is always in the flow, so its height
-   is never a guess and there is no pinned/unpinned state to flicker, no placeholder to resize, no animation to replay. */
-.hd-slot { position: -webkit-sticky; position: sticky; top: 0; z-index: 30; background: var(--color-bg); }
-.hd { position: relative; background: var(--color-bg); transition: box-shadow .2s ease; }
-.hd[data-stuck] { box-shadow: 0 4px 12px #0001; }
+/* Like the product page's bar: an ordinary header at the top of the page, and when the visitor reaches the products it pins to the
+   top (position: fixed, the one thing every browser supports; sticky would also be stopped by an overflow-hidden ancestor) and slides in.
+   The slot keeps the header's height while it is pinned (the script sets it), so pinning and unpinning never move the page. Only
+   transform and opacity are animated: nothing is re-laid out, nothing shifts. */
+.hd-slot { position: relative; z-index: 30; }
+.hd { position: relative; background: var(--color-bg); }
+.hd[data-pinned] { position: fixed; top: 0; right: 0; left: 0; box-shadow: 0 4px 14px #0001; animation: hd-in .26s cubic-bezier(.2, .8, .2, 1) both; }
+.hd[data-pinned][data-instant] { animation: none; } /* the plain header was already on screen: swapping to the pinned one is invisible */
+.hd[data-pinned][data-leave] { animation: hd-out .2s ease both; pointer-events: none; }
+@keyframes hd-in { from { transform: translateY(-100%); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes hd-out { from { transform: none; opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
 .hd-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
 .hd-in {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 10px;

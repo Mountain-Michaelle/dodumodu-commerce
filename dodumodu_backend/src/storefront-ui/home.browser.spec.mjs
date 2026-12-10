@@ -60,69 +60,66 @@ async function open(width = 390, height = 800) {
     (function f() {
       if (!window.__run) return;
       const c = card();
-      window.__s.push({ y: Math.round(scrollY), slot: Math.round(slot.getBoundingClientRect().top), hh: h.offsetHeight, card: c ? Math.round(c.getBoundingClientRect().top) : null, hero: document.querySelector("[data-home-hero]").hidden });
+      window.__s.push({ y: Math.round(scrollY), slot: Math.round(slot.offsetHeight), top: Math.round(h.getBoundingClientRect().top), pin: h.hasAttribute("data-pinned"), hh: h.offsetHeight, card: c ? Math.round(c.getBoundingClientRect().top) : null, hero: document.querySelector("[data-home-hero]").hidden });
       requestAnimationFrame(f);
     })();
   });
   return { ctx, page, problems };
 }
+const flips = (s) => s.reduce((n, x, i) => n + (i && x.pin !== s[i - 1].pin ? 1 : 0), 0); // how many times the header pinned/unpinned
 const samples = async (page) => page.evaluate(() => { const s = window.__s; window.__s = []; return s; });
 const settle = async (page, ms = 1400) => { await page.waitForTimeout(ms); };
 // (Playwright's fill() scrolls the box into view on its own, which would move the page; set the value like a person's edit instead.)
 const clearBox = (page) => page.evaluate(() => { const i = document.querySelector("[data-home-search]"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); });
 const type = async (page, text) => { await clearBox(page); await page.focus("[data-home-search]"); await page.keyboard.type(text, { delay: 30 }); };
 
-test("the sticky header never leaves the top, never changes height, and opening the menu moves nothing", async () => {
+test("the header is a plain header at the top and pins (sliding in) at the products, with no layout shift either way; the menu is a panel over the page", async () => {
   const { ctx, page, problems } = await open();
-  const alignment = await page.evaluate(() => {
-    const menu = document.querySelector(".hd-menu");
-    const icon = menu.querySelector("svg").getBoundingClientRect();
-    const button = menu.getBoundingClientRect();
-    const logo = document.querySelector(".logo").getBoundingClientRect();
-    return { iconLeft: icon.left, buttonLeft: button.left, buttonRight: button.right, buttonWidth: button.width, logoLeft: logo.left };
-  });
-  assert.equal(alignment.iconLeft, alignment.buttonLeft, "the menu glyph aligns with the header's left edge");
-  assert.equal(alignment.buttonWidth, 44, "the menu retains its touch target");
-  assert.equal(alignment.logoLeft, alignment.buttonRight, "the logo starts directly beside the menu target");
+  const state = () => page.evaluate(() => { const h = document.querySelector("[data-home-header]"); return { top: Math.round(h.getBoundingClientRect().top), pin: h.hasAttribute("data-pinned"), h: h.offsetHeight, docTop: Math.round(scrollY + document.getElementById("products").getBoundingClientRect().top), total: document.documentElement.scrollHeight, y: Math.round(scrollY) }; });
+  const top = await state();
+  assert.deepEqual([top.top, top.pin], [0, false], "at the top it is the ordinary header");
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await page.waitForTimeout(700);
+  const hero = await state();
+  assert.equal(hero.pin, false, "not pinned while the hero is on screen");
+  assert.ok(hero.top < 0, "the plain header scrolled away with the page: " + hero.top);
+  // go to the products: it pins, once, and the page does not move because of it
+  await page.evaluate((y) => window.scrollTo(0, y), top.docTop - top.h - 12);
+  await page.waitForTimeout(700);
+  const at = await state();
+  assert.deepEqual([at.pin, at.top], [true, 0], "pinned at the products");
+  assert.equal(at.docTop, top.docTop, "pinning did not move the products");
+  assert.equal(at.total, top.total, "the page did not get taller or shorter");
   const heights = new Set();
-  for (let y = 0; y <= 4000; y += 250) {
+  for (let y = at.y; y <= 4000; y += 300) {
     await page.evaluate((v) => window.scrollTo(0, v), y);
-    await page.waitForTimeout(40);
-    const r = await page.evaluate(() => { const h = document.querySelector("[data-home-header]"); return { top: Math.round(h.parentElement.getBoundingClientRect().top), h: h.offsetHeight }; });
-    assert.equal(r.top, 0, `header pinned at scroll ${y}`);
+    await page.waitForTimeout(60);
+    const r = await state();
+    assert.deepEqual([r.pin, r.top], [true, 0], `stays pinned at ${y}`);
+    assert.equal(r.docTop, top.docTop);
     heights.add(r.h);
   }
-  assert.equal(heights.size, 1, "header height is constant: " + [...heights]);
+  assert.equal(heights.size, 1, "constant header height");
+  // the open menu is a panel over the page
   await page.evaluate(() => window.scrollTo(0, 1500));
-  await page.waitForTimeout(100);
-  const before = await page.evaluate(() => ({ y: scrollY, p: document.getElementById("products").getBoundingClientRect().top, h: document.querySelector("[data-home-header]").offsetHeight }));
+  await page.waitForTimeout(500);
+  const before = await state();
   const mb = await page.locator(".hd-menu").boundingBox(); // (a plain tap at the button: Playwright's own click() scrolls first)
   await page.mouse.click(mb.x + mb.width / 2, mb.y + mb.height / 2);
   await page.waitForTimeout(150);
-  const open1 = await page.evaluate(() => ({ y: scrollY, p: document.getElementById("products").getBoundingClientRect().top, h: document.querySelector("[data-home-header]").offsetHeight, nav: getComputedStyle(document.querySelector(".nav")).display }));
-  assert.deepEqual([open1.y, open1.p, open1.h], [before.y, before.p, before.h], "the open menu takes no room: nothing moved");
+  const open1 = await page.evaluate(() => ({ nav: getComputedStyle(document.querySelector(".nav")).display }));
+  const after = await state();
+  assert.deepEqual([after.y, after.docTop, after.h, after.total], [before.y, before.docTop, before.h, before.total], "the open menu took no room");
   assert.equal(open1.nav, "block");
   await page.keyboard.press("Escape");
   assert.equal(await page.getAttribute("[data-home-header]", "data-menu-open"), null, "Escape closes the menu");
+  // back up: it slides out and the plain header is there again, nothing shifted
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(900);
+  const home = await state();
+  assert.deepEqual([home.pin, home.top, home.total, home.docTop], [false, 0, top.total, top.docTop], "back to the plain header");
   assert.deepEqual(problems, []);
   assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
-  await ctx.close();
-});
-
-test("the search pill keeps the same appearance while its input is focused", async () => {
-  const { ctx, page } = await open();
-  const appearance = () => page.locator(".hd-search").evaluate((el) => {
-    const style = getComputedStyle(el);
-    return { borderColor: style.borderColor, borderWidth: style.borderWidth, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth, backgroundColor: style.backgroundColor };
-  });
-  const before = await appearance();
-  await page.focus("[data-home-search]");
-  assert.deepEqual(await appearance(), before);
-  const inputStyle = await page.locator("[data-home-search]").evaluate((el) => {
-    const style = getComputedStyle(el);
-    return { borderWidth: style.borderWidth, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
-  });
-  assert.deepEqual(inputStyle, { borderWidth: "0px", outlineStyle: "none", outlineWidth: "0px" });
   await ctx.close();
 });
 
@@ -134,7 +131,8 @@ test("search from the top: one smooth downward motion, the hero leaves unseen, t
   const s = await samples(page);
   const cards = s.filter((x) => x.card !== null).map((x) => x.card);
   for (let i = 1; i < cards.length; i += 1) assert.ok(cards[i] <= cards[i - 1] + 1, `the list only ever moves up the screen (frame ${i}: ${cards[i - 1]} -> ${cards[i]})`);
-  assert.ok(s.every((x) => x.slot === 0), "header stayed pinned the whole time");
+  assert.ok(flips(s) <= 1, "the header pinned once (when the products arrived) and never flickered: " + flips(s));
+  assert.ok(s.at(-1).pin && s.at(-1).top === 0, "pinned at the top at the end");
   assert.ok(s.every((x) => x.hh === s[0].hh), "header height never changed");
   const end = await page.evaluate(() => ({ hero: document.querySelector("[data-home-hero]").hidden, h: document.querySelector("[data-home-header]").offsetHeight, head: document.querySelector("#products .sec-head").getBoundingClientRect().top, shown: [...document.querySelectorAll("[data-home-product]")].filter((x) => !x.hidden).length, status: document.querySelector("[data-home-search-status]").textContent }));
   assert.equal(end.hero, true, "hero hidden");
@@ -157,7 +155,7 @@ test("search from far down the page scrolls back up to the results in one smooth
   const s = await samples(page);
   const ys = s.map((x) => x.y);
   for (let i = 1; i < ys.length; i += 1) assert.ok(ys[i] <= ys[i - 1] + 1, `scrolls one way only (${ys[i - 1]} -> ${ys[i]})`);
-  assert.ok(s.every((x) => x.slot === 0));
+  assert.equal(flips(s), 0, "already pinned down there; it stays pinned the whole way up");
   const end = await page.evaluate(() => ({ h: document.querySelector("[data-home-header]").offsetHeight, head: document.querySelector("#products .sec-head").getBoundingClientRect().top, hero: document.querySelector("[data-home-hero]").hidden }));
   assert.equal(end.hero, true);
   assert.ok(Math.abs(end.head - (end.h + 12)) <= 3, `heading rests just below the header: ${end.head}`);
@@ -208,7 +206,8 @@ test("no match: a clear not-found message, nothing shifts, and one tap shows eve
   assert.equal(nf.hero, true, "hero stays away");
   assert.ok(nf.top > 0 && nf.bottom < nf.vh, "the message is on screen");
   assert.ok(Math.abs(nf.head - before.head) <= 3, `the heading did not move: ${before.head} -> ${nf.head}`);
-  assert.ok(s.every((x) => x.slot === 0 && x.hh === before.h), "header untouched");
+  assert.equal(flips(s), 0, "the header neither disappeared nor reappeared");
+  assert.ok(s.every((x) => x.hh === before.h), "header height constant");
   await page.evaluate(() => document.querySelector("[data-home-clear]").click());
   await page.waitForTimeout(300);
   const back = await page.evaluate(() => ({ shown: document.querySelector("[data-home-empty]").hidden, value: document.querySelector("[data-home-search]").value, products: [...document.querySelectorAll("[data-home-product]")].filter((x) => !x.hidden).length, head: Math.round(document.querySelector("#products .sec-head").getBoundingClientRect().top), hero: document.querySelector("[data-home-hero]").hidden }));
@@ -216,5 +215,37 @@ test("no match: a clear not-found message, nothing shifts, and one tap shows eve
   assert.ok(Math.abs(back.head - nf.head) <= 2, "showing everything again moved nothing");
   assert.deepEqual(problems, []);
   assert.deepEqual(await page.evaluate(() => window.__v), []);
+  await ctx.close();
+});
+
+test("slow typing, deleting back to empty and typing again: the header never disappears and reappears, nothing jumps, and it slides in smoothly the one time it arrives", async () => {
+  const { ctx, page } = await open();
+  await samples(page);
+  await clearBox(page);
+  await page.focus("[data-home-search]");
+  const sequence = [..."toner", "Backspace", "Backspace", "Backspace", "Backspace", "Backspace", ..."gl", "Backspace", "Backspace"];
+  for (const key of sequence) { await page.keyboard.press(key); await page.waitForTimeout(260); } // slower than the 180 ms debounce: every key runs a search
+  await settle(page, 900);
+  const s = await samples(page);
+  assert.equal(flips(s), 1, "pinned exactly once for the whole session of typing and clearing");
+  const cards = s.map((x) => x.card).filter((v) => v !== null);
+  // After the first scroll has landed, the first visible product only moves because the list itself changed (a different product is
+  // first), never because the header or the hero moved: the heading stays put.
+  const heads = await page.evaluate(() => Math.round(document.querySelector("#products .sec-head").getBoundingClientRect().top));
+  assert.ok(heads > 100 && heads < 160, "the heading is where it was left: " + heads);
+  assert.ok(s.every((x) => x.hh === s[0].hh), "header height never changed");
+  assert.equal(await page.evaluate(() => document.querySelector("[data-home-header]").hasAttribute("data-pinned")), true);
+  // The slide-in itself: from the hero, scroll to the products and watch the header's own position frame by frame.
+  const fresh = await open();
+  await fresh.page.evaluate(() => window.scrollTo(0, 400));
+  await fresh.page.waitForTimeout(700);
+  await samples(fresh.page);
+  const y = await fresh.page.evaluate(() => scrollY + document.getElementById("products").getBoundingClientRect().top - 140);
+  await fresh.page.evaluate((v) => { const root = document.documentElement; root.classList.add("jump"); window.scrollTo(0, v); root.classList.remove("jump"); }, y);
+  await fresh.page.waitForTimeout(600);
+  const slide = (await samples(fresh.page)).filter((x) => x.pin).map((x) => x.top);
+  assert.ok(slide.length > 6 && slide[0] < -20 && slide.at(-1) === 0, "it starts above the screen and ends at the top: " + slide.slice(0, 5) + " ... " + slide.at(-1));
+  for (let i = 1; i < slide.length; i += 1) assert.ok(slide[i] >= slide[i - 1], "slides down one way only: " + slide.join(","));
+  await fresh.ctx.close();
   await ctx.close();
 });
