@@ -55,8 +55,8 @@ ok(homeCss && homeJs, `own content-hashed files exist (${homeCss}, ${homeJs})`);
 ok(existsSync(join(dist, "home", "frame.html")) && !existsSync(join(dist, "home", "index.html")), "the frame is dist/home/frame.html (never a page-looking index.html)");
 const builtCss = readFileSync(join(dist, homeCss), "utf8");
 const builtJs = readFileSync(join(dist, homeJs), "utf8");
-const HOME_CSS_BUDGET = 3.5 * 1024; // 3.36 KB measured: tokens + responsive header + homepage sheet, gzipped
-const HOME_JS_BUDGET = 1.0 * 1024; // 0.89 KB measured: header, debounced search + review arrows
+const HOME_CSS_BUDGET = 3.7 * 1024; // 3.55 KB measured (was 3.36; +0.2 for the not-found block, the overlay menu and the reserved status line, less the removed animations): tokens + responsive header + homepage sheet, gzipped
+const HOME_JS_BUDGET = 1.8 * 1024; // 1.65 KB measured (was 0.89): the search now keeps the visitor's place when the hero goes and returns, menu panel, not-found state
 ok(gz(builtCss) <= HOME_CSS_BUDGET, `home sheet ${(gz(builtCss) / 1024).toFixed(2)} KB gzipped <= ${(HOME_CSS_BUDGET / 1024).toFixed(1)} KB`);
 ok(gz(builtJs) <= HOME_JS_BUDGET, `home script ${(gz(builtJs) / 1024).toFixed(2)} KB gzipped <= ${(HOME_JS_BUDGET / 1024).toFixed(1)} KB`);
 

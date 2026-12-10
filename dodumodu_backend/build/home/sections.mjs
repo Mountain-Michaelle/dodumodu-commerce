@@ -84,9 +84,12 @@ function card(item, ctx) {
   return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>`
 }
 
+// Shown (instead of an empty grid) when a search matches nothing: it says what happened, what to try, and offers one tap back.
+const NOT_FOUND = '<div class="nf" data-home-empty hidden><svg class="nf-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-search"/></svg><h3 class="nf-t">No matching products</h3><p class="nf-p" data-home-empty-text></p><button class="btn btn-ghost btn-sm" type="button" data-home-clear>Show all products</button></div>'
+
 export function renderProducts(model, ctx) {
   if (!model.items.length) return ''
-  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul></div></section>`
+  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul>${NOT_FOUND}</div></section>`
 }
 
 // ---- offer (a package that really carries a discount) ----------------------------------------------------------------------
