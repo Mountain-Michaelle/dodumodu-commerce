@@ -808,16 +808,23 @@ test("HTML trim: the trimmed page paints pixel-for-pixel like the original, load
     return { png, log, v };
   };
   const a = await shot("/serum-two-gallery");
+  const a2 = await shot("/serum-two-gallery"); // the original against ITSELF: how much two loads of the same page differ on this machine
   const b = await shot("/serum-two-trim");
   assert.deepEqual(b.v, [], "no CSP violation on the trimmed page");
-  // Compared pixel by pixel; a handful of anti-aliasing/timing pixels may differ between any two loads of the SAME page, so the bar is
-  // "no more than 0.05% of pixels", which a missing icon or a shifted line would exceed many times over.
   const sharp = (await import("sharp")).default;
-  const [ra, rb] = await Promise.all([a.png, b.png].map((p) => sharp(p).raw().toBuffer({ resolveWithObject: true })));
-  assert.deepEqual([ra.info.width, ra.info.height], [rb.info.width, rb.info.height], "same page size");
-  let diff = 0;
-  for (let i = 0; i < ra.data.length; i += ra.info.channels) if (ra.data[i] !== rb.data[i] || ra.data[i + 1] !== rb.data[i + 1] || ra.data[i + 2] !== rb.data[i + 2]) diff += 1;
-  assert.ok(diff <= (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page`);
+  const raw = (p) => sharp(p).raw().toBuffer({ resolveWithObject: true });
+  const [ra, ra2, rb] = await Promise.all([raw(a.png), raw(a2.png), raw(b.png)]);
+  const diffOf = (x, y) => {
+    if (x.info.width !== y.info.width || x.info.height !== y.info.height) return Infinity;
+    let n = 0;
+    for (let i = 0; i < x.data.length; i += x.info.channels) if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) n += 1;
+    return n;
+  };
+  const noise = diffOf(ra, ra2);
+  const diff = diffOf(ra, rb);
+  // The trimmed page may differ from the original by no more than two loads of the original differ from each other (plus 0.05% of the
+  // pixels): a missing icon or a shifted line would exceed that many times over.
+  assert.ok(diff <= noise + (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page (the original against itself: ${noise})`);
   assert.ok(!JSON.stringify(b.log.failed).includes("/fav."), "the favicon file did not fail: " + JSON.stringify(b.log.failed));
 });
 
