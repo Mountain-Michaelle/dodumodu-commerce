@@ -66,11 +66,10 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 .btn-sm { min-height: 44px; padding: 0 18px; font-size: .9rem; }
 
 /* ---------- Header ---------- */
-.hd-slot { position: relative; z-index: 30; }
-.hd { position: relative; z-index: 30; background: rgba(255, 248, 245, .96); transition: box-shadow .2s; }
-.hd[data-sticky="true"] { position: fixed; top: 0; right: 0; left: 0; animation: hd-drop .25s ease; }
-.hd[data-sticky="true"] { box-shadow: 0 1px 0 var(--color-border), 0 8px 24px rgba(43, 35, 32, .08); }
-@keyframes hd-drop { from { transform: translateY(-105%); } to { transform: none; } }
+.hd-slot { min-height: 123px; }
+.hd { background: rgba(255, 248, 245, .96); }
+.hd[data-sticky="true"] { position: fixed; z-index: 30; top: 0; right: 0; left: 0; animation: hd-drop .2s ease; will-change: transform; box-shadow: 0 4px 12px #0001; }
+@keyframes hd-drop { from { transform: translateY(-100%); } to { transform: translateY(0); } }
 .hd-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
 .hd-in {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 10px;
@@ -146,7 +145,7 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 
 /* ---------- Sections ---------- */
 .sec { padding: 40px 0; }
-.sec-head { max-width: 40em; margin: 0 auto 28px; text-align: center; }
+.sec-head { max-width: 40em; margin: 0 auto 14px; text-align: center; scroll-margin-top: 84px; }
 .sec-head h2, .promo h2 { font: 400 1.875rem/1.15 var(--h-serif); letter-spacing: -.005em; }
 .sec-head p { margin-top: 10px; color: var(--color-text-muted); }
 
@@ -237,6 +236,7 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 @media (min-width: 768px) {
   .wrap { padding: 0 32px; }
   html { scroll-padding-top: 92px; }
+  .hd-slot { min-height: 76px; }
   .hd-in { flex-wrap: nowrap; min-height: 76px; padding-top: 0; padding-bottom: 0; }
   .hd-menu { display: none; }
   .logo { flex: 0 0 auto; }
