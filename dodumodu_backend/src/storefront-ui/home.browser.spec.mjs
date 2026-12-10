@@ -74,6 +74,16 @@ const type = async (page, text) => { await clearBox(page); await page.focus("[da
 
 test("the sticky header never leaves the top, never changes height, and opening the menu moves nothing", async () => {
   const { ctx, page, problems } = await open();
+  const alignment = await page.evaluate(() => {
+    const menu = document.querySelector(".hd-menu");
+    const icon = menu.querySelector("svg").getBoundingClientRect();
+    const button = menu.getBoundingClientRect();
+    const logo = document.querySelector(".logo").getBoundingClientRect();
+    return { iconLeft: icon.left, buttonLeft: button.left, buttonRight: button.right, buttonWidth: button.width, logoLeft: logo.left };
+  });
+  assert.equal(alignment.iconLeft, alignment.buttonLeft, "the menu glyph aligns with the header's left edge");
+  assert.equal(alignment.buttonWidth, 44, "the menu retains its touch target");
+  assert.equal(alignment.logoLeft, alignment.buttonRight, "the logo starts directly beside the menu target");
   const heights = new Set();
   for (let y = 0; y <= 4000; y += 250) {
     await page.evaluate((v) => window.scrollTo(0, v), y);
@@ -96,6 +106,23 @@ test("the sticky header never leaves the top, never changes height, and opening 
   assert.equal(await page.getAttribute("[data-home-header]", "data-menu-open"), null, "Escape closes the menu");
   assert.deepEqual(problems, []);
   assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
+  await ctx.close();
+});
+
+test("the search pill keeps the same appearance while its input is focused", async () => {
+  const { ctx, page } = await open();
+  const appearance = () => page.locator(".hd-search").evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { borderColor: style.borderColor, borderWidth: style.borderWidth, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth, backgroundColor: style.backgroundColor };
+  });
+  const before = await appearance();
+  await page.focus("[data-home-search]");
+  assert.deepEqual(await appearance(), before);
+  const inputStyle = await page.locator("[data-home-search]").evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { borderWidth: style.borderWidth, outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+  });
+  assert.deepEqual(inputStyle, { borderWidth: "0px", outlineStyle: "none", outlineWidth: "0px" });
   await ctx.close();
 });
 
