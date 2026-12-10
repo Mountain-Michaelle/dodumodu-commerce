@@ -1,8 +1,8 @@
 // Homepage behaviour: menu, client-side product search and review controls.
 //
-// Layout rule for everything below: nothing the visitor is looking at may move by itself. The header is pure CSS (position: sticky),
-// so there is no scroll handler deciding when it pins. Hiding and showing the hero is done with the visitor's position compensated
-// in the same frame (see setHero), so the products never jump up or down when the hero goes or comes back.
+// Layout rule for everything below: nothing the visitor is looking at may move by itself. The header is an ordinary header that pins
+// to the top (and slides in) once the products are reached; its slot keeps its height, so pinning moves nothing. Hiding and showing
+// the hero is done with the visitor's position compensated in the same frame (see setHero), so the products never jump up or down.
 (function () {
   var root = document.documentElement;
   var header = document.querySelector("[data-home-header]");
@@ -65,12 +65,48 @@
     }
   }
 
+  // ---- the header: plain at the top of the page, pinned (and slid in) from the products on ----
+  var slot = header ? header.parentNode : null;
+  var pinned = false;
+  var leaving = false;
+  var leaveTimer = 0;
+  var searching = false; // a search is active: the header holds the search box, so it must stay on screen while the page moves to the results
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function unpinNow() {
+    window.clearTimeout(leaveTimer);
+    header.removeAttribute("data-pinned");
+    header.removeAttribute("data-leave");
+    header.removeAttribute("data-instant");
+    slot.style.height = "";
+    pinned = false;
+    leaving = false;
+  }
+
   function paintHeader() {
-    if (!header) return;
-    var stuck = (window.pageYOffset || 0) > 2;
-    if (stuck !== header.hasAttribute("data-stuck")) {
-      if (stuck) header.setAttribute("data-stuck", "");
-      else header.removeAttribute("data-stuck");
+    if (!header || !slot || !productSection) return;
+    var top = productSection.getBoundingClientRect().top;
+    var h = pinned ? slot.offsetHeight : header.offsetHeight;
+    // Two thresholds (pin at 40 px below the header, unpin at 120 px): a few pixels of layout change can never flip it back and forth.
+    var want = searching || (pinned && !leaving ? top <= h + 120 : top <= h + 40);
+    if (want && !pinned) {
+      // The plain header is already on screen (page at the very top): swap without an animation, nobody can see it.
+      var plainVisible = slot.getBoundingClientRect().bottom > 0;
+      slot.style.height = h + "px";
+      if (plainVisible || still) header.setAttribute("data-instant", "");
+      header.setAttribute("data-pinned", "");
+      pinned = true;
+    } else if (want && leaving) {
+      window.clearTimeout(leaveTimer);
+      leaving = false;
+      header.removeAttribute("data-leave");
+    } else if (!want && pinned && !leaving) {
+      if (still || slot.getBoundingClientRect().bottom > 0) unpinNow();
+      else {
+        leaving = true;
+        header.setAttribute("data-leave", "");
+        leaveTimer = window.setTimeout(unpinNow, 210);
+      }
     }
   }
 
@@ -106,6 +142,7 @@
     });
     window.addEventListener("resize", function () {
       if (window.innerWidth >= 768) closeMenu();
+      if (pinned && !leaving) slot.style.height = header.offsetHeight + "px";
     });
   }
 
@@ -139,10 +176,13 @@
     }
 
     var mine = (token += 1);
+    searching = words.length > 0;
+    if (searching) paintHeader(); // pinned BEFORE the page starts moving, so the box being typed in never scrolls out of sight
     if (!words.length) {
       // Cleared: the hero comes back ABOVE what the visitor is looking at; the products stay exactly where they are.
       if (productSection) productSection.classList.remove("searching");
       setHero(true);
+      paintHeader();
       return;
     }
     if (productSection) productSection.classList.add("searching");
