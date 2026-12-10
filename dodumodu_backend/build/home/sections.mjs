@@ -51,7 +51,7 @@ export function renderHeader(model) {
   const menu = nav
     ? '<button class="hd-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="home-navigation" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-menu"/></svg></button>'
     : ''
-  const icons = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="home-icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="home-icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol></svg>'
+  const icons = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="home-icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="home-icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h13M3 18h16"/></symbol></svg>'
   return `<div class="hd-slot"><header class="hd" data-home-header>${icons}<div class="wrap hd-in">${menu}<a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${search}${nav}${cta}</div></header></div>`
 }
 
@@ -89,7 +89,7 @@ const NOT_FOUND = '<div class="nf" data-home-empty hidden><svg class="nf-ic" vie
 
 export function renderProducts(model, ctx) {
   if (!model.items.length) return ''
-  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul>${NOT_FOUND}</div></section>`
+  return `<section class="sec" id="products" aria-label="Product collection"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul>${NOT_FOUND}</div></section>`
 }
 
 // ---- offer (a package that really carries a discount) ----------------------------------------------------------------------
