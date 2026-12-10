@@ -1,5 +1,10 @@
-// Homepage behaviour: header, client-side product search and review controls.
+// Homepage behaviour: menu, client-side product search and review controls.
+//
+// Layout rule for everything below: nothing the visitor is looking at may move by itself. The header is pure CSS (position: sticky),
+// so there is no scroll handler deciding when it pins. Hiding and showing the hero is done with the visitor's position compensated
+// in the same frame (see setHero), so the products never jump up or down when the hero goes or comes back.
 (function () {
+  var root = document.documentElement;
   var header = document.querySelector("[data-home-header]");
   var hero = document.querySelector("[data-home-hero]");
   var menu = document.querySelector(".hd-menu");
@@ -8,22 +13,72 @@
   var searchStatus = document.querySelector("[data-home-search-status]");
   var productList = document.querySelector("[data-home-products]");
   var productSection = document.getElementById("products");
+  var empty = document.querySelector("[data-home-empty]");
+  var emptyText = document.querySelector("[data-home-empty-text]");
   var track = document.querySelector("[data-reviews-track]");
   var queued = false;
+  var token = 0; // bumped by every search run; a scroll that finishes after a newer run does nothing
+  var searchTimer = 0;
 
-  function paintHeader() {
-    if (header && productSection) {
-      var threshold = header.offsetHeight + 16;
-      var pinned = productSection.getBoundingClientRect().top <= threshold;
-      if (pinned !== (header.getAttribute("data-sticky") === "true")) {
-        if (pinned) header.setAttribute("data-sticky", "true");
-        else header.removeAttribute("data-sticky");
-      }
+  function headerHeight() { return header ? header.offsetHeight : 0; }
+
+  // An instant scroll, whatever the page's smooth-scroll setting is. (scrollTo reads scroll-behavior when it is called.)
+  function jump(y) {
+    root.classList.add("jump");
+    window.scrollTo(0, y);
+    root.classList.remove("jump");
+  }
+
+  function anchor() { return productSection ? productSection.querySelector(".sec-head") || productSection : null; }
+
+  // Where the page must be scrolled so the product heading sits just under the sticky header.
+  function targetY() {
+    var a = anchor();
+    if (!a) return 0;
+    return Math.max(0, Math.round(window.pageYOffset + a.getBoundingClientRect().top - headerHeight() - 12));
+  }
+
+  function settled(run, mine) {
+    var last = -1;
+    var still = 0;
+    var start = Date.now();
+    (function tick() {
+      if (mine !== token) return;
+      var y = Math.round(window.pageYOffset);
+      still = y === last ? still + 1 : 0;
+      last = y;
+      if (still >= 4 || Date.now() - start > 1500) run();
+      else requestAnimationFrame(tick);
+    })();
+  }
+
+  // Shows or hides the hero WITHOUT moving what is on screen: the products' position is measured before and after, and the scroll
+  // position is corrected by exactly the difference, in the same frame (nothing paints in between).
+  function setHero(visible) {
+    if (!hero || hero.hidden === !visible) return;
+    var a = anchor();
+    var before = a ? a.getBoundingClientRect().top : 0;
+    hero.hidden = !visible;
+    if (a) {
+      var delta = a.getBoundingClientRect().top - before;
+      if (delta) jump(window.pageYOffset + delta);
     }
   }
 
-  function scrollProducts(target) {
-    target.scrollIntoView();
+  function paintHeader() {
+    if (!header) return;
+    var stuck = (window.pageYOffset || 0) > 2;
+    if (stuck !== header.hasAttribute("data-stuck")) {
+      if (stuck) header.setAttribute("data-stuck", "");
+      else header.removeAttribute("data-stuck");
+    }
+  }
+
+  function closeMenu() {
+    if (!menu || !header) return;
+    menu.setAttribute("aria-expanded", "false");
+    menu.setAttribute("aria-label", "Open navigation");
+    header.removeAttribute("data-menu-open");
   }
 
   if (header && menu) {
@@ -35,66 +90,99 @@
       menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
       header.setAttribute("data-menu-open", open ? "true" : "false");
     });
-    window.addEventListener("resize", function () {
-      if (window.innerWidth >= 768) {
-        menu.setAttribute("aria-expanded", "false");
-        menu.setAttribute("aria-label", "Open navigation");
-        header.removeAttribute("data-menu-open");
+    // The open menu is a panel over the page (it takes no room), so choosing a link, pressing Escape or tapping elsewhere just closes it.
+    header.addEventListener("click", function (event) {
+      var el = event.target;
+      while (el && el !== header) {
+        if (el.tagName === "A" && el.closest && el.closest(".nav")) { closeMenu(); return; }
+        el = el.parentNode;
       }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && header.getAttribute("data-menu-open") === "true") { closeMenu(); menu.focus(); }
+    });
+    document.addEventListener("click", function (event) {
+      if (header.getAttribute("data-menu-open") === "true" && event.target && !header.contains(event.target)) closeMenu();
+    });
+    window.addEventListener("resize", function () {
+      if (window.innerWidth >= 768) closeMenu();
     });
   }
 
-  var searchTimer = 0;
-  function filterProducts(reveal) {
+  function plain(text) {
+    var s = String(text).toLowerCase();
+    return s.normalize ? s.normalize("NFD").replace(/[̀-ͯ]/g, "") : s;
+  }
+
+  function filterProducts() {
     if (!search || !productList) return;
-    var query = search.value.trim().toLowerCase();
-    var wasHidden = hero && hero.hasAttribute("inert");
+    var raw = search.value.trim();
+    var words = plain(raw).split(/\s+/).filter(Boolean);
     var products = productList.querySelectorAll("[data-home-product]");
     var matches = 0;
     for (var i = 0; i < products.length; i += 1) {
-      var visible = !query || products[i].textContent.toLowerCase().indexOf(query) !== -1;
-      products[i].hidden = !visible;
+      var text = plain(products[i].textContent);
+      var visible = true;
+      for (var w = 0; w < words.length; w += 1) if (text.indexOf(words[w]) === -1) { visible = false; break; }
+      if (products[i].hidden === visible) products[i].hidden = !visible;
       if (visible) matches += 1;
     }
+    var none = words.length > 0 && matches === 0;
     if (searchStatus) {
-      searchStatus.textContent = query
-        ? matches
-          ? matches + " result" + (matches > 1 ? "s" : "")
-          : "No results"
-        : "";
+      searchStatus.textContent = !words.length ? "" : matches ? matches + " result" + (matches > 1 ? "s" : "") : "No results";
     }
-    if (hero) {
-      if (query) {
-        hero.setAttribute("aria-hidden", "true");
-        hero.setAttribute("inert", "");
-      } else {
-        hero.removeAttribute("aria-hidden");
-        hero.removeAttribute("inert");
+    if (empty) {
+      empty.hidden = !none;
+      if (none && emptyText) {
+        emptyText.textContent = "Nothing matches “" + (raw.length > 40 ? raw.slice(0, 40) + "…" : raw) + "”. Check the spelling, try a shorter word, or look at everything we have.";
       }
-      paintHeader();
     }
-    if (reveal && productSection) {
-      var target = query && searchStatus ? searchStatus : productSection;
-      if (hero && !!query !== wasHidden) searchTimer = window.setTimeout(function () { scrollProducts(target); }, 320);
-      else scrollProducts(target);
+
+    var mine = (token += 1);
+    if (!words.length) {
+      // Cleared: the hero comes back ABOVE what the visitor is looking at; the products stay exactly where they are.
+      if (productSection) productSection.classList.remove("searching");
+      setHero(true);
+      return;
+    }
+    if (productSection) productSection.classList.add("searching");
+    var y = targetY();
+    var now = Math.round(window.pageYOffset);
+    if (hero && !hero.hidden) {
+      // The hero is in the document: scroll the products into view smoothly first; once it is above the screen, drop it unseen.
+      if (Math.abs(y - now) > 2) {
+        window.scrollTo(0, y);
+        settled(function () { setHero(false); }, mine);
+      } else setHero(false);
+    } else if (Math.abs(y - now) > 8) {
+      window.scrollTo(0, y);
     }
   }
 
   function scheduleSearch() {
     window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(function () { filterProducts(true); }, 180);
+    searchTimer = window.setTimeout(filterProducts, 180);
   }
 
   function runSearch() {
     window.clearTimeout(searchTimer);
-    filterProducts(true);
+    filterProducts();
+  }
+
+  function clearSearch() {
+    if (!search) return;
+    search.value = "";
+    runSearch();
   }
 
   if (search) search.addEventListener("input", scheduleSearch);
   if (search) search.addEventListener("keydown", function (event) {
     if (event.key === "Enter") runSearch();
+    else if (event.key === "Escape" && search.value) clearSearch();
   });
   if (searchButton) searchButton.addEventListener("click", runSearch);
+  var clears = document.querySelectorAll("[data-home-clear]");
+  for (var c = 0; c < clears.length; c += 1) clears[c].addEventListener("click", clearSearch);
 
   var prev = document.querySelector("[data-reviews-prev]");
   var next = document.querySelector("[data-reviews-next]");

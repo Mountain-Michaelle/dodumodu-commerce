@@ -1,3 +1,5 @@
+// The homepage script's logic against a small stand-in DOM (the real-browser behaviour, scrolling and layout are in
+// src/storefront-ui/home.browser.spec.mjs). Run by `node --test build/*.test.mjs`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -9,166 +11,127 @@ function setup() {
   const listeners = new Map()
   const scheduled = new Map()
   let nextTimer = 1
-  let scrolled = 0
   let pageYOffset = 0
-  let sectionDocumentTop = 1000
+  const scrollCalls = []
   const node = (textContent = '') => ({
-    textContent,
-    hidden: false,
-    attributes: {},
+    textContent, hidden: false, attributes: {}, listeners: {}, value: '',
     addEventListener(name, callback) { this.listeners[name] = callback },
-    listeners: {},
     setAttribute(name, value) { this.attributes[name] = value },
     getAttribute(name) { return this.attributes[name] ?? null },
     hasAttribute(name) { return name in this.attributes },
     removeAttribute(name) { delete this.attributes[name] },
+    classList: { set: new Set(), add(c) { this.set.add(c) }, remove(c) { this.set.delete(c) }, contains(c) { return this.set.has(c) } },
   })
-  const header = node()
-  header.offsetHeight = 90
+  const header = node(); header.offsetHeight = 120; header.contains = () => false
   const hero = node()
   const menu = node()
   const search = node()
-  search.value = ''
   const button = node()
   const status = node()
-  const products = [
-    node('Radiance Glow Serum ₦15,000'),
-    node('Daily Toner ₦12,000'),
-  ]
-  const statusTop = 160
-  status.getBoundingClientRect = () => ({ top: sectionDocumentTop + statusTop - pageYOffset })
-  const scrollIntoView = function () {
-    scrolled += 1
-    pageYOffset += this.getBoundingClientRect().top - 106
-    listeners.get('scroll')?.()
-  }
-  const list = {
-    querySelectorAll: () => products,
-    getBoundingClientRect() { return { top: sectionDocumentTop + statusTop + 36 - pageYOffset } },
-    scrollIntoView,
-  }
-  status.scrollIntoView = scrollIntoView
-  const section = {
-    getBoundingClientRect() { return { top: sectionDocumentTop - pageYOffset } },
-    scrollIntoView,
-  }
+  const empty = node(); empty.hidden = true
+  const emptyText = node()
+  const products = [node('Radiance Glow Serum ₦15,000'), node('Daily Toner ₦12,000'), node('Night Repair Cream ₦9,000')]
+  let heroHeight = 800
+  const head = { getBoundingClientRect: () => ({ top: 172 + (hero.hidden ? 0 : heroHeight) - pageYOffset }) }
+  const section = node(); section.querySelector = () => head; section.getBoundingClientRect = head.getBoundingClientRect
+  const clearButton = node()
+  const list = { querySelectorAll: () => products }
   const nodes = {
-    '[data-home-header]': header,
-    '[data-home-hero]': hero,
-    '.hd-menu': menu,
-    '[data-home-search]': search,
-    '[data-home-search-submit]': button,
-    '[data-home-search-status]': status,
-    '[data-home-products]': list,
-    '[data-reviews-track]': null,
-    '[data-reviews-prev]': null,
-    '[data-reviews-next]': null,
+    '[data-home-header]': header, '[data-home-hero]': hero, '.hd-menu': menu, '[data-home-search]': search,
+    '[data-home-search-submit]': button, '[data-home-search-status]': status, '[data-home-products]': list,
+    '[data-home-empty]': empty, '[data-home-empty-text]': emptyText,
   }
+  const rootClasses = node()
   const document = {
-    querySelector(selector) { return nodes[selector] ?? null },
-    getElementById(id) { return id === 'products' ? section : null },
-    documentElement: { scrollTop: 0 },
+    querySelector: (s) => nodes[s] ?? null,
+    querySelectorAll: (s) => (s === '[data-home-clear]' ? [clearButton] : []),
+    getElementById: (id) => (id === 'products' ? section : null),
+    documentElement: rootClasses,
+    addEventListener() {},
   }
   const window = {
     get pageYOffset() { return pageYOffset },
-    innerWidth: 390,
-    innerHeight: 844,
-    matchMedia() { return { matches: false } },
+    innerWidth: 390, innerHeight: 844,
+    scrollTo(x, y) { pageYOffset = y; scrollCalls.push(y) },
     addEventListener(name, callback) { listeners.set(name, callback) },
-    setTimeout(callback, delay) {
-      const id = nextTimer++
-      scheduled.set(id, { callback, delay })
-      return id
-    },
+    getComputedStyle: () => ({ paddingLeft: '0' }),
+    setTimeout(callback, delay) { const id = nextTimer++; scheduled.set(id, { callback, delay }); return id },
     clearTimeout(id) { scheduled.delete(id) },
   }
-  vm.runInNewContext(source, { document, window, requestAnimationFrame: (callback) => callback() })
+  vm.runInNewContext(source, { document, window, requestAnimationFrame: (callback) => callback(), Date })
   return {
-    header, hero, menu, search, button, status, products, listeners, scheduled,
-    runLatestTimer() {
-      const [id, timer] = [...scheduled.entries()].pop()
-      assert.ok(timer, 'a debounced search was scheduled')
-      scheduled.delete(id)
-      timer.callback()
-      return timer.delay
-    },
-    setSectionTop(top) {
-      sectionDocumentTop = top + pageYOffset
-      listeners.get('scroll')?.()
-    },
-    get sectionTop() { return sectionDocumentTop - pageYOffset },
-    get statusTop() { return sectionDocumentTop + statusTop - pageYOffset },
-    get listTop() { return sectionDocumentTop + statusTop + 36 - pageYOffset },
-    get scrolled() { return scrolled },
+    header, hero, menu, search, button, status, empty, emptyText, products, section, clearButton, scheduled, scrollCalls, listeners,
+    runLatestTimer() { const [id, timer] = [...scheduled.entries()].pop(); scheduled.delete(id); timer.callback(); return timer.delay },
+    get y() { return pageYOffset },
+    get headTop() { return head.getBoundingClientRect().top },
   }
 }
 
-test('homepage search debounces typing, filters matches and restores results when cleared', () => {
+test('typing is debounced; every word must match; the status and counts follow', () => {
   const page = setup()
   page.search.value = 'glow'
   page.search.listeners.input()
-  assert.deepEqual(page.products.map((item) => item.hidden), [false, false], 'typing does not filter synchronously')
-  page.search.value = 'toner'
+  assert.deepEqual(page.products.map((p) => p.hidden), [false, false, false], 'typing does not filter synchronously')
+  page.search.value = 'serum glow'
   page.search.listeners.input()
   assert.equal(page.scheduled.size, 1, 'a new keystroke replaces the pending timer')
-  assert.equal(page.runLatestTimer(), 180, 'typing uses a short debounce')
-  assert.deepEqual(page.products.map((item) => item.hidden), [true, false])
+  assert.equal(page.runLatestTimer(), 180)
+  assert.deepEqual(page.products.map((p) => p.hidden), [false, true, true])
   assert.equal(page.status.textContent, '1 result')
-  assert.equal(page.hero.getAttribute('aria-hidden'), 'true')
-  assert.equal(page.hero.getAttribute('inert'), '')
-  assert.equal(page.scrolled, 0, 'search waits for the hero collapse before scrolling')
-  assert.equal(page.runLatestTimer(), 320, 'results scroll after the hero transition')
-  assert.equal(page.scrolled, 1, 'live results navigate to the products section')
-  assert.equal(page.statusTop, 106, 'the result summary clears the header by its height and scroll padding')
-  assert.ok(page.listTop > page.statusTop, 'matching product cards follow their visible result summary')
-  assert.equal(page.header.getAttribute('data-sticky'), 'true', 'the header pins at the products section')
-
-  page.search.value = 'not in the catalogue'
-  page.search.listeners.input()
-  page.runLatestTimer()
-  assert.deepEqual(page.products.map((item) => item.hidden), [true, true])
-  assert.equal(page.status.textContent, 'No results')
-  assert.equal(page.statusTop, 106, 'a no-results message stays in view')
-  assert.equal(page.hero.getAttribute('aria-hidden'), 'true')
-
-  page.search.value = ''
-  page.search.listeners.input()
-  const scrolledBeforeClear = page.scrolled
-  page.runLatestTimer()
-  assert.deepEqual(page.products.map((item) => item.hidden), [false, false])
-  assert.equal(page.status.textContent, '')
-  assert.equal(page.hero.getAttribute('aria-hidden'), null)
-  assert.equal(page.scrolled, scrolledBeforeClear, 'clearing search does not navigate before the hero restores')
-  assert.equal(page.runLatestTimer(), 320, 'hero restoration waits for its transition')
-  assert.equal(page.scrolled, scrolledBeforeClear + 1, 'hero restoration keeps products in view')
+  assert.equal(page.empty.hidden, true)
+  page.search.value = 'repair CREAM'
+  page.search.listeners.input(); page.runLatestTimer()
+  assert.deepEqual(page.products.map((p) => p.hidden), [true, true, false], 'case is ignored')
 })
 
-test('mobile menu and explicit search action work without a form submit or network request', () => {
+test('search hides the hero only after the products are scrolled into view, and nothing visible moves when it goes', () => {
   const page = setup()
-  assert.equal(page.menu.hidden, false)
-  page.menu.listeners.click()
-  assert.equal(page.menu.getAttribute('aria-expanded'), 'true')
-  assert.equal(page.header.getAttribute('data-menu-open'), 'true')
+  assert.equal(page.hero.hidden, false)
+  const before = page.headTop
+  page.search.value = 'toner'
+  page.search.listeners.input(); page.runLatestTimer()
+  assert.equal(page.hero.hidden, true, 'hero is gone once the scroll has settled')
+  const target = 172 + 800 - 120 - 12 // where the heading sits just under the header while the hero still existed
+  assert.ok(page.scrollCalls.includes(target), 'smooth scroll to the products: ' + page.scrollCalls)
+  assert.ok(Math.abs(page.headTop - (120 + 12)) <= 1, 'the heading rests just under the header: ' + page.headTop)
+  assert.ok(before > page.headTop)
+  // clearing: the hero returns above, the heading does not move
+  const rest = page.headTop
+  page.search.value = ''
+  page.search.listeners.input(); page.runLatestTimer()
+  assert.equal(page.hero.hidden, false)
+  assert.equal(page.headTop, rest, 'the products stayed exactly where they were')
+  assert.deepEqual(page.products.map((p) => p.hidden), [false, false, false])
+  assert.equal(page.status.textContent, '')
+})
 
+test('no match shows the not-found block with the typed words, and clearing hides it again', () => {
+  const page = setup()
+  page.search.value = 'zzz'
+  page.search.listeners.input(); page.runLatestTimer()
+  assert.equal(page.status.textContent, 'No results')
+  assert.equal(page.empty.hidden, false)
+  assert.match(page.emptyText.textContent, /zzz/)
+  page.clearButton.listeners.click()
+  assert.equal(page.search.value, '')
+  assert.equal(page.empty.hidden, true)
+  assert.equal(page.hero.hidden, false)
+})
+
+test('Enter and the search button run at once; Escape clears; the header has no pinned/unpinned state to flicker', () => {
+  const page = setup()
   page.search.value = 'serum'
-  page.search.listeners.input()
   page.search.listeners.keydown({ key: 'Enter' })
-  assert.deepEqual(page.products.map((item) => item.hidden), [false, true])
-  assert.equal(page.scrolled, 0)
-  assert.equal(page.runLatestTimer(), 320)
-  assert.equal(page.scrolled, 1)
-
+  assert.deepEqual(page.products.map((p) => p.hidden), [false, true, true])
   page.search.value = 'toner'
   page.button.listeners.click()
-  assert.deepEqual(page.products.map((item) => item.hidden), [true, false])
-  assert.equal(page.scrolled, 2)
-})
-
-test('homepage header leaves normal flow above products and unpins on the reverse scroll', () => {
-  const page = setup()
+  assert.deepEqual(page.products.map((p) => p.hidden), [true, false, true])
+  page.search.listeners.keydown({ key: 'Escape' })
+  assert.equal(page.search.value, '')
   assert.equal(page.header.getAttribute('data-sticky'), null)
-  page.setSectionTop(106)
-  assert.equal(page.header.getAttribute('data-sticky'), 'true')
-  page.setSectionTop(107)
-  assert.equal(page.header.getAttribute('data-sticky'), null)
+  assert.equal(page.header.getAttribute('data-menu-ready'), 'true')
+  page.menu.listeners.click()
+  assert.equal(page.header.getAttribute('data-menu-open'), 'true')
+  page.menu.listeners.click()
+  assert.equal(page.header.getAttribute('data-menu-open'), 'false')
 })

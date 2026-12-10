@@ -86,6 +86,7 @@ test('responsive header uses reusable inline icons and a labelled mobile navigat
   assert.match(html, /type="search" placeholder="What are you looking for\?" autocomplete="off" data-home-search/)
   assert.match(html, /data-home-search-status role="status" aria-live="polite"/)
   assert.match(html, /data-home-products/)
+  assert.match(html, /<div class="nf" data-home-empty hidden>[\s\S]*?data-home-empty-text[\s\S]*?data-home-clear>Show all products<\/button><\/div>/, 'a real not-found block, hidden until a search finds nothing')
   assert.match(html, /<button class="hd-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="home-navigation" hidden>/)
   assert.match(html, /<nav class="nav" id="home-navigation" aria-label="Main">/)
   assert.match(html, /<symbol id="home-icon-search"/)
