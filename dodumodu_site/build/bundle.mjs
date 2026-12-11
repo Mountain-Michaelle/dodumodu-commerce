@@ -430,7 +430,7 @@ async function main() {
   // Homepage bundle: its own sheet and script, built from its own list. Nothing here feeds SITE_STYLES or the checkout bundle,
   // so the product pages' hashed files are byte-identical with or without a homepage.
   const homeCss = await bundleCss(HOME_STYLES, "home");
-  const homeJs = await bundleJs("home.js", "home", { squeeze: true });
+  const homeJs = await bundleJs("homeEntry.js", "home", { squeeze: true });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");

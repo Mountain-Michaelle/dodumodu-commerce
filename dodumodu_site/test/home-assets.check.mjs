@@ -55,8 +55,8 @@ ok(homeCss && homeJs, `own content-hashed files exist (${homeCss}, ${homeJs})`);
 ok(existsSync(join(dist, "home", "frame.html")) && !existsSync(join(dist, "home", "index.html")), "the frame is dist/home/frame.html (never a page-looking index.html)");
 const builtCss = readFileSync(join(dist, homeCss), "utf8");
 const builtJs = readFileSync(join(dist, homeJs), "utf8");
-const HOME_CSS_BUDGET = 3.7 * 1024; // 3.55 KB measured (was 3.36; +0.2 for the not-found block, the overlay menu and the reserved status line, less the removed animations): tokens + responsive header + homepage sheet, gzipped
-const HOME_JS_BUDGET = 2.0 * 1024; // 1.88 KB measured (was 0.89): the header slides in/out at the products (pin, hysteresis, no shift), the search now keeps the visitor's place when the hero goes and returns, menu panel, not-found state
+const HOME_CSS_BUDGET = 4.3 * 1024; // 4.0 KB measured (cart button, header link and toast included; was 3.55) (was 3.36; +0.2 for the not-found block, the overlay menu and the reserved status line, less the removed animations): tokens + responsive header + homepage sheet, gzipped
+const HOME_JS_BUDGET = 3.4 * 1024; // 3.2 KB measured (+1.3 KB: the cart store, add buttons, header count and toast; was 1.88, was 0.89): the header slides in/out at the products (pin, hysteresis, no shift), the search now keeps the visitor's place when the hero goes and returns, menu panel, not-found state
 ok(gz(builtCss) <= HOME_CSS_BUDGET, `home sheet ${(gz(builtCss) / 1024).toFixed(2)} KB gzipped <= ${(HOME_CSS_BUDGET / 1024).toFixed(1)} KB`);
 ok(gz(builtJs) <= HOME_JS_BUDGET, `home script ${(gz(builtJs) / 1024).toFixed(2)} KB gzipped <= ${(HOME_JS_BUDGET / 1024).toFixed(1)} KB`);
 
