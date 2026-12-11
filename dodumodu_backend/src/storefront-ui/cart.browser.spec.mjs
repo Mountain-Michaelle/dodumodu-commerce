@@ -88,12 +88,14 @@ test("adding from a card fills the header count and the cart, and survives a rel
   assert.ok(box.width >= 44 && box.height >= 44, "tap target is at least 44px");
   await page.evaluate(() => document.querySelector('[data-cart-add="glow-serum"]').click());
   await page.evaluate(() => document.querySelector('[data-cart-add="glow-serum"]').click());
+  assert.equal(await count(page), "1", "adding the same product again does nothing");
+  assert.match(await page.locator("[data-cart-toast]").innerText(), /already in your cart/);
   await page.evaluate(() => document.querySelector('[data-cart-add="night-cream"]').click());
-  assert.equal(await count(page), "3");
+  assert.equal(await count(page), "2");
   assert.match(await page.locator("[data-cart-toast]").innerText(), /added to cart/);
   await page.reload();
-  assert.equal(await count(page), "3", "the cart is remembered");
-  assert.equal(await page.evaluate(() => document.querySelector(".hd-cart").getAttribute("aria-label")), "Cart, 3 items");
+  assert.equal(await count(page), "2", "the cart is remembered");
+  assert.equal(await page.evaluate(() => document.querySelector(".hd-cart").getAttribute("aria-label")), "Cart, 2 items");
   assert.deepEqual(problems, []);
   await ctx.close();
 });
@@ -107,6 +109,11 @@ test("the cart page shows server-priced lines with thumbnails and edits them", a
   assert.equal(await page.locator(".line").count(), 2);
   assert.equal(await page.locator(".line img.thumb").count(), 2, "every line has a thumbnail");
   assert.match(await page.locator(".sum-row.total").innerText(), /₦17,500/);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.evaluate(() => { const o = document.querySelector(".pkg option"); o.textContent = "12 bottles - extra long package label for narrow phones - ₦123,456"; });
+  const over = await page.evaluate(() => { const l = document.querySelector(".line").getBoundingClientRect(), p = document.querySelector(".pkg").getBoundingClientRect(); return { inside: p.right <= l.right + 0.5, page: document.documentElement.scrollWidth <= innerWidth }; });
+  assert.deepEqual(over, { inside: true, page: true }, "the package select stays inside its box at 320px");
+  await page.setViewportSize({ width: 390, height: 844 });
   // quantity: 3 of the night cream triggers the stand-in discount, and the total follows the server
   await page.evaluate(() => { const b = [...document.querySelectorAll(".line")][1].querySelector('.q-btn[aria-label^="Increase"]'); b.click(); });
   await page.evaluate(() => { const b = [...document.querySelectorAll(".line")][1].querySelector('.q-btn[aria-label^="Increase"]'); b.click(); });

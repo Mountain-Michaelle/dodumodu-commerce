@@ -116,3 +116,12 @@ textarea.inp { min-height: 72px; resize: vertical; }
 .lines > .line, .ck, .cart-side, .done { animation: cart-in .28s ease-out both; }
 @keyframes cart-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .lines > .line, .ck, .cart-side, .done { animation: none; } .q-btn, .bar .btn, .pay { transition: none; } }
+/* Fixes + icon colour: one calm grey for every icon (#4b4540 = 9.4:1 on white, 8.6:1 on the soft tint). */
+.line, .done-lines .line { grid-template-columns: 96px minmax(0, 1fr); }
+.done-lines .line { grid-template-columns: 72px minmax(0, 1fr); }
+.line-info > * { min-width: 0; }
+.pkg { display: block; width: 100%; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-btn, .line-x, .ic { color: #4b4540; }
+.line-x:hover { color: #2b2320; }
+.pkg { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%234b4540' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1.5 5 5 5-5'/%3E%3C/svg%3E"); }
+.empty-ic { color: #4b4540; }
