@@ -27,15 +27,17 @@ const cart = createCart(adapterOf(ls));
 const seen = [];
 const off = cart.subscribe((l) => seen.push(l.length));
 assert.equal(cart.add("glow-serum", "p1"), "added");
-assert.equal(cart.add("glow-serum", "p1"), "added");
-assert.equal(cart.add("glow-serum", "p2", 3), "added");
-assert.deepEqual(cart.lines(), [{ slug: "glow-serum", pkg: "p1", qty: 2 }, { slug: "glow-serum", pkg: "p2", qty: 3 }]);
-assert.equal(cart.count(), 5);
+assert.equal(cart.add("glow-serum", "p1"), "exists"); // idempotent: never added twice
+assert.equal(cart.add("glow-serum", "p2", 3), "exists"); // even with another package
+assert.deepEqual(cart.lines(), [{ slug: "glow-serum", pkg: "p1", qty: 1 }]);
+cart.setQty("glow-serum", "p1", 2);
+cart.setPackage("glow-serum", "p1", "p2");
+cart.setPackage("glow-serum", "p2", "p1");
+assert.equal(cart.count(), 2);
 assert.equal(cart.add("bad slug!", ""), "invalid");
 cart.setQty("glow-serum", "p1", MAX_QTY + 5);
 assert.equal(cart.lines()[0].qty, MAX_QTY);
-assert.equal(cart.add("glow-serum", "p1"), "full");
-cart.setPackage("glow-serum", "p2", "p1"); // merges into the existing p1 line, capped
+assert.equal(cart.add("glow-serum", "p1"), "exists");
 assert.deepEqual(cart.lines(), [{ slug: "glow-serum", pkg: "p1", qty: MAX_QTY }]);
 cart.setQty("glow-serum", "p1", 0); // zero removes
 assert.equal(cart.count(), 0);

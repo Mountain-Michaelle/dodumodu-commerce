@@ -49,13 +49,14 @@ export function createCart(adapter) {
   return {
     lines: function () { return lines.map(function (l) { return { slug: l.slug, pkg: l.pkg, qty: l.qty }; }); },
     count: function () { return lines.reduce(function (n, l) { return n + l.qty; }, 0); },
-    /** Adds `qty` (default 1). Returns "added" | "full" (the cart or the line is at its limit) | "invalid". */
+    /** Idempotent per product: a product already in the cart is never added again (quantity is changed with setQty).
+     *  Returns "added" | "exists" | "full" (the cart is at its line limit) | "invalid". */
     add: function (slug, pkg, qty) {
       const line = cleanLine({ slug: slug, pkg: pkg || "", qty: qty || 1 });
       if (!line) return "invalid";
-      const same = find(line.slug, line.pkg);
-      if (same) { if (same.qty >= MAX_QTY) return "full"; same.qty = Math.min(MAX_QTY, same.qty + line.qty); }
-      else { if (lines.length >= MAX_LINES) return "full"; lines.push(line); }
+      if (lines.some(function (l) { return l.slug === line.slug; })) return "exists";
+      if (lines.length >= MAX_LINES) return "full";
+      lines.push(line);
       commit();
       return "added";
     },

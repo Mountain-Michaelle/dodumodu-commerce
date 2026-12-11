@@ -331,7 +331,7 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 }
 .hd-cart:hover { background: var(--h-tint); }
 .hd-cart:focus-visible { outline: 3px solid var(--h-ink); outline-offset: 2px; }
-.hd-cart svg { display: block; width: 19px; height: 30px; fill: currentColor; color: var(--color-accent); }
+.hd-cart svg { display: block; width: 19px; height: 30px; fill: currentColor; color: #4b4540; }
 .hd-cart-n {
   position: absolute; top: 1px; right: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
   background: var(--h-ink); color: #fff; font-size: .7rem; font-weight: 700; line-height: 19px; text-align: center;

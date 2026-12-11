@@ -61,6 +61,7 @@ export function initCartUi() {
       toast(name + " added to cart", true);
       btn.setAttribute("data-added", "true");
       setTimeout(function () { btn.removeAttribute("data-added"); }, 900);
-    } else if (result === "full") toast("Your cart is full for this item", true);
+    } else if (result === "exists") toast(name + " is already in your cart", true);
+    else if (result === "full") toast("Your cart is full", true);
   });
 }
