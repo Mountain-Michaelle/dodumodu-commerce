@@ -1,5 +1,5 @@
 // Composes the homepage (/) from the frame (dodumodu_site/home/index.html) and the published snapshots. Static: the result is one
-// string plus its ETag and CSP, computed at build time, so serving it is a lookup. No request, no database, no cart, no checkout.
+// string plus its ETag and CSP, computed at build time, so serving it is a lookup. No request, no database, no checkout (the cart is the visitor's own browser storage).
 import { createHash } from 'node:crypto'
 import { buildHomeModel } from './home/model.mjs'
 import { renderHeader, renderHero, renderProducts, renderOffer, renderReviews, renderFooter, imageSources } from './home/sections.mjs'
@@ -48,7 +48,7 @@ function headExtras(model, ctx, siteUrl) {
 // says "straight into my cart" is real content and must not fail a publish. Every id and class on this page is static (none comes
 // from data), so matching them for checkout or bot-check names cannot be tripped by a product.
 const FORBIDDEN_ELEMENTS = /^(form|input|select|textarea|iframe|object|embed|dialog)$/i
-const FORBIDDEN_ID_OR_CLASS = /order|checkout|turnstile|cf-|cart|package-|quantity|payment/i
+const FORBIDDEN_ID_OR_CLASS = /order|checkout|turnstile|cf-|package-|quantity|payment/i
 function assertStructure(html) {
   let searchFields = 0
   for (const tag of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {

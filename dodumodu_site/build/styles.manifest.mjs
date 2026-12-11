@@ -34,3 +34,5 @@ export const ADMIN_STYLES = ["admin.css", "brand-motion.css"];
 // The homepage (/) is an independent page with its own sheet. It shares only the brand tokens: no product, checkout, pricing or
 // carousel CSS reaches it, and none of its CSS is ever added to SITE_STYLES (the product pages' bundle).
 export const HOME_STYLES = ["tokens.css", "home.css"];
+// The cart and thank-you pages: the homepage sheet (header, footer, buttons) plus the cart screens. Never added to HOME_STYLES or SITE_STYLES.
+export const CART_STYLES = ["tokens.css", "home.css", "cart.css"];

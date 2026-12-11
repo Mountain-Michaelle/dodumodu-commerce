@@ -1,6 +1,6 @@
 // One function per homepage module. Each takes the model (and the image delivery settings) and returns an HTML string, or '' when
 // its data is absent. Every dynamic value is escaped here; nothing is ever written with a style="" attribute, an inline handler or
-// an inline script, so the page's CSP can stay strict. No cart, no form, no order or checkout markup exists on this page.
+// an inline script, so the page's CSP can stay strict. The only cart markup is the add buttons and the header link; no form, order or checkout markup exists here.
 import { escapeHtml, escapeHtmlAttr, escapeUrl } from '../render-core.mjs'
 import { imageUrl, srcsetFor, DEFAULT_QUALITY } from '../../../dodumodu_site/shared/scripts/imageUrls.js'
 import { formatBps, formatNaira } from '../../../dodumodu_site/shared/scripts/pricing.js'
@@ -48,11 +48,12 @@ export function renderHeader(model) {
     ? '<div class="hd-search" role="search"><label class="visually-hidden" for="home-product-search">Search products</label><input class="hd-search-input" id="home-product-search" type="search" placeholder="What are you looking for?" autocomplete="off" data-home-search><span class="hd-search-scope" aria-hidden="true">Products</span><button class="hd-search-submit" type="button" aria-label="Show matching products" data-home-search-submit><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-search"/></svg></button></div>'
     : ''
   const cta = model.items.length ? '<a class="btn btn-primary btn-sm hd-cta" href="#products">Shop now</a>' : ''
+  const cartLink = '<a class="hd-cart" href="/cart/" aria-label="Cart"><svg viewBox="0 0 292 480" aria-hidden="true" focusable="false"><use href="#home-icon-dcart"/></svg><span class="hd-cart-n" data-cart-count hidden></span></a>'
   const menu = nav
     ? '<button class="hd-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="home-navigation" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-menu"/></svg></button>'
     : ''
-  const icons = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="home-icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="home-icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h13M3 18h16"/></symbol></svg>'
-  return `<div class="hd-slot"><header class="hd" data-home-header>${icons}<div class="wrap hd-in">${menu}<a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${search}${nav}${cta}</div></header></div>`
+  const icons = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="home-icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="home-icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h13M3 18h16"/></symbol><symbol id="home-icon-dcart" viewBox="0 0 292 480"><path d="M23.5 208H221.5a6 6 0 0 1 6 6V408a6 6 0 0 1-6 6H58.5a6 6 0 0 1-5.9-4.9L17.6 215.1A6 6 0 0 1 23.5 208z"/><path fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" d="M244 382V30h21.5"/><circle cx="81" cy="443" r="30"/><circle cx="181" cy="443" r="30"/></symbol><symbol id="home-icon-dcart-add" viewBox="0 64 292 416"><path d="M23.5 208H221.5a6 6 0 0 1 6 6V408a6 6 0 0 1-6 6H58.5a6 6 0 0 1-5.9-4.9L17.6 215.1A6 6 0 0 1 23.5 208z"/><path fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" d="M244 382V103h21.5"/><path fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" d="M122 95v90M77 140h90"/><circle cx="81" cy="443" r="30"/><circle cx="181" cy="443" r="30"/></symbol></svg>'
+  return `<div class="hd-slot"><header class="hd" data-home-header>${icons}<div class="wrap hd-in">${menu}<a class="logo" href="/" aria-label="DODUMODU home">${LOGO('dm', 144, 34)}</a>${search}${nav}${cta}${cartLink}</div></header></div>`
 }
 
 // ---- hero ----------------------------------------------------------------------------------------------------------------
@@ -81,7 +82,10 @@ function card(item, ctx) {
     : ''
   const was = item.price.deal && !item.price.ranged
     ? `<span class="card-was"><span class="visually-hidden">was </span>${escapeHtml(formatNaira(item.price.deal.subtotal))}</span>` : ''
-  return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>`
+  // The add button is a SIBLING of the link (a button inside a link is invalid and unreliable): the <li> positions it over the card's
+  // bottom-right corner, opposite the name and price. It carries only the public slug and package id; nothing about money.
+  const add = `<button class="card-add" type="button" data-cart-add="${escapeHtmlAttr(item.slug)}" data-cart-pkg="${escapeHtmlAttr(item.price.pkg || '')}" data-cart-name="${escapeHtmlAttr(item.name)}" aria-label="Add ${escapeHtmlAttr(item.name)} to cart"><svg viewBox="0 0 292 416" aria-hidden="true" focusable="false"><use href="#home-icon-dcart-add"/></svg></button>`
+  return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>${add}`
 }
 
 // Shown (instead of an empty grid) when a search matches nothing: it says what happened, what to try, and offers one tap back.

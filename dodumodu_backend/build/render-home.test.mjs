@@ -93,7 +93,10 @@ test('responsive header uses reusable inline icons and a labelled mobile navigat
   assert.match(html, /<symbol id="home-icon-menu"/)
   assert.match(html, /<div class="hd-slot"><header class="hd" data-home-header>/)
   assert.match(html, /<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#home-icon-search"\/><\/svg>/)
-  assert.ok(html.match(/<symbol id="home-icon-search"[\s\S]*?<\/svg>/)[0].length < 1024, 'header icon sprite stays lightweight')
+  assert.ok(html.match(/<symbol id="home-icon-search"[\s\S]*?<\/svg>/)[0].length < 2048, 'header icon sprite stays lightweight')
+  assert.match(html, /<symbol id="home-icon-dcart-add"/)
+  assert.match(html, /<a class="hd-cart" href="\/cart\/" aria-label="Cart">[\s\S]*?data-cart-count hidden>/)
+  assert.match(html, /<button class="card-add" type="button" data-cart-add="glow-serum" data-cart-pkg="" data-cart-name="Glow Serum" aria-label="Add Glow Serum to cart">/)
 })
 
 test('ratings: the seeded column defaults are never shown, real ones are, thousands separators are read correctly', () => {
@@ -182,7 +185,7 @@ test('same-origin /media delivery in transform mode serves the single original: 
   assert.match(html, /<img src="\/media\/uploads\/glow-serum\.jpg" width="800" height="800"/)
 })
 
-test('no checkout, no order API, no bot check, no cart, no forms, no inline scripts or styles', () => {
+test('no checkout, no order API, no bot check, no forms, no inline scripts or styles', () => {
   const { html } = render([row('glow-serum', 'Glow Serum', { packages: [pkg('one', '1 bottle', 1, 1500000)], testimonials: [{ r2Key: null, title: 'A', description: 'B', kind: 'review' }] })])
   for (const re of [/<form\b/i, /<input\b(?![^>]*type="search")/i, /<select\b/i, /<textarea\b/i, /<iframe\b/i, /create-order|API_BASE|page-data/, /turnstile|challenges\.cloudflare/i, /\sstyle=/i, /\son[a-z]+=/i]) {
     assert.doesNotMatch(html.replace(SPRITE, ''), re, String(re))

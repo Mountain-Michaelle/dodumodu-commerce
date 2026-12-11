@@ -43,7 +43,7 @@ function priceOf(row) {
   const product = row.snapshot.product
   const base = Number.isInteger(product.price) ? product.price : Number.isInteger(row.price) ? row.price : null
   const packages = list(product.packageOptions).filter(validPackage)
-  if (!packages.length) return base == null ? null : { from: base, ranged: false, deal: null, maxBps: 0 }
+  if (!packages.length) return base == null ? null : { from: base, ranged: false, deal: null, maxBps: 0, pkg: '' }
 
   // What a customer actually pays for ONE of each package, with each package's own discount: the same function the page uses.
   const lines = packages.map((p) => ({ p, b: computePackageBreakdown(p, 1) }))
@@ -57,7 +57,9 @@ function priceOf(row) {
   const deal = best
     ? { label: text(best.p.label) || 'Package offer', pct: formatBps(best.b.discountBps), bps: best.b.discountBps, subtotal: best.b.subtotal, amount: best.b.amount }
     : null
-  return { from, ranged, deal, maxBps }
+  // The package a one-tap "add to cart" puts in: the one the card's "From" price is for.
+  const cheapest = lines.find((l) => l.b.amount === from)
+  return { from, ranged, deal, maxBps, pkg: cheapest ? cheapest.p.id : '' }
 }
 
 /**

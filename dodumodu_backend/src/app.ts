@@ -12,6 +12,7 @@ import type { Env } from "./env";
 import { apiRateLimit, adminRateLimit, adminWriteRateLimit } from "./middleware/rateLimit";
 import { catalogRoute } from "./routes/catalog";
 import { ordersRoute } from "./routes/orders";
+import { cartRoute } from "./routes/cart";
 import { paymentsRoute } from "./routes/payments";
 import { adminRoute } from "./routes/admin";
 import { ciRoute } from "./routes/ci";
@@ -110,6 +111,7 @@ app.use("*", async (c, next) => {
   try { c.res.headers.set("Server-Timing", `app;dur=${Date.now() - t0}`); } catch { /* an immutable response simply goes without */ }
 });
 app.route("/", ordersRoute);
+app.route("/", cartRoute);
 
 // Webhook + reconcile are authenticated by signature/shared secret, not the
 // general per-IP limiter — provider webhook retries and scheduled reconciliation
