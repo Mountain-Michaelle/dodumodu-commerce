@@ -7,7 +7,7 @@ import {
 import { createHash } from "node:crypto";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADMIN_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
+import { ADMIN_STYLES, CART_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(__dirname, "..");
@@ -380,6 +380,16 @@ async function emitHtml(srcPath, replacements, cssMode) {
  * backend build from the published snapshots, so the {{HOME_*}} tokens are left as they are. They are tokens and not HTML
  * comments because slimMarkup() strips comments.
  */
+function emitCartFrame(srcPath, cartCss, cartJs) {
+  let html = readFileSync(srcPath, "utf8");
+  html = html.replaceAll("__CART_CSS__", cartCss.filename).replaceAll("__CART_JS__", cartJs);
+  const rel = join("cart", "frame.html");
+  const outPath = join(distDir, rel);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, slimMarkup(html));
+  return { rel, after: Buffer.byteLength(html) };
+}
+
 function emitHome(srcPath, homeCss, homeJs) {
   let html = readFileSync(srcPath, "utf8");
   html = html
@@ -432,6 +442,10 @@ async function main() {
   const homeCss = await bundleCss(HOME_STYLES, "home");
   const homeJs = await bundleJs("homeEntry.js", "home", { squeeze: true });
 
+  // Cart + thank-you pages: their own sheet and script. The script reuses the bot check module, so it carries the same hashed chunk name.
+  const cartCss = await bundleCss(CART_STYLES, "cart");
+  const cartJs = await bundleJs("cartPage.js", "cart", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
+
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
   const adminJs = await bundleJs("admin.js", "admin");
@@ -479,6 +493,9 @@ async function main() {
   const homePath = join(siteRoot, "home", "index.html");
   const homePage = existsSync(homePath) ? emitHome(homePath, homeCss, homeJs) : null;
 
+  const cartFramePath = join(siteRoot, "cart", "index.html");
+  const cartFrame = existsSync(cartFramePath) ? emitCartFrame(cartFramePath, cartCss, cartJs) : null;
+
   copyStaticFile("sitemap.xml", replacements);
   copyStaticFile("robots.txt", replacements);
 
@@ -494,6 +511,9 @@ async function main() {
   console.log(`  ${homeCss.filename}`);
   console.log(`  ${homeJs}`);
   if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
+  console.log(`  ${cartCss.filename}`);
+  console.log(`  ${cartJs}`);
+  if (cartFrame) console.log(`  ${cartFrame.rel}: ${cartFrame.after} bytes (cart + thank-you pages are filled in by the backend build)`);
   console.log(`  ${adminCss.filename}`);
   console.log(`  ${adminJs}`);
   console.log(`  _headers (hashed assets cached 1y, HTML revalidated)`);

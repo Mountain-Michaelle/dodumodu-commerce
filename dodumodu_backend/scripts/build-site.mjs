@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
 import { renderProduct, productTemplate } from '../build/render-product.mjs'
 import { renderHome } from '../build/render-home.mjs'
+import { renderCartPages } from '../build/render-cart.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -382,6 +383,7 @@ const home = renderHome(homeFrame, products.filter((p) => PRODUCTS[p.slug]), {
 })
 const homeJs = read(homeJsPath)
 
+
 // ---------------------------------------------------------------------------
 // 4) Write src/generated/site.ts
 // ---------------------------------------------------------------------------
@@ -495,10 +497,27 @@ if (avifMode !== 'off' && mediaFiles.size > 0) {
   avifFiles = t.files
   console.log(`  avif: ${t.kept} of ${t.tried} photo(s) have an AVIF twin${t.kept ? ` (${(t.bytesWebp / 1024).toFixed(0)} KB -> ${(t.bytesAvif / 1024).toFixed(0)} KB, ${(100 * (t.bytesAvif - t.bytesWebp) / t.bytesWebp).toFixed(0)}%)` : ''}; mode ${avifMode}`)
 }
+// 3c) The cart (/cart/) and its thank-you page (/cart/thank-you/): static shells with their own sheet, policy and script.
+const cartFrame = read('cart/frame.html')
+const cartCssFile = cartFrame.match(LINK)?.[1]
+const cartJsPath = cartFrame.match(SCRIPT)?.[1]
+if (!cartCssFile || !cartJsPath) throw new Error('cart/frame.html must link its own stylesheet and script (run the site build first)')
+const cartPages = renderCartPages(cartFrame, products.filter((p) => PRODUCTS[p.slug]), {
+  css: read(cartCssFile),
+  sprite: parts.sprite,
+  deliveryBase: parts.imageDeliveryBase,
+  imageMode: parts.imageMode,
+  apiBase: parts.apiBase || '',
+  turnstileSiteKey: runtime?.turnstileSiteKey || '',
+  flagshipSlug,
+})
+const cartJs = read(cartJsPath)
+
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
   home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,
+  cart: runtime ? { cartHtml: cartPages.cart.html, doneHtml: cartPages.done.html, csp: cartPages.cart.csp, js: cartJs, jsPath: cartJsPath } : undefined,
   thankYouHtml: read('thank-you.html'),
   js,
   jsPath,
