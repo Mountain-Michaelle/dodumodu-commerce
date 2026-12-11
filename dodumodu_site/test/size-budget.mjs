@@ -274,7 +274,8 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // Both bundles moved again for the phone-only bottom order button (stick.js rest-state + sticky.css rules); no other change.
 // css pin moved again: tap-target sizes + hero text that always fits (breadcrumb/footer links, long titles and badges).
 // css pin moved again: no underline on the header button (+1 declaration).
-const EXPECTED_CUSTOMER = { js: "site.ee1b9bf2.min.js", css: "site.e69c473a.min.css" };
+// css pin moved again: the phone order button floats 12% of the screen height above the bottom edge (percentage, not a fixed 12px).
+const EXPECTED_CUSTOMER = { js: "site.ee1b9bf2.min.js", css: "site.8b246b7c.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
