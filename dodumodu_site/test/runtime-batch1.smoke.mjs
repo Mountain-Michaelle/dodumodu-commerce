@@ -238,7 +238,9 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   const t = await boot();
   fill(t.doc);
   const form = t.doc.getElementById("order-form");
-  form.reset = () => { throw new Error("reset boom"); };
+  // The page-leaving reset now happens at pagehide, so the response handler fails when it registers it.
+  const realAdd = t.window.addEventListener.bind(t.window);
+  t.window.addEventListener = (name, ...rest) => { if (name === "pagehide") throw new Error("reset boom"); return realAdd(name, ...rest); };
   submit(t.doc); await sleep(200);
   expectRecovered("response", t, 1);
   const key = t.window.sessionStorage.getItem("skincare_order_idempotency_key");
@@ -256,7 +258,8 @@ function expectRecovered(label, { window, doc, posts }, expectedPosts) {
   submit(t.doc); await sleep(3200); // 3 attempts with the 0.8s + 1.6s back-off
   assert.equal(t.posts.length, 3);
   assert.equal(t.doc.getElementById("retry-banner").dataset.visible, "true", "the retry banner is offered");
-  t.doc.getElementById("order-form").reset = () => { throw new Error("retry boom"); };
+  const realAdd2 = t.window.addEventListener.bind(t.window);
+  t.window.addEventListener = (name, ...rest) => { if (name === "pagehide") throw new Error("retry boom"); return realAdd2(name, ...rest); };
   t.doc.getElementById("manual-retry-button").click(); await sleep(200);
   assert.equal(t.posts.length, 4, "one more request for the manual retry");
   assert.equal(new Set(t.posts.map((p) => p.idempotencyKey)).size, 1, "every attempt, manual retry included, carried the SAME key");
