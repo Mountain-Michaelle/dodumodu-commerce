@@ -14,6 +14,7 @@ import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/secti
 import { normalizeStorefront, isSafeFooterHref } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
+import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
 
 
 // ---- HTML text escaping (for element content) ----
@@ -176,8 +177,16 @@ function howToSection(page) {
 // them may pay on delivery is NOT decided here: the backend's rules (codPolicyService) travel in the page data, the form greys out the
 // option for a state that is not on them, and the order route re-checks. Every state can pay online. Built once per publish: no script.
 // "Other" is no longer offered, but the backend still accepts it from a page cached before this change.
-function stateOptions() {
-  return NIGERIA_STATES.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`).join('\n')
+function stateOptions(rules) {
+  const opt = (n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`
+  const cod = list(rules?.codStates)
+  const first = NIGERIA_STATES.filter((n) => isStateInList(n, cod))
+  // No pay-on-delivery state (or rules missing): the plain alphabetical list, exactly as before. Otherwise the states that can pay on
+  // delivery come first, in their own group, and every other state follows: all of them stay in the page (autofill and a restored
+  // value need them), and the server still decides each order. Baked at publish time, so the browser does no extra work.
+  if (!first.length || first.length === NIGERIA_STATES.length) return NIGERIA_STATES.map(opt).join('\n')
+  const rest = NIGERIA_STATES.filter((n) => !first.includes(n))
+  return `<optgroup label="Pay on delivery available">${first.map(opt).join('')}</optgroup><optgroup label="Other states (pay online)">${rest.map(opt).join('')}</optgroup>`
 }
 
 function faqSection(page) {
@@ -472,7 +481,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     FOOTER_LINKS: footerLinks(storefront, orderEnabled, `/${snapshot.slug}/`),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
-    STATE_OPTIONS: stateOptions(),
+    STATE_OPTIONS: stateOptions(snapshot.paymentRules),
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),

@@ -606,10 +606,14 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   // The payment explainer, and the review follows the choices without touching the amount.
   assert.ok((await text('[data-pay-option="pay_now"]')).includes("Secure online payment. Your order is confirmed only after we verify the payment."));
   assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, where available."));
+  // The pay-on-delivery states are baked first, in their own group; every other state follows.
+  const groups = await page.$$eval("#state optgroup", (gs) => gs.map((g) => [g.label, [...g.querySelectorAll("option")].length]));
+  assert.deepEqual(groups, [["Pay on delivery available", 1], ["Other states (pay online)", 36]]);
+  assert.equal(await page.$eval("#state optgroup option", (o) => o.textContent), "Lagos", "Lagos is the first state offered");
   await page.selectOption("[name=state]", "Kano");
   assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
   // Complete the form (no WhatsApp number): the review now opens, growing downward rather than jumping.
-  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "0801 234-5678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
   await page.locator("[name=deliveryDate]").selectOption("tomorrow");
   await page.waitForSelector("#order-review[data-open]", { timeout: 3000 });
   const h0 = await page.$eval("#order-review", (e) => e.getBoundingClientRect().height);
