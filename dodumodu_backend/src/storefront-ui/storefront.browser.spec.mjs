@@ -854,3 +854,55 @@ test("AVIF: a browser that cannot use the AVIF source falls back to the same pho
   assert.ok(media.length >= 4 && media.every((u) => !/\.avif/.test(u)), "no AVIF was requested: " + media.join(" "));
   await ctx.close();
 });
+
+// ---- Slow phones and slow networks: the order must never look like it failed ----
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const slowThankYou = (ms) => async (p) => { await p.route("**/thank-you", async (rt) => { await wait(ms); rt.fulfill({ contentType: "text/html", body: "<h1>THANKS</h1>" }); }); };
+const tapSubmit = async (page) => { await page.locator(".submit-button").scrollIntoViewIfNeeded(); const b = await page.locator(".submit-button").boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+
+test("LOW-END: a slow next page after an accepted order never shows an emptied form; the details stay, the customer is told, and a link appears", async () => {
+  const { ctx, page, log } = await open({ cpu: 6, tweak: slowThankYou(5000) });
+  await fillForm(page);
+  // The page is sampled from inside, every 150 ms, and reported out: a page waiting for its next document cannot be queried from outside.
+  const seen = []; await page.exposeFunction("__seen", (v) => seen.push(JSON.parse(v)));
+  await page.evaluate(() => setInterval(() => { const a = document.querySelector(".form-status a"); window.__seen(JSON.stringify({ name: document.querySelector("[name=customerName]").value, phone: document.querySelector("[name=phone]").value, disabled: document.querySelector(".submit-button").disabled, text: document.querySelector(".form-status").textContent, link: a ? a.getAttribute("href") : "" })); }, 150));
+  await tapSubmit(page);
+  await page.waitForURL("**/thank-you", { timeout: 9000 });
+  const placed = seen.filter((v) => /Order received/.test(v.text));
+  assert.ok(placed.length >= 3, "the customer saw the confirmation message while the next page loaded");
+  assert.ok(placed.every((v) => v.name === "Ada Obi" && v.phone === "08012345678"), "the details stayed on screen the whole time");
+  assert.ok(placed.every((v) => v.disabled), "no second order can be started");
+  assert.ok(seen.every((v) => v.name === "Ada Obi"), "the form was never emptied before the page left");
+  assert.ok(placed.some((v) => /thank-you/.test(v.link)), "a link to the confirmation appeared for a slow page");
+  assert.equal(log.posts.length, 1, "exactly one order");
+  await ctx.close();
+});
+
+test("LOW-END: reloading right after an accepted order says so instead of showing a blank form that invites a second order", async () => {
+  const { ctx, page, log } = await open({ cpu: 4, tweak: async (p) => { await p.route("**/thank-you", () => {}); } }); // the next page never arrives
+  await fillForm(page);
+  await tapSubmit(page);
+  await page.waitForFunction(() => /Order received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 4000, polling: 100 });
+  await page.goto(`${base}/serum-two`); // pull to refresh: the stuck next page is abandoned
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await page.waitForFunction(() => /already received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 3000 });
+  assert.match(await page.locator(".form-status a").getAttribute("href"), /thank-you/);
+  assert.equal(log.posts.length, 1);
+  await ctx.close();
+});
+
+test("LOW-END: the spinner is painted within 250 ms of the tap on a 6x slower CPU, and a full browser storage does not stop the order", async () => {
+  const { ctx, page, log } = await open({ cpu: 6, tweak: async (p) => { await p.addInitScript(() => { Storage.prototype.setItem = function () { throw new DOMException("full", "QuotaExceededError"); }; }); } });
+  await fillForm(page);
+  let ms = -1; await page.exposeFunction("__ms", (v) => { ms = Math.round(v); });
+  await page.evaluate(() => {
+    const b = document.querySelector(".submit-button"); let down = 0;
+    b.addEventListener("pointerdown", () => { down = performance.now(); }, true);
+    new MutationObserver(() => { if (b.dataset.loading === "true" && down) { const d = down; down = 0; requestAnimationFrame(() => requestAnimationFrame(() => window.__ms(performance.now() - d))); } }).observe(b, { attributes: true });
+  });
+  await tapSubmit(page);
+  await page.waitForURL("**/thank-you", { timeout: 8000 });
+  assert.equal(log.posts.length, 1, "the order went through with storage full");
+  assert.ok(ms > 0 && ms < 250, `spinner painted ${ms} ms after the tap`);
+  await ctx.close();
+});
