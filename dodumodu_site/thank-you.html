@@ -348,6 +348,16 @@
       })();
     }
   })();
+
+  // The gold confirmation effects live in one lazily loaded file, fetched after the page has loaded and the browser is idle, so they
+  // never touch the first paint. The build puts the file's name where the marker is; an unbuilt copy carries the marker itself and does nothing.
+  (function () {
+    var fx = "__DOCKFX_JS__";
+    if (fx.charAt(0) !== "/") return;
+    function go() { var s = document.createElement("script"); s.src = fx; s.async = true; document.head.appendChild(s); }
+    function idle() { if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 1500); }
+    if (document.readyState === "complete") idle(); else addEventListener("load", idle);
+  })();
 </script>
 </body>
 </html>
