@@ -168,11 +168,12 @@ test('partial merges keep unrelated settings and malformed values fall back to d
 })
 
 test('bottom order button: on by default, text and visibility come from the admin, text is escaped, never without an order form', () => {
-  const dock = (html) => (html.match(/<div class="order-dock">[\s\S]*?<\/div>/) || [''])[0]
+  const dock = (html) => (html.match(/<div class="order-dock"[^>]*>[\s\S]*?<\/div>/) || [''])[0]
   const def = dock(render())
   assert.ok(def.includes('href="#order-form"') && def.includes('aria-label="Place your order now"'), 'default: on, named "Place your order now"')
   assert.ok(def.includes('class="dock-art"') && def.includes('class="dock-arrow"') && !def.includes('<text'), 'default wording = the brand art with drawn letters')
-  assert.ok(def.includes('stroke="url(#dkg)"') && def.includes('stroke-width="3"'), 'gold-orange gradient border, 3px')
+  assert.ok(def.includes('stroke="url(#dkg)"') && def.includes('class="vp vh"') && def.includes('class="vq vh"'), 'gold-orange gradient veins on the pill and on the pointer, hidden until the lazy script moves them')
+  assert.ok(!/<(script|style)/.test(def), 'no script or style inside the button')
   const custom = dock(render({ dock: { text: 'Buy now - pay on delivery' } }))
   assert.ok(custom.includes('aria-label="Buy now - pay on delivery"') && custom.includes('>Buy now - pay on delivery</text>'), 'custom text is drawn live in the same pill')
   const hostile = dock(render({ dock: { text: '<img src=x onerror=alert(1)>' } }))
@@ -188,4 +189,17 @@ test('WhatsApp field: label reads "WhatsApp number (if different)" with no "(opt
   assert.equal(label(render()), 'WhatsApp number (if different)')
   assert.ok(!label(render()).includes('optional'), 'no optional tag')
   assert.equal(label(render({ order: { labels: { whatsapp: 'Another WhatsApp number' } } })), 'Another WhatsApp number')
+})
+
+test('bottom order button: the discount badge value is the best package saving, rounded down, baked at build time', async () => {
+  const { bestPackageOff } = await import('./dock-art.mjs')
+  const base = { price: 1000000 }
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 1, price: 1000000 }, { quantity: 2, price: 1500000 }, { quantity: 3, price: 1650000 }] }), 45)
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 2, price: 1100001 }] }), 44.9, 'rounded down to a tenth, never over-promises')
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 1, price: 1000000, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 3, discountBps: 2750 }] }, { quantity: 2, price: 2000000, discountTiers: [{ minQuantity: 2, discountBps: 1000 }] }] }), 27.5, 'the package quantity discounts count')
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 1, price: 1000000, discountPercent: 12 }] }), 12, 'the old whole-percent field counts')
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 1, price: 1000000 }] }), 0, 'no saving, no badge')
+  assert.equal(bestPackageOff({ ...base, packageOptions: [] }), 0)
+  assert.equal(bestPackageOff({ price: 0, packageOptions: [{ quantity: 2, price: 1 }] }), 0)
+  assert.equal(bestPackageOff({ ...base, packageOptions: [{ quantity: 2, price: 100 }] }), 90, 'capped')
 })

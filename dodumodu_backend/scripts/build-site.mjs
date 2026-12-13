@@ -184,6 +184,10 @@ const js = read(jsMatch[1])
 const checkJsName = readdirSync(IN).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
 const checkJsPath = checkJsName ? `/${checkJsName}` : ''
 const checkJs = checkJsName ? read(checkJsName) : ''
+// The bottom order button's effects (dockfx.<hash>.min.js): fetched after load, when the browser is idle. Optional like the check file.
+const dockJsName = readdirSync(IN).find((f) => /^dockfx\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
+const dockJsPath = dockJsName ? `/${dockJsName}` : ''
+const dockJs = dockJsName ? read(dockJsName) : ''
 
 // 1c) strict CSP validation + hashes
 const bad = baseHtml.match(/\sstyle="|\son[a-z]+="/)
@@ -414,6 +418,8 @@ const out =
   lit('APP_JS_PATH', jsPath) +
   lit('CHECK_JS', checkJs) +
   lit('CHECK_JS_PATH', checkJsPath) +
+  lit('DOCK_JS', dockJs) +
+  lit('DOCK_JS_PATH', dockJsPath) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
@@ -529,6 +535,8 @@ const assetFiles = await buildAssetFiles({
   avifHero: /^(1|true|on|yes)$/i.test((process.env.IMAGE_AVIF_HERO ?? '').trim()),
   checkJs,
   checkJsPath,
+  dockJs,
+  dockJsPath,
   siteUrl: runtime ? siteUrl : '',
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },

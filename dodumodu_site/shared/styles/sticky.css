@@ -69,10 +69,10 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
 @media (max-width:767px){
   .order-dock{display:block;position:fixed;left:0;right:0;bottom:10%;bottom:calc(10% + env(safe-area-inset-bottom));z-index:40;padding:0 16px;pointer-events:none;visibility:hidden;transform:translateY(130%);transition:transform .25s ease,visibility 0s linear .25s}
   body.stick-on:not(.dock-off) .order-dock{visibility:visible;transform:none;transition:transform .25s ease}
-  /* The button is the brand art (an inline svg, see build/dock-art.mjs): 80% of the screen wide, at most 360px, so it stays a medium
+  /* The button is the brand art (an inline svg, see build/dock-art.mjs): 85% of the screen wide, at most 380px, so it stays a medium
      button. Its whole picture, pointer included, is the tap target (about 65px tall on a phone). */
   .order-dock{padding:0}
-  .order-dock-btn{display:block;width:80%;max-width:360px;margin:0 auto;padding:0;background:none;border:0;text-decoration:none;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+  .order-dock-btn{display:block;width:85%;max-width:380px;margin:0 auto;padding:0;background:none;border:0;text-decoration:none;pointer-events:auto;-webkit-tap-highlight-color:transparent}
   .dock-art{display:block;width:100%;height:auto;overflow:visible}
   .order-dock-btn:active{transform:translateY(1px)}
   /* The pointer under the pill nudges down and back every 3 s. It exists only while the button is on screen, so it costs nothing until then. */
