@@ -31,6 +31,7 @@ const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
 const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
+const DOCKFX = readdirSync(DIST).find((f) => /^dockfx\..*\.min\.js$/.test(f)); // the bottom button's effects, fetched after load when idle
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -105,6 +106,7 @@ before(async () => {
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    else if (DOCKFX && u === `/${DOCKFX}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, DOCKFX)));
     else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/") && u.endsWith(".avif")) res.writeHead(200, { "content-type": "image/avif" }).end(AVIF_BYTES);
@@ -905,4 +907,40 @@ test("LOW-END: the spinner is painted within 250 ms of the tap on a 6x slower CP
   assert.equal(log.posts.length, 1, "the order went through with storage full");
   assert.ok(ms > 0 && ms < 250, `spinner painted ${ms} ms after the tap`);
   await ctx.close();
+});
+
+test("Bottom button effects: lazy file after load on phones only, star from the build-time best discount, light only while the page is still, CSP clean", async () => {
+  const idle = async (page) => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, 500); }); await page.waitForTimeout(100); await page.evaluate(() => window.scrollBy(0, 3)); };
+  // priced page: the star carries the highest quantity discount of any package (10% / 25% -> 25%)
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  await a.page.waitForLoadState("load");
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.dataset.off), "25", "the best percentage was baked into the page");
+  await a.page.waitForTimeout(900);
+  assert.equal(a.log.requests.filter((r) => /dockfx\.[a-f0-9]+\.min\.js/.test(r.url)).length, 1, "effects file fetched once, after load");
+  await idle(a.page);
+  await a.page.waitForTimeout(400);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), false, "no star before the light has finished");
+  await a.page.waitForTimeout(500); // light starts 0.7 s after the page is still
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx")), true, "light runs while still");
+  await a.page.evaluate(() => window.scrollBy(0, 40));
+  await a.page.waitForTimeout(100);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx") || e.classList.contains("dkon")), false, "scrolling stops every effect at once");
+  await idle(a.page);
+  await a.page.waitForTimeout(5200);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
+  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*if you order now/);
+  assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+  assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
+  await a.ctx.close();
+  // no package saves anything -> no data-off and no star
+  const b = await open({ viewport: { width: 360, height: 740 } });
+  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(900);
+  assert.equal(await b.page.$eval(".order-dock", (e) => e.hasAttribute("data-off")), false);
+  assert.equal(await b.page.$(".dkw"), null, "no star without a saving");
+  await b.ctx.close();
+  // desktop: the button is not shown, the effects file is not fetched
+  const c = await open({ viewport: { width: 1200, height: 800 }, mobile: false });
+  await c.page.waitForLoadState("load"); await c.page.waitForTimeout(900);
+  assert.equal(c.log.requests.filter((r) => /dockfx/.test(r.url)).length, 0, "not fetched on a desktop screen");
+  await c.ctx.close();
 });

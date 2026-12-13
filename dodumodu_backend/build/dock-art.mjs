@@ -1,16 +1,52 @@
-import { DOCK_ART_TEXT_PATH, DOCK_ART_POINTER_PATH, DOCK_ART_PILL_PATH } from './dock-art-data.mjs'
+import {
+  DOCK_ART_TEXT_PATH, DOCK_ART_PILL_PATH, DOCK_ART_POINTER_PATH, DOCK_PILL_LEN, DOCK_POINTER_LEN, DOCK_PILL_H,
+} from './dock-art-data.mjs'
 
 export const DOCK_DEFAULT_TEXT = 'Place your order now'
 
+const POINTER_DROP = DOCK_PILL_H - 418 // the pointer sits under the taller pill (the original pill was 418 units high)
+
 /**
- * The bottom order button's picture. With the default wording it shows the brand art exactly (CLICK TO ORDER NOW as drawn letters);
- * when the admin has written their own wording that text is drawn live in the same pill instead, so an edited label is never ignored.
- * `label` is already HTML-escaped. The gold-orange border is 3 CSS px at any width (non-scaling stroke).
+ * The bottom order button's picture (brand file Frame_46.svg). Static look only: a translucent green pill with the words and the curved
+ * pointer under it. The moving light along its border (the "vein") is drawn here as hidden strokes (opacity 0); the lazily loaded
+ * dockfx script gives them their motion, so nothing animates, and nothing extra is parsed, until that file has arrived.
+ * With the default wording the letters are the brand art; a wording written in the admin is drawn live in the same pill.
+ * `label` is already HTML-escaped.
  */
 export function dockArt(label, isDefaultText) {
+  const cy = 1346 + DOCK_PILL_H / 2
   const words = isDefaultText
     ? `<path d="${DOCK_ART_TEXT_PATH}" fill="#fff"/>`
-    : `<text x="2710" y="1593" text-anchor="middle" font-size="190" font-weight="700" fill="#fff" textLength="2500" lengthAdjust="spacingAndGlyphs" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">${label}</text>`
-  const stroke = 'stroke="url(#dkg)" stroke-width="3" vector-effect="non-scaling-stroke" fill="#084D02" fill-opacity=".88"'
-  return `<svg class="dock-art" viewBox="978 1338 3465 739" aria-hidden="true" focusable="false"><defs><linearGradient id="dkg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffd76a"/><stop offset=".5" stop-color="#f7a21b"/><stop offset="1" stop-color="#e8750a"/></linearGradient></defs><path d="${DOCK_ART_PILL_PATH}" ${stroke}/>${words}<path class="dock-arrow" d="${DOCK_ART_POINTER_PATH}" ${stroke}/></svg>`
+    : `<text x="2710" y="${cy + 66}" text-anchor="middle" font-size="190" font-weight="700" letter-spacing="8" fill="#fff" textLength="2500" lengthAdjust="spacingAndGlyphs" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">${label}</text>`
+  const vein = (id, cls, seg, total, w, o) =>
+    `<use href="#${id}" class="${cls}" fill="none" stroke="url(#dkg)" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${seg} ${total}" stroke-dashoffset="${seg}" opacity="0" stroke-opacity="${o}"/>`
+  const bottom = 1346 + DOCK_PILL_H + POINTER_DROP + 2009 - 1764 + 60 + 24 // pointer tip + its 60-unit nudge + margin
+  const vbH = bottom - 1338
+  return `<svg class="dock-art" viewBox="978 1338 3465 ${vbH}" aria-hidden="true" focusable="false"><defs><linearGradient id="dkg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffd76a"/><stop offset=".5" stop-color="#f7a21b"/><stop offset="1" stop-color="#e8750a"/></linearGradient><path id="dkp" d="${DOCK_ART_PILL_PATH}"/><path id="dkq" d="${DOCK_ART_POINTER_PATH}"/></defs>`
+    + `<g transform="translate(0 ${POINTER_DROP})"><g class="dock-arrow"><use href="#dkq" fill="#084D02" fill-opacity=".88"/>${vein('dkq', 'vq vt', 2600, DOCK_POINTER_LEN, 34, '.35')}${vein('dkq', 'vq vh', 1300, DOCK_POINTER_LEN, 40, '1')}</g></g>`
+    + `<use href="#dkp" fill="#084D02" fill-opacity=".88"/>${vein('dkp', 'vp vt', 3000, DOCK_PILL_LEN, 34, '.35')}${vein('dkp', 'vp vh', 1500, DOCK_PILL_LEN, 40, '1')}${words}</svg>`
+}
+
+/**
+ * The biggest percentage off among the product's packages, worked out when the page is built: a bundle of `quantity` units priced below
+ * quantity x the single-unit price. Rounded DOWN, so the badge never promises more than the price list gives; 0 when no package saves anything.
+ */
+export function bestPackageOff(product) {
+  const unit = Number(product?.price)
+  if (!Array.isArray(product?.packageOptions)) return 0
+  let bestBps = 0
+  for (const p of product.packageOptions) {
+    // 1. the package's own quantity discounts (what the package badges show): whole basis points of 0..9000, as the order form reads them
+    const tiers = Array.isArray(p?.discountTiers) ? p.discountTiers : []
+    for (const t of tiers) if (Number.isInteger(t?.discountBps) && t.discountBps > bestBps && t.discountBps <= 9000) bestBps = t.discountBps
+    if (!Array.isArray(p?.discountTiers) && Number.isInteger(p?.discountPercent) && p.discountPercent * 100 > bestBps && p.discountPercent <= 90) bestBps = p.discountPercent * 100
+    // 2. a bundle priced under its items' single-unit price
+    const q = Number(p?.quantity), price = Number(p?.price)
+    if (unit > 0 && q >= 1 && price > 0) {
+      const full = q * unit, bps = Math.min(9000, Math.floor(((full - price) * 10000) / full)) // whole numbers, so 45% is never 44.999...
+      if (bps > bestBps) bestBps = bps
+    }
+  }
+  const tenths = Math.floor(bestBps / 10) // rounded DOWN to a tenth of a percent: the badge never promises more than the price list gives
+  return tenths / 10 // 27.5 stays 27.5, 45 stays 45
 }

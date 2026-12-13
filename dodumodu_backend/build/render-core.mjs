@@ -14,7 +14,7 @@ import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/secti
 import { normalizeStorefront, isSafeFooterHref } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
-import { dockArt, DOCK_DEFAULT_TEXT } from './dock-art.mjs'
+import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
 import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
 
 
@@ -453,7 +453,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // Phone-only bottom order button, managed per product in the admin (storefront.dock). Shown by the same stick.js state
     // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
-      ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; return `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
+      ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; const off = bestPackageOff(snapshot.product); return `<div class="order-dock"${off ? ` data-off="${off}"` : ''}><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),

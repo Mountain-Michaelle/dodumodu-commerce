@@ -328,6 +328,9 @@ function emitHeaders() {
 /check.*
   Cache-Control: public, max-age=31536000, immutable
 
+/dockfx.*
+  Cache-Control: public, max-age=31536000, immutable
+
 /*.html
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -435,7 +438,9 @@ async function main() {
   // The bot check is its own small file, fetched at the first selection in the order form (turnstileLazy.js). Built FIRST: the main
   // bundle carries its hashed name, so the two always travel together and a cached main script never points at a missing file.
   const checkJs = await bundleJs("turnstileChunk.js", "check", { squeeze: true });
-  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
+  // The bottom order button's effects: also its own file, fetched after load when the browser is idle (dockLoad.js). Built first, for the same reason.
+  const dockJs = await bundleJs("dockfx.js", "dockfx", { squeeze: true });
+  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`), __DOCKFX_JS__: JSON.stringify(`/${dockJs}`) } });
 
   // Homepage bundle: its own sheet and script, built from its own list. Nothing here feeds SITE_STYLES or the checkout bundle,
   // so the product pages' hashed files are byte-identical with or without a homepage.
