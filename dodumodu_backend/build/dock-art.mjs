@@ -8,7 +8,7 @@ const POINTER_DROP = DOCK_PILL_H - 418 // the pointer sits under the taller pill
 
 /**
  * The bottom order button's picture (brand file Frame_46.svg). Static look only: a translucent green pill with the words and the curved
- * pointer under it. The moving light along its border (the "vein") is drawn here as hidden strokes (opacity 0); the lazily loaded
+ * pointer under it. The moving light along its border (the "vein") is drawn here as hidden strokes; the lazily loaded
  * dockfx script gives them their motion, so nothing animates, and nothing extra is parsed, until that file has arrived.
  * With the default wording the letters are the brand art; a wording written in the admin is drawn live in the same pill.
  * `label` is already HTML-escaped.
@@ -18,13 +18,18 @@ export function dockArt(label, isDefaultText) {
   const words = isDefaultText
     ? `<path d="${DOCK_ART_TEXT_PATH}" fill="#fff"/>`
     : `<text x="2710" y="${cy + 66}" text-anchor="middle" font-size="190" font-weight="700" letter-spacing="8" fill="#fff" textLength="2500" lengthAdjust="spacingAndGlyphs" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">${label}</text>`
-  const vein = (id, cls, seg, total, w, o) =>
-    `<use href="#${id}" class="${cls}" fill="none" stroke="url(#dkg)" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${seg} ${total}" stroke-dashoffset="${seg}" opacity="0" stroke-opacity="${o}"/>`
+  // Two strokes per outline: a hairline neon border that is always there (about 0.5 px, plus a faint wide halo, so the button reads on any
+  // background), and two hidden strokes (a bright core and a wide soft glow) that the lazy dockfx file draws round the outline.
+  // The hidden ones are visibility:hidden, so without that file nothing but the hairline is ever painted.
+  const edge = (id) =>
+    `<use href="#${id}" class="bd" fill="none" stroke="url(#dkg)" stroke-width="30" stroke-opacity=".26"/><use href="#${id}" class="bd" fill="none" stroke="url(#dkg)" stroke-width="6"/>`
+  const vein = (id, cls, total, w, o) =>
+    `<use href="#${id}" class="${cls}" fill="none" stroke="url(#dkg)" stroke-width="${w}" stroke-dasharray="${total} ${total * 2}" stroke-dashoffset="${total}" visibility="hidden" opacity="0" stroke-opacity="${o}"/>`
   const bottom = 1346 + DOCK_PILL_H + POINTER_DROP + 2009 - 1764 + 60 + 24 // pointer tip + its 60-unit nudge + margin
   const vbH = bottom - 1338
   return `<svg class="dock-art" viewBox="978 1338 3465 ${vbH}" aria-hidden="true" focusable="false"><defs><linearGradient id="dkg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff0a0"/><stop offset=".5" stop-color="#ffc83a"/><stop offset="1" stop-color="#f29a00"/></linearGradient><path id="dkp" d="${DOCK_ART_PILL_PATH}"/><path id="dkq" d="${DOCK_ART_POINTER_PATH}"/></defs>`
-    + `<g transform="translate(0 ${POINTER_DROP})"><g class="dock-arrow"><use href="#dkq" fill="#084D02" fill-opacity=".88"/>${vein('dkq', 'vq vt', 2600, DOCK_POINTER_LEN, 34, '.35')}${vein('dkq', 'vq vh', 1300, DOCK_POINTER_LEN, 40, '1')}</g></g>`
-    + `<use href="#dkp" fill="#084D02" fill-opacity=".88"/>${vein('dkp', 'vp vt', 3000, DOCK_PILL_LEN, 34, '.35')}${vein('dkp', 'vp vh', 1500, DOCK_PILL_LEN, 40, '1')}${words}</svg>`
+    + `<g transform="translate(0 ${POINTER_DROP})"><g class="dock-arrow"><use href="#dkq" fill="#084D02" fill-opacity=".88"/>${edge('dkq')}${vein('dkq', 'vq vh', DOCK_POINTER_LEN, 80, '.3')}${vein('dkq', 'vq vt', DOCK_POINTER_LEN, 26, '1')}</g></g>`
+    + `<use href="#dkp" fill="#084D02" fill-opacity=".88"/>${edge('dkp')}${vein('dkp', 'vp vh', DOCK_PILL_LEN, 80, '.3')}${vein('dkp', 'vp vt', DOCK_PILL_LEN, 26, '1')}${words}</svg>`
 }
 
 /**
