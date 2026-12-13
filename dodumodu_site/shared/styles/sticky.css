@@ -75,11 +75,9 @@ body.stick-on .page{padding-top:var(--stick-h,70px)}
   .order-dock-btn{display:block;width:85%;max-width:380px;margin:0 auto;padding:0;background:none;border:0;text-decoration:none;pointer-events:auto;-webkit-tap-highlight-color:transparent}
   .dock-art{display:block;width:100%;height:auto;overflow:visible}
   .order-dock-btn:active{transform:translateY(1px)}
-  /* The pointer under the pill nudges down and back every 3 s. It exists only while the button is on screen, so it costs nothing until then. */
-  body.stick-on:not(.dock-off) .dock-arrow{animation:dock-nudge 3s ease-in-out infinite}
+  /* The pointer's nudge, the light and the star are not here: they are written by the lazily loaded dockfx file, so none of that weighs on the first load. */
   .order-dock-btn:focus-visible{outline:3px solid var(--color-primary-text);outline-offset:3px;border-radius:12px}
 }
 /* a landscape phone has no height to spare: the bar would cover a third of the screen */
 @media (max-width:767px) and (max-height:430px){.order-dock{display:none}}
-@keyframes dock-nudge{0%,45%,100%{transform:translateY(0)}22%{transform:translateY(60px)}}
-@media (prefers-reduced-motion:reduce){.order-dock,body.stick-on:not(.dock-off) .order-dock{transition:none}body.stick-on:not(.dock-off) .dock-arrow{animation:none}}
+@media (prefers-reduced-motion:reduce){.order-dock,body.stick-on:not(.dock-off) .order-dock{transition:none}}

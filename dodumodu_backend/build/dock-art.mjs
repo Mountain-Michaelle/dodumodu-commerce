@@ -25,7 +25,7 @@ export function dockArt(label, isDefaultText) {
     `<use href="#${id}" class="bd" fill="none" stroke="url(#dkg)" stroke-width="30" stroke-opacity=".26"/><use href="#${id}" class="bd" fill="none" stroke="url(#dkg)" stroke-width="6"/>`
   const vein = (id, cls, total, w, o) =>
     `<use href="#${id}" class="${cls}" fill="none" stroke="url(#dkg)" stroke-width="${w}" stroke-dasharray="${total} ${total * 2}" stroke-dashoffset="${total}" visibility="hidden" opacity="0" stroke-opacity="${o}"/>`
-  const bottom = 1346 + DOCK_PILL_H + POINTER_DROP + 2009 - 1764 + 60 + 24 // pointer tip + its 60-unit nudge + margin
+  const bottom = 1346 + DOCK_PILL_H + POINTER_DROP + 2236 - 1764 + 60 + 24 // pointer tip + its 60-unit nudge + margin
   const vbH = bottom - 1338
   return `<svg class="dock-art" viewBox="978 1338 3465 ${vbH}" aria-hidden="true" focusable="false"><defs><linearGradient id="dkg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff0a0"/><stop offset=".5" stop-color="#ffc83a"/><stop offset="1" stop-color="#f29a00"/></linearGradient><path id="dkp" d="${DOCK_ART_PILL_PATH}"/><path id="dkq" d="${DOCK_ART_POINTER_PATH}"/></defs>`
     + `<g transform="translate(0 ${POINTER_DROP})"><g class="dock-arrow"><use href="#dkq" fill="#084D02" fill-opacity=".88"/>${edge('dkq')}${vein('dkq', 'vq vh', DOCK_POINTER_LEN, 80, '.3')}${vein('dkq', 'vq vt', DOCK_POINTER_LEN, 26, '1')}</g></g>`

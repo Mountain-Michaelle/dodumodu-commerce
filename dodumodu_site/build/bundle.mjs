@@ -458,6 +458,8 @@ async function main() {
   const replacements = {
     "__SITE_CSS__": siteCss.filename,
     "__SITE_JS__": siteJs,
+    // The thank-you page loads the same lazy effects file as the product pages (its own tiny loader names it with this marker).
+    "__DOCKFX_JS__": `/${dockJs}`,
     "__ADMIN_CSS__": adminCss.filename,
     "__ADMIN_JS__": adminJs,
     // Environment values. The source keeps these placeholders; the dist copy

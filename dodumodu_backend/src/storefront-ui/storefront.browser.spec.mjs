@@ -558,7 +558,7 @@ test("an unchosen payment method shows its message like the other fields: red op
   const f = page.locator('[data-field="paymentMethod"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.getAttribute("data-invalid"), "true");
-  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running")); // the borders ease over 0.15 s; read them once they have settled
+  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running" || /^(dk|dt|shim)/.test(x.animationName || ""))); // the lazy effects (countdown dot, hero shimmer) loop by design: only the form's own motion is waited for // the borders ease over 0.15 s; read them once they have settled
   const radioBorder = await page.locator(".radio-option").first().evaluate((e) => getComputedStyle(e).borderColor);
   const nameBorder = await page.locator('[name="customerName"]').evaluate((e) => getComputedStyle(e).borderColor);
   assert.equal(radioBorder, nameBorder, "the options are marked in the same red as an invalid input");
@@ -924,16 +924,15 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx")), true, "light runs while still");
   await a.page.evaluate(() => window.scrollBy(0, 40));
   await a.page.waitForTimeout(100);
-  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dksc")), true, "scrolling pauses the sparks");
-  await a.page.waitForTimeout(300);
-  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx") && !e.classList.contains("dkfo")), false, "scrolling fades the light out");
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkmv")), true, "scrolling stops the pointer at once");
   await idle(a.page);
   await a.page.waitForTimeout(6000);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
   assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*IF YOU ORDER NOW/);
-  assert.equal(await a.page.evaluate(() => document.adoptedStyleSheets[0].cssRules.length), 52, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
+  assert.equal(await a.page.evaluate(() => Math.max(...document.adoptedStyleSheets.map((x) => x.cssRules.length))), 57, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
   assert.equal(await a.page.$eval(".dkw", (e) => getComputedStyle(e).zIndex), "-1", "the star sits behind the button");
   assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 12, "sparks and puffs");
+  assert.equal(await a.page.$eval(".dock-art", () => getComputedStyle(document.querySelector(".dkpz .dock-arrow") || document.body).animationName === "dkd"), true, "the pointer nudges on a pause (the rule comes from the lazy file)");
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
   await a.ctx.close();
@@ -943,10 +942,10 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   assert.equal(await b.page.$eval(".order-dock", (e) => e.hasAttribute("data-off")), false);
   assert.equal(await b.page.$(".dkw"), null, "no star without a saving");
   await b.ctx.close();
-  // desktop: the button is not shown, the effects file is not fetched
+  // desktop: the button is not shown, so none of its effects run (the order form's extras still do)
   const c = await open({ viewport: { width: 1200, height: 800 }, mobile: false });
   await c.page.waitForLoadState("load"); await c.page.waitForTimeout(900);
-  assert.equal(c.log.requests.filter((r) => /dockfx/.test(r.url)).length, 0, "not fetched on a desktop screen");
+  assert.equal(await c.page.$eval(".order-dock", (e) => e.hasAttribute("data-fx")), false, "the button's effects do not run on a desktop screen");
   await c.ctx.close();
 });
 
@@ -995,5 +994,64 @@ test("Bottom button effects: when they play (light on every pause, star 10-30 s 
   assert.equal(await cls("dkon"), true, "still there inside 15 s");
   await page.clock.runFor(5500);
   assert.equal(await cls("dkon"), false, "later stars last at most 15 s");
+  await ctx.close();
+});
+
+test("Order form extras: best package ribbon + one pulse, live countdown to the 3 pm cutoff, nothing pushed around", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  await a.page.waitForLoadState("load");
+  await a.page.waitForTimeout(900);
+  const best = await a.page.$$eval(".package-option.dkbest .package-name", (els) => els.map((e) => e.textContent));
+  assert.equal(best.length, 1, "exactly one package carries the ribbon");
+  assert.equal(await a.page.$eval(".package-option.dkbest", (e) => getComputedStyle(e, "::after").content), '"BEST VALUE"');
+  const cut = await a.page.$eval(".dkcut", (e) => e.textContent);
+  assert.match(cut, /^Order within (\d+h )?\d\d?m \d\ds for delivery today$|^Order now for delivery tomorrow$/);
+  assert.equal(await a.page.$eval("#order-section p.dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
+  assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), false, "no pulse until the form is on screen");
+  await a.page.evaluate(() => document.getElementById("package-field").scrollIntoView());
+  await a.page.waitForTimeout(500);
+  assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), true, "the ring pulses when the form first comes into view");
+  await a.page.evaluate(() => document.querySelector("p.dkcut").scrollIntoView());
+  await a.page.waitForTimeout(400);
+  const t1 = await a.page.$eval(".dkcut", (e) => e.textContent);
+  await a.page.waitForTimeout(1300);
+  const t2 = await a.page.$eval(".dkcut", (e) => e.textContent);
+  if (/within/.test(t1)) assert.notEqual(t1, t2, "the countdown ticks while on screen");
+  assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+  assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+  await a.ctx.close();
+});
+
+test("Hero photo: a short gold loading shimmer that stops by itself, none for reduced motion", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  const info = await a.page.$eval(".hero-fallback, #carousel .carousel-slide", (e) => { const c = getComputedStyle(e); return { an: c.animationName, it: c.animationIterationCount, bg: c.backgroundImage.slice(0, 15) }; });
+  assert.equal(info.an, "shim"); assert.equal(info.it, "5"); assert.match(info.bg, /linear-gradient/);
+  await a.ctx.close();
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto(base + "/serum-two-priced");
+  assert.equal(await page.$eval(".hero-fallback, #carousel .carousel-slide", (e) => getComputedStyle(e).animationName), "none");
+  await ctx.close();
+});
+
+test("Sustained scrolling: the light and star keep going for 3 s, then the light fades and the sparks wait", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { Math.random = () => 0; Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 }); Object.defineProperty(navigator, "deviceMemory", { value: 8 }); }); // a normal phone: the 3 s grace applies (a weak one gets none)
+  await page.clock.install();
+  await page.goto(base + "/serum-two-priced");
+  await page.clock.runFor(6000); await page.waitForTimeout(600);
+  const cls = (c) => page.$eval(".order-dock", (e, k) => e.classList.contains(k), c);
+  const nudge = async () => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, window.scrollY > 501 ? 500 : 503); }); await page.waitForTimeout(120); };
+  await nudge(); await page.clock.runFor(3900); // pause: light + star
+  assert.equal(await cls("dkon"), true); assert.equal(await cls("dkpz"), true, "the pointer nudges once the page has paused");
+  for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
+  assert.equal(await cls("dkmv"), true, "moving: the pointer waits");
+  assert.equal(await cls("dksc"), false, "1.5 s into a scroll nothing has faded yet");
+  for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
+  assert.equal(await cls("dksc"), true, "after 3 s of scrolling the sparks wait");
+  assert.equal(await cls("dkon"), true, "the star itself stays");
+  await page.clock.runFor(1500); // the finger lifts: back to normal after the pause
+  assert.equal(await cls("dkmv"), false);
   await ctx.close();
 });
