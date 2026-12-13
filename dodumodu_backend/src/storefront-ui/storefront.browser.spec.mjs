@@ -926,9 +926,12 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   await a.page.waitForTimeout(100);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx") || e.classList.contains("dkon")), false, "scrolling stops every effect at once");
   await idle(a.page);
-  await a.page.waitForTimeout(5200);
+  await a.page.waitForTimeout(6000);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
   assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*if you order now/);
+  assert.equal(await a.page.evaluate(() => document.adoptedStyleSheets[0].cssRules.length), 35, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
+  assert.equal(await a.page.$eval(".dkw", (e) => getComputedStyle(e).zIndex), "-1", "the star sits behind the button");
+  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 7, "sparks and puffs");
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
   await a.ctx.close();
@@ -943,4 +946,16 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   await c.page.waitForLoadState("load"); await c.page.waitForTimeout(900);
   assert.equal(c.log.requests.filter((r) => /dockfx/.test(r.url)).length, 0, "not fetched on a desktop screen");
   await c.ctx.close();
+});
+
+test("Bottom button effects also load on data saver and when the script runs after the load event", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { Object.defineProperty(navigator, "connection", { value: { saveData: true }, configurable: true }); Object.defineProperty(navigator, "deviceMemory", { value: 1, configurable: true }); });
+  const reqs = []; page.on("request", (r) => reqs.push(r.url()));
+  await page.goto(base + "/serum-two-priced");
+  await page.waitForTimeout(1500);
+  assert.equal(reqs.filter((u) => /dockfx/.test(u)).length, 1, "data saver and a 1 GB phone still get the effects");
+  assert.equal(await page.evaluate(() => document.querySelector(".order-dock").getAttribute("data-fx")), "1");
+  await ctx.close();
 });
