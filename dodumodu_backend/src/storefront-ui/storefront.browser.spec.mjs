@@ -924,14 +924,16 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx")), true, "light runs while still");
   await a.page.evaluate(() => window.scrollBy(0, 40));
   await a.page.waitForTimeout(100);
-  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx") || e.classList.contains("dkon")), false, "scrolling stops every effect at once");
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dksc")), true, "scrolling pauses the sparks");
+  await a.page.waitForTimeout(300);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx") && !e.classList.contains("dkfo")), false, "scrolling fades the light out");
   await idle(a.page);
   await a.page.waitForTimeout(6000);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
-  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*if you order now/);
-  assert.equal(await a.page.evaluate(() => document.adoptedStyleSheets[0].cssRules.length), 35, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
+  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*IF YOU ORDER NOW/);
+  assert.equal(await a.page.evaluate(() => document.adoptedStyleSheets[0].cssRules.length), 52, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
   assert.equal(await a.page.$eval(".dkw", (e) => getComputedStyle(e).zIndex), "-1", "the star sits behind the button");
-  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 7, "sparks and puffs");
+  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 12, "sparks and puffs");
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
   await a.ctx.close();
@@ -957,5 +959,41 @@ test("Bottom button effects also load on data saver and when the script runs aft
   await page.waitForTimeout(1500);
   assert.equal(reqs.filter((u) => /dockfx/.test(u)).length, 1, "data saver and a 1 GB phone still get the effects");
   assert.equal(await page.evaluate(() => document.querySelector(".order-dock").getAttribute("data-fx")), "1");
+  await ctx.close();
+});
+
+test("Bottom button effects: when they play (light on every pause, star 10-30 s then 5-15 s, 10 s rest)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__r = 0; Math.random = () => window.__r; });
+  await page.clock.install();
+  await page.goto(base + "/serum-two-priced");
+  await page.clock.runFor(6000); // load, then idle: the effects file arrives
+  await page.waitForTimeout(600);
+  const cls = (c) => page.$eval(".order-dock", (e, k) => e.classList.contains(k), c);
+  const pause = async (ms) => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, window.scrollY > 501 ? 500 : 503); }); await page.waitForTimeout(120); await page.clock.runFor(ms); };
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await page.clock.runFor(800);
+  await pause(800);
+  assert.equal(await cls("dkfx"), true, "the light starts on the first pause");
+  await page.clock.runFor(3000);
+  assert.equal(await cls("dkon"), true, "the star follows on the first pause");
+  await page.evaluate(() => window.scrollTo(0, window.scrollY > 501 ? 500 : 503)); await page.waitForTimeout(120); await page.clock.runFor(300);
+  assert.equal(await cls("dkon"), true, "the star stays while the page scrolls");
+  await page.clock.runFor(6000); // light (shortest hold 5 s) has gone
+  assert.equal(await cls("dkfx"), false, "the light faded after its hold");
+  await page.clock.runFor(5000);
+  assert.equal(await cls("dkon"), false, "first star: shortest stay is 10 s and it is gone by 30 s");
+  await pause(4500); // inside the 10 s rest
+  assert.equal(await cls("dkfx"), true, "the light plays on every pause");
+  assert.equal(await cls("dkon"), false, "no star during its 10 s rest");
+  await page.clock.runFor(12000);
+  await page.evaluate(() => { window.__r = 0.999; });
+  await pause(4500);
+  assert.equal(await cls("dkon"), true, "the star comes back on a pause after the rest");
+  await page.clock.runFor(10000);
+  assert.equal(await cls("dkon"), true, "still there inside 15 s");
+  await page.clock.runFor(5500);
+  assert.equal(await cls("dkon"), false, "later stars last at most 15 s");
   await ctx.close();
 });
