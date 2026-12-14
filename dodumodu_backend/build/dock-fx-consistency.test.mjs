@@ -56,3 +56,9 @@ test('effect keyframes (star, sparks, seal pulse, form) animate only transform a
     }
   }
 })
+
+test('the hero shimmer is not gated behind "no-preference" (older Android/iOS do not know it and would never show the shimmer); only "reduce" opts out', () => {
+  const css = readFileSync(new URL('../../dodumodu_site/shared/styles/product.css', import.meta.url), 'utf8')
+  assert.ok(!/prefers-reduced-motion:\s*no-preference/.test(css))
+  assert.match(css, /prefers-reduced-motion:\s*reduce\)\s*\{\s*\.hero-fallback[^}]*animation:\s*none/)
+})
