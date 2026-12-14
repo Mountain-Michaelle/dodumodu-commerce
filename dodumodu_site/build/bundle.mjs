@@ -328,7 +328,7 @@ function emitHeaders() {
 /check.*
   Cache-Control: public, max-age=31536000, immutable
 
-/dockfx.*
+/fx*
   Cache-Control: public, max-age=31536000, immutable
 
 /*.html
@@ -438,8 +438,16 @@ async function main() {
   // The bot check is its own small file, fetched at the first selection in the order form (turnstileLazy.js). Built FIRST: the main
   // bundle carries its hashed name, so the two always travel together and a cached main script never points at a missing file.
   const checkJs = await bundleJs("turnstileChunk.js", "check", { squeeze: true });
-  // The bottom order button's effects: also its own file, fetched after load when the browser is idle (dockLoad.js). Built first, for the same reason.
-  const dockJs = await bundleJs("dockfx.js", "dockfx", { squeeze: true });
+  // The effect chunks, by importance (each a script + a real stylesheet, see scripts/fxLoad.js): the bottom button's light and pointer, the
+  // discount star, the order form's extras, and the thank-you page's stylesheet. Built from the LAST link of the chain backwards, so every
+  // chunk carries the hashed name of the one after it (and its own stylesheet) and a cached script never points at a missing file.
+  const fxThanksCss = await bundleCss(["fx/thanks.css"], "fxthanks");
+  const fxFormCss = await bundleCss(["fx/form.css"], "fxform");
+  const fxFormJs = await bundleJs("fxForm.js", "fxform", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxFormCss.filename}`) } });
+  const fxStarCss = await bundleCss(["fx/star.css"], "fxstar");
+  const fxStarJs = await bundleJs("fxStar.js", "fxstar", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxStarCss.filename}`), __FX_FORM__: JSON.stringify(`/${fxFormJs}`) } });
+  const fxDockCss = await bundleCss(["fx/dock.css"], "fxdock");
+  const dockJs = await bundleJs("fxDock.js", "fxdock", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxDockCss.filename}`), __FX_STAR__: JSON.stringify(`/${fxStarJs}`), __FX_FORM__: JSON.stringify(`/${fxFormJs}`) } });
   const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`), __DOCKFX_JS__: JSON.stringify(`/${dockJs}`) } });
 
   // Homepage bundle: its own sheet and script, built from its own list. Nothing here feeds SITE_STYLES or the checkout bundle,
@@ -458,8 +466,8 @@ async function main() {
   const replacements = {
     "__SITE_CSS__": siteCss.filename,
     "__SITE_JS__": siteJs,
-    // The thank-you page loads the same lazy effects file as the product pages (its own tiny loader names it with this marker).
-    "__DOCKFX_JS__": `/${dockJs}`,
+    // The thank-you page fetches its effects stylesheet after load (its own tiny loader names it with this marker).
+    "__FXTHANKS_CSS__": `/${fxThanksCss.filename}`,
     "__ADMIN_CSS__": adminCss.filename,
     "__ADMIN_JS__": adminJs,
     // Environment values. The source keeps these placeholders; the dist copy

@@ -115,7 +115,8 @@ export function buildCsp({ scriptHashes, styleHashes, imgOrigins = [], connectOr
   return [
     `default-src 'none'`,
     `script-src 'self' ${scriptHashes.join(' ')}${turnstile ? ` ${CF_CHALLENGES}` : ''}`,
-    `style-src ${styleHashes.join(' ')}`,
+    // 'self' lets the lazy effect stylesheets (fx*.css, same origin) load; inline styles still need a hash and style attributes stay blocked.
+    `style-src 'self' ${styleHashes.join(' ')}`.trim(),
     `img-src ${["'self'", 'data:', ...imgOrigins].join(' ')}`,
     `connect-src ${["'self'", ...connectOrigins].join(' ')}`,
     ...(turnstile ? [`frame-src ${CF_CHALLENGES}`] : []),
@@ -184,10 +185,11 @@ const js = read(jsMatch[1])
 const checkJsName = readdirSync(IN).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
 const checkJsPath = checkJsName ? `/${checkJsName}` : ''
 const checkJs = checkJsName ? read(checkJsName) : ''
-// The bottom order button's effects (dockfx.<hash>.min.js): fetched after load, when the browser is idle. Optional like the check file.
-const dockJsName = readdirSync(IN).find((f) => /^dockfx\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
-const dockJsPath = dockJsName ? `/${dockJsName}` : ''
-const dockJs = dockJsName ? read(dockJsName) : ''
+// The lazy effect chunks (fx<name>.<hash>.min.js / .css, see dodumodu_site/build/bundle.mjs): fetched after load, one after another by
+// importance. Optional like the check file; every one is served as its own immutable asset. Keyed by "/<file>".
+const fxFiles = Object.fromEntries(
+  readdirSync(IN).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)).sort().map((f) => [`/${f}`, read(f)]),
+)
 
 // 1c) strict CSP validation + hashes
 const bad = baseHtml.match(/\sstyle="|\son[a-z]+="/)
@@ -418,8 +420,7 @@ const out =
   lit('APP_JS_PATH', jsPath) +
   lit('CHECK_JS', checkJs) +
   lit('CHECK_JS_PATH', checkJsPath) +
-  lit('DOCK_JS', dockJs) +
-  lit('DOCK_JS_PATH', dockJsPath) +
+  lit('FX_FILES', fxFiles) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
@@ -535,8 +536,7 @@ const assetFiles = await buildAssetFiles({
   avifHero: /^(1|true|on|yes)$/i.test((process.env.IMAGE_AVIF_HERO ?? '').trim()),
   checkJs,
   checkJsPath,
-  dockJs,
-  dockJsPath,
+  fxFiles,
   siteUrl: runtime ? siteUrl : '',
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },

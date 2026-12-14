@@ -76,8 +76,7 @@ export type AssetInput = {
   cart?: { cartHtml: string; doneHtml: string; csp: string; js: string; jsPath: string }; // /cart/ and /cart/thank-you/: static shells, their own policy and hashed script
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
-  dockJs?: string;                    // the bottom order button's effects, fetched after load when the browser is idle
-  dockJsPath?: string;                // "/dockfx.<hash>.min.js"
+  fxFiles?: Record<string, string>;   // the lazy effect chunks ("/fxdock.<hash>.min.js" and ".css", ...), fetched after load one after another
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
@@ -159,7 +158,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     files[input.cart.jsPath.replace(/^\//, "")] = input.cart.js;
   }
   if (input.checkJs && input.checkJsPath) files[input.checkJsPath.replace(/^\//, "")] = input.checkJs;
-  if (input.dockJs && input.dockJsPath) files[input.dockJsPath.replace(/^\//, "")] = input.dockJs;
+  for (const [path, body] of Object.entries(input.fxFiles ?? {})) files[path.replace(/^\//, "")] = body;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
     files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])));
@@ -180,8 +179,8 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   if (input.checkJs && input.checkJsPath) {
     blocks.push(rule(input.checkJsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.checkJsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
   }
-  if (input.dockJs && input.dockJsPath) {
-    blocks.push(rule(input.dockJsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.dockJsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
+  for (const path of Object.keys(input.fxFiles ?? {})) {
+    blocks.push(rule(path, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.(js|css)$/.test(path) ? IMMUTABLE : NO_STORE_DRIFT }));
   }
   if (input.cart) {
     blocks.splice(2, 0, rule("/cart/", { "Content-Security-Policy": input.cart.csp, "Cache-Control": HTML_CACHE }), rule("/cart/thank-you/", { "Content-Security-Policy": input.cart.csp, "Cache-Control": HTML_CACHE }));

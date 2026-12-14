@@ -112,7 +112,7 @@ test("extractPageParts refuses a page missing something published pages need", (
 test("buildCsp is strict by default and allows only what the page really loads", () => {
   const base = { scriptHashes: ["'sha256-a'"], styleHashes: ["'sha256-b'"] };
   const plain = buildCsp(base);
-  assert.match(plain, /^default-src 'none'; script-src 'self' 'sha256-a'; style-src 'sha256-b'; img-src 'self' data:; connect-src 'self'; base-uri 'none'/);
+  assert.match(plain, /^default-src 'none'; script-src 'self' 'sha256-a'; style-src 'self' 'sha256-b'; img-src 'self' data:; connect-src 'self'; base-uri 'none'/);
   assert.ok(!plain.includes("challenges.cloudflare.com") && !plain.includes("frame-src"));
 });
 

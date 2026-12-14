@@ -1,0 +1,49 @@
+/* Effect chunk 2 of 4 - the discount star, its sparks and its text (fxstar.<hash>.min.css). Sparks are stars, sparkles and dots with a dark-gold
+   border, and fade out like smoke (grow a little while they disappear). */
+@keyframes dkb{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.05) rotate(-2deg)}}
+@keyframes dki{0%{opacity:0;transform:translate(-30%,75%) scale(.25) rotate(-40deg)}45%{opacity:1;transform:translate(2%,-16%) scale(1.14) rotate(9deg)}68%{transform:translate(0,4%) scale(.96) rotate(-4deg)}85%{transform:translate(0,-2%) scale(1.02) rotate(1deg)}100%{opacity:1;transform:none}}
+@keyframes dkq{0%,58%,100%{transform:scale(1);stroke-width:.45}66%{transform:scale(1.32);stroke-width:1.4}73%{transform:scale(.94);stroke-width:.6}80%{transform:scale(1.16);stroke-width:1.1}90%{transform:scale(1);stroke-width:.45}}
+@keyframes dkem{0%,100%{opacity:.12}50%{opacity:.95}}
+@keyframes dkhi{0%,100%{opacity:0}50%{opacity:.6}}
+.dkw{position:absolute;z-index:-1;right:-6%;bottom:calc(100% - 4px);width:36%;max-width:132px;opacity:0;transform:translate(-30%,75%) scale(.25) rotate(-40deg);transition:opacity .18s,transform .22s ease-in}
+.dkon .dkw{animation:dki .95s cubic-bezier(.2,.8,.3,1) both}
+.dkm{display:block;width:100%;height:auto;position:relative;z-index:1}
+.dkon .dkm{animation:dkb 2.6s ease-in-out 1s infinite}
+.dkon .dkt3{transform-box:fill-box;transform-origin:50% 50%;animation:dkq 2.6s ease-in-out 1.1s infinite}
+.dkon .dkem{animation:dkem 1.8s ease-in-out infinite}
+.dkon .dkhi{animation:dkhi 1.8s ease-in-out infinite}
+.dks{position:absolute;left:42%;top:42%;width:24px;height:24px;opacity:0;visibility:hidden}
+.dks svg{display:block}
+.dkon .dks{visibility:visible;animation-timing-function:cubic-bezier(.2,.6,.4,1);animation-iteration-count:infinite}
+.dksc .dkm,.dksc .dks,.dksc .dkt3,.dksc .dkem,.dksc .dkhi{animation-play-state:paused}
+.dksc .dks{visibility:hidden}
+.dkl .dks:nth-of-type(n+7){display:none}
+@media (prefers-reduced-motion:reduce){.dkon .dkm,.dkon .dks,.dkon .dkt3,.dkon .dkem,.dkon .dkhi{animation:none}.dkon .dks{display:none}.dkon .dkw{animation:none;opacity:1;transform:none}}
+@keyframes dx1{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-40px,-36px) scale(1.63) rotate(100deg);opacity:0}}
+.dkon .dks:nth-of-type(1){animation-name:dx1;animation-duration:2.4s;animation-delay:0s}
+@keyframes dx2{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-10px,-58px) scale(1.88) rotate(-60deg);opacity:0}}
+.dkon .dks:nth-of-type(2){animation-name:dx2;animation-duration:2.8s;animation-delay:0.35s}
+@keyframes dx3{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(36px,-48px) scale(1.5) rotate(90deg);opacity:0}}
+.dkon .dks:nth-of-type(3){animation-name:dx3;animation-duration:2.6s;animation-delay:0.8s}
+@keyframes dx4{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(58px,-8px) scale(1.75) rotate(-120deg);opacity:0}}
+.dkon .dks:nth-of-type(4){animation-name:dx4;animation-duration:2.3s;animation-delay:0.2s}
+@keyframes dx5{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-60px,4px) scale(1.63) rotate(80deg);opacity:0}}
+.dkon .dks:nth-of-type(5){animation-name:dx5;animation-duration:3s;animation-delay:1.1s}
+@keyframes dx6{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(24px,-72px) scale(2) rotate(40deg);opacity:0}}
+.dkon .dks:nth-of-type(6){animation-name:dx6;animation-duration:3.1s;animation-delay:0.55s}
+@keyframes dx7{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-28px,-68px) scale(1.63) rotate(-70deg);opacity:0}}
+.dkon .dks:nth-of-type(7){animation-name:dx7;animation-duration:2.7s;animation-delay:1.5s}
+@keyframes dx8{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(66px,-32px) scale(1.38) rotate(110deg);opacity:0}}
+.dkon .dks:nth-of-type(8){animation-name:dx8;animation-duration:2.5s;animation-delay:1.3s}
+@keyframes dx9{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-68px,-26px) scale(1.5) rotate(-90deg);opacity:0}}
+.dkon .dks:nth-of-type(9){animation-name:dx9;animation-duration:3.2s;animation-delay:0.1s}
+@keyframes dx10{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-52px,-52px) scale(1.5) rotate(50deg);opacity:0}}
+.dkon .dks:nth-of-type(10){animation-name:dx10;animation-duration:2.9s;animation-delay:0.7s}
+@keyframes dx11{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(50px,-60px) scale(1.63) rotate(-40deg);opacity:0}}
+.dkon .dks:nth-of-type(11){animation-name:dx11;animation-duration:3s;animation-delay:1.7s}
+@keyframes dx12{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(8px,-40px) scale(3.75) rotate(0deg);opacity:0}}
+.dkon .dks:nth-of-type(12){animation-name:dx12;animation-duration:3.4s;animation-delay:0.4s}
+@keyframes dx13{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(-30px,-26px) scale(3.25) rotate(20deg);opacity:0}}
+.dkon .dks:nth-of-type(13){animation-name:dx13;animation-duration:3.6s;animation-delay:1.2s}
+@keyframes dx14{0%{transform:translate(0,0) scale(.2) rotate(0);opacity:0}14%{opacity:1}65%{opacity:.95}100%{transform:translate(40px,-22px) scale(3.5) rotate(-20deg);opacity:0}}
+.dkon .dks:nth-of-type(14){animation-name:dx14;animation-duration:3.3s;animation-delay:1.9s}

@@ -1,0 +1,21 @@
+/* Effect chunk 1 of 4 - the bottom order button's light and pointer (fxdock.<hash>.min.css, loaded after the page is idle).
+   No var(), no calc(): an old Android WebView draws exactly what a new browser does. */
+@keyframes dtp{from{stroke-dashoffset:7492}to{stroke-dashoffset:0}}
+@keyframes dtq{from{stroke-dashoffset:6616}to{stroke-dashoffset:0}}
+@keyframes dkn{0%,100%{stroke-opacity:.16}50%{stroke-opacity:.42}}
+@keyframes dkd{0%{transform:translateY(0)}14%{transform:translateY(-70px)}28%{transform:translateY(440px)}34%{transform:translateY(380px)}40%{transform:translateY(440px)}56%{transform:translateY(440px)}78%,100%{transform:translateY(0)}}
+.bd{transition:opacity .45s}
+.dkfx .vt,.dkfx .vh{visibility:visible;opacity:1;transition:opacity .6s}
+.dkfx .vp.vt{stroke-dasharray:7492 14984;animation:dtp 1.6s cubic-bezier(.45,.05,.3,1) both}
+.dkfx .vp.vh{stroke-dasharray:7492 14984;animation:dtp 1.6s cubic-bezier(.45,.05,.3,1) both,dkn 1.8s ease-in-out 1.6s infinite}
+.dkfx .vq.vt{stroke-dasharray:6616 13232;animation:dtq 1.5s cubic-bezier(.45,.05,.3,1) 1.3s both}
+.dkfx .vq.vh{stroke-dasharray:6616 13232;animation:dtq 1.5s cubic-bezier(.45,.05,.3,1) 1.3s both,dkn 1.8s ease-in-out 2.8s infinite}
+.dkfx .bd{opacity:0}
+.dkfo .vt,.dkfo .vh{opacity:0}
+.dkfo .bd{opacity:1}
+.dkl .vp.vh{animation:dtp 1.6s cubic-bezier(.45,.05,.3,1) both}
+.dkl .vq.vh{animation:dtq 1.5s cubic-bezier(.45,.05,.3,1) 1.3s both}
+.dkpz .dock-arrow{animation:dkd 3s ease-in-out infinite}
+.dkmv .dock-arrow{animation-play-state:paused}
+.order-dock-btn{position:relative}
+@media (prefers-reduced-motion:reduce){.dkpz .dock-arrow{animation:none}}
