@@ -118,15 +118,15 @@ h2{line-height:1.3}
   background: var(--color-border);
 }
 
-/* Loading shimmer on the hero photo while it downloads: a gold-tinted sweep over the placeholder colour. A few passes only (the photo covers
-   it once it arrives), and only the background moves, so it costs next to nothing. */
+/* Loading shimmer on the hero photo while it downloads: a gold-tinted sweep over the placeholder colour. Three passes only (the photo covers
+   it once it arrives, but the browser keeps repainting what is under it, so the run is kept short for weak phones). */
 @keyframes shim { from { background-position: 130% 0; } to { background-position: -30% 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .hero-fallback, #carousel .carousel-slide {
     background-image: linear-gradient(105deg, rgba(255, 255, 255, 0) 38%, rgba(247, 162, 27, 0.3) 50%, rgba(255, 255, 255, 0) 62%);
     background-size: 260% 100%;
     background-repeat: no-repeat;
-    animation: shim 1.4s linear 5;
+    animation: shim 1.4s linear 3;
   }
 }
 
