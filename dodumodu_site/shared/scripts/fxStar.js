@@ -40,7 +40,7 @@ import { loadCss, loadJs } from "./fxLoad.js";
     '<circle cx="6" cy="6" r="6" fill="url(#dkz)"/>', // smoke puff
     '<path d="' + STAR + '" fill="#c27a00" stroke="#ffe08a" stroke-width=".8" stroke-linejoin="round"/>' // dark-gold star, light-gold border
   ];
-  var spark = function (g) { return '<span class="dks"><svg viewBox="0 0 12 12" width="24" height="24" aria-hidden="true">' + g + "</svg></span>"; };
+  var spark = function (g) { return '<span class="dks"><svg viewBox="0 0 12 12" width="16" height="16" aria-hidden="true">' + g + "</svg></span>"; };
   var w = D.createElement("span");
   w.className = "dkw";
   w.setAttribute("aria-hidden", "true");
