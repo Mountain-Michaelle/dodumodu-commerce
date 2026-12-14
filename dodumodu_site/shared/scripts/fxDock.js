@@ -57,6 +57,22 @@ import { loadCss, loadJs } from "./fxLoad.js";
     holdT = setTimeout(function () { stopLight(true); }, rnd(5000, 10000));
   }
 
+  // Scrolling sends the pointer back to rest (a short glide from wherever it was), and it waits there for the next pause to start again.
+  var arrow = dock.querySelector(".dock-arrow");
+  function rest() {
+    if (!arrow || !dock.classList.contains("dkpz")) { dock.classList.remove("dkpz"); return; }
+    var ty = 0, m = /matrix\(([^)]*)\)/.exec(getComputedStyle(arrow).transform || "");
+    if (m) ty = parseFloat(m[1].split(",")[5]) || 0;
+    dock.classList.remove("dkpz"); // the nudge animation ends (the pointer would jump to rest)
+    if (!ty) return;
+    arrow.style.transition = "none"; // CSSOM only: the page's policy bans style attributes, not this
+    arrow.style.transform = "translateY(" + ty + "px)"; // hold where it was
+    void arrow.getBoundingClientRect();
+    arrow.style.transition = "transform .28s ease-out";
+    arrow.style.transform = "translateY(0)"; // then glide back
+    setTimeout(function () { arrow.style.transition = ""; arrow.style.transform = ""; }, 340);
+  }
+
   function settled() {
     moving = false;
     clearTimeout(fadeT);
@@ -70,7 +86,8 @@ import { loadCss, loadJs } from "./fxLoad.js";
   addEventListener("scroll", function () {
     if (!moving) {
       moving = true;
-      dock.classList.add("dkmv"); // the pointer stops at once
+      dock.classList.add("dkmv"); // the pointer goes back to rest at once
+      rest();
       dock.fx.m.forEach(function (f) { f(); });
       clearTimeout(fadeT);
       // the light fades and the sparks wait only after GRACE of scrolling, not the moment a finger touches the screen

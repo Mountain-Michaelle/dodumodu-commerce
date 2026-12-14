@@ -16,6 +16,5 @@
 .dkl .vp.vh{animation:dtp 1.6s cubic-bezier(.45,.05,.3,1) both}
 .dkl .vq.vh{animation:dtq 1.5s cubic-bezier(.45,.05,.3,1) 1.3s both}
 .dkpz .dock-arrow{animation:dkd 3s ease-in-out infinite}
-.dkmv .dock-arrow{animation-play-state:paused}
 .order-dock-btn{position:relative}
 @media (prefers-reduced-motion:reduce){.dkpz .dock-arrow{animation:none}}
