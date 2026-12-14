@@ -3,7 +3,7 @@
 @keyframes dtp{from{stroke-dashoffset:7492}to{stroke-dashoffset:0}}
 @keyframes dtq{from{stroke-dashoffset:6616}to{stroke-dashoffset:0}}
 @keyframes dkn{0%,100%{stroke-opacity:.16}50%{stroke-opacity:.42}}
-@keyframes dkd{0%{transform:translateY(0)}14%{transform:translateY(-70px)}28%{transform:translateY(440px)}34%{transform:translateY(380px)}40%{transform:translateY(440px)}56%{transform:translateY(440px)}78%,100%{transform:translateY(0)}}
+@keyframes dkd{0%{transform:translateY(0)}14%{transform:translateY(-56px)}28%{transform:translateY(352px)}34%{transform:translateY(304px)}40%{transform:translateY(352px)}56%{transform:translateY(352px)}78%,100%{transform:translateY(0)}}
 .bd{transition:opacity .45s}
 .dkfx .vt,.dkfx .vh{visibility:visible;opacity:1;transition:opacity .6s}
 .dkfx .vp.vt{stroke-dasharray:7492 14984;animation:dtp 1.6s cubic-bezier(.45,.05,.3,1) both}
