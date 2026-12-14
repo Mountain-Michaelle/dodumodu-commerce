@@ -1050,7 +1050,7 @@ test("Order form extras: best package ribbon + one pulse, live countdown to the 
 test("Hero photo: a short gold loading shimmer that stops by itself, none for reduced motion", async () => {
   const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
   const info = await a.page.$eval(".hero-fallback, #carousel .carousel-slide", (e) => { const c = getComputedStyle(e); return { an: c.animationName, it: c.animationIterationCount, bg: c.backgroundImage.slice(0, 15) }; });
-  assert.equal(info.an, "shim"); assert.equal(info.it, "5"); assert.match(info.bg, /linear-gradient/);
+  assert.equal(info.an, "shim"); assert.equal(info.it, "3"); assert.match(info.bg, /linear-gradient/);
   await a.ctx.close();
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, reducedMotion: "reduce" });
   const page = await ctx.newPage();

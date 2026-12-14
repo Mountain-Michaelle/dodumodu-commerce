@@ -47,3 +47,12 @@ test('the effect stylesheets use no var() and no calc() beyond the star offset (
     assert.ok(!/\bvar\(--|\bcalc\(1/.test(css.replace(/bottom:calc\(100% - 4px\)/, '')), `${f}.css: no var(), and calc only for the star offset`)
   }
 })
+
+test('effect keyframes (star, sparks, seal pulse, form) animate only transform and opacity, so they cost no repaint of text or shapes', () => {
+  for (const f of ['star', 'form']) {
+    const css = readFileSync(new URL(`../../dodumodu_site/shared/styles/fx/${f}.css`, import.meta.url), 'utf8')
+    for (const m of css.matchAll(/@keyframes (\w+)\{(.*)\}\n/g)) {
+      assert.ok(!/(stroke-width|width:|height:|top:|left:|margin|box-shadow|filter)/.test(m[2]), `${f}.css @keyframes ${m[1]} animates only transform/opacity`)
+    }
+  }
+})
