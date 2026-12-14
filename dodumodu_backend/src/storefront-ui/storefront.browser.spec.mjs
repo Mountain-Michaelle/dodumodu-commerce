@@ -1071,12 +1071,15 @@ test("Sustained scrolling: the light and star keep going for 3 s, then the light
   await nudge(); await page.clock.runFor(3900); // pause: light + star
   assert.equal(await cls("dkon"), true); assert.equal(await cls("dkpz"), true, "the pointer nudges once the page has paused");
   for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
-  assert.equal(await cls("dkmv"), true, "moving: the pointer waits");
+  assert.equal(await cls("dkmv"), true, "moving: the pointer goes back to rest");
+  assert.equal(await cls("dkpz"), false, "scrolling ends the nudge: the pointer rests until the next pause");
   assert.equal(await cls("dksc"), false, "1.5 s into a scroll nothing has faded yet");
   for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
   assert.equal(await cls("dksc"), true, "after 3 s of scrolling the sparks wait");
   assert.equal(await cls("dkon"), true, "the star itself stays");
   await page.clock.runFor(1500); // the finger lifts: back to normal after the pause
   assert.equal(await cls("dkmv"), false);
+  assert.equal(await cls("dkpz"), true, "the pause starts the nudge again");
+  assert.equal(await page.$eval(".dock-arrow", (e) => e.getAttribute("style") || ""), "", "no leftover inline state after the glide back");
   await ctx.close();
 });
