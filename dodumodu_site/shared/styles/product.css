@@ -121,13 +121,16 @@ h2{line-height:1.3}
 /* Loading shimmer on the hero photo while it downloads: a gold-tinted sweep over the placeholder colour. Three passes only (the photo covers
    it once it arrives, but the browser keeps repainting what is under it, so the run is kept short for weak phones). */
 @keyframes shim { from { background-position: 130% 0; } to { background-position: -30% 0; } }
-@media (prefers-reduced-motion: no-preference) {
-  .hero-fallback, #carousel .carousel-slide {
-    background-image: linear-gradient(105deg, rgba(255, 255, 255, 0) 38%, rgba(247, 162, 27, 0.3) 50%, rgba(255, 255, 255, 0) 62%);
-    background-size: 260% 100%;
-    background-repeat: no-repeat;
-    animation: shim 1.4s linear 3;
-  }
+.hero-fallback, #carousel .carousel-slide {
+  background-image: linear-gradient(105deg, rgba(255, 255, 255, 0) 38%, rgba(247, 162, 27, 0.3) 50%, rgba(255, 255, 255, 0) 62%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  animation: shim 1.4s linear 3;
+}
+/* Only an opt-out is written as a media query: an older Android or iOS browser does not know "no-preference" and would have skipped the
+   whole shimmer, but it simply ignores "reduce" and keeps the shimmer, which is what a phone that cannot express a preference should get. */
+@media (prefers-reduced-motion: reduce) {
+  .hero-fallback, #carousel .carousel-slide { background-image: none; animation: none; }
 }
 
 .product-summary { width: 100%; padding: 16px 0 0; }

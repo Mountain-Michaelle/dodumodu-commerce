@@ -1059,6 +1059,20 @@ test("Hero photo: a short gold loading shimmer that stops by itself, none for re
   await ctx.close();
 });
 
+test("Hero photo: while a slow photo downloads the shimmer is really painted (the box looks different a moment later)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.route(/\.(jpe?g|webp|avif|png)(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, 5000)); route.continue().catch(() => {}); });
+  await page.goto(base + "/serum-two-priced", { waitUntil: "domcontentloaded" });
+  const box = ".hero-fallback, #carousel .carousel-slide";
+  await page.waitForTimeout(300);
+  const s1 = await page.locator(box).first().screenshot();
+  await page.waitForTimeout(500);
+  const s2 = await page.locator(box).first().screenshot();
+  assert.ok(!s1.equals(s2), "the sweep moved between two looks at the still-empty photo box");
+  await ctx.close();
+});
+
 test("Sustained scrolling: the light and star keep going for 3 s, then the light fades and the sparks wait", async () => {
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
