@@ -41,6 +41,7 @@ export function renderHeader(model) {
   if (model.items.length) links.push(['#products', 'Products'])
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  if (model.hasBlog) links.push(['/blog/', 'Blog'])
   const nav = links.length
     ? `<nav class="nav" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
     : ''
@@ -64,7 +65,8 @@ export function renderHero(model, ctx) {
 }
 
 // ---- product grid ----------------------------------------------------------------------------------------------------------
-function card(item, ctx) {
+/** One product card: the homepage grid and the product suggestions at the end of a blog post both use it, with the same shared CSS. */
+export function renderProductCard(item, ctx) {
   const img = productImg(item.image, 'card', ctx)
   const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(item.name.charAt(0).toUpperCase())}</span>`
   const badge = item.price.maxBps > 0 ? `<span class="card-badge">Save up to ${escapeHtml(formatBps(item.price.maxBps))}%</span>` : ''
@@ -79,7 +81,7 @@ function card(item, ctx) {
 
 export function renderProducts(model, ctx) {
   if (!model.items.length) return ''
-  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><ul class="grid" role="list">${model.items.map((i) => card(i, ctx)).join('')}</ul></div></section>`
+  return `<section class="sec" id="products" aria-labelledby="products-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><h2 id="products-h">Shop DODUMODU</h2><p>Open a product to see its packages and place your order.</p></div><ul class="grid" role="list">${model.items.map((i) => renderProductCard(i, ctx)).join('')}</ul></div></section>`
 }
 
 // ---- offer (a package that really carries a discount) ----------------------------------------------------------------------
@@ -105,6 +107,7 @@ export function renderFooter(model) {
   if (model.items.length) links.push(['#products', 'Products'])
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  if (model.hasBlog) links.push(['/blog/', 'Blog'])
   const f = model.footer
   const notes = `<p>${escapeHtml(f?.copyright || '\u00a9 DODUMODU')}</p>`
   return `<footer class="ft"><div class="wrap"><div class="ft-in"><a class="ft-brand" href="/" aria-label="DODUMODU home">${LOGO('dm', 128, 30)}</a><nav aria-label="Footer"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav></div>${notes}</div></footer>`

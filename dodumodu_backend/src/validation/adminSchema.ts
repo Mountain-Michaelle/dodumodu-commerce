@@ -6,6 +6,10 @@ import { z } from "zod";
 import { normalizeState, displayState } from "../services/nigeriaStates";
 import { CTA_ALIGNMENTS, CTA_BACKGROUNDS, CTA_FONT_SIZES, isSafeFooterHref } from "../../../dodumodu_site/shared/scripts/storefrontSections.js";
 
+// Addresses a product may not take, because a page of the site already lives there. "/blog/" is the blog; a product called "blog" would
+// write its page over the blog index.
+export const RESERVED_PRODUCT_SLUGS = new Set(["blog"]);
+
 export const statusUpdateSchema = z.object({
   toStatus: z.enum(["awaiting_payment", "paid", "failed", "confirmed_cod", "delivered"]),
   reason: z.string().trim().max(300).optional(),
@@ -30,7 +34,7 @@ export const packageOptionSchema = z.object({
 });
 
 export const productUpsertSchema = z.object({
-  slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/),
+  slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/).refine((s) => !RESERVED_PRODUCT_SLUGS.has(s), { message: "That address is reserved for the blog (/blog/). Pick another." }),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().min(1),
   price: z.number().int().positive(), // kobo, used to order only when the product has no packages

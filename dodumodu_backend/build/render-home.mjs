@@ -70,9 +70,9 @@ function assertStructure(html) {
  * @param opts   { css, sprite, deliveryBase, imageMode, siteUrl, flagshipSlug }
  */
 export function renderHome(frame, rows, opts) {
-  const { css, sprite, deliveryBase = '/media', imageMode = 'transform', siteUrl = '', flagshipSlug = 'glow-serum' } = opts
+  const { css, sprite, deliveryBase = '/media', imageMode = 'transform', siteUrl = '', flagshipSlug = 'glow-serum', hasBlog = false } = opts
   const ctx = { deliveryBase, imageMode }
-  const model = buildHomeModel(rows, { flagshipSlug })
+  const model = buildHomeModel(rows, { flagshipSlug, hasBlog })
 
   const tokens = {
     '{{HOME_HEAD}}': headExtras(model, ctx, siteUrl),
