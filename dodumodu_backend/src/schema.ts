@@ -123,10 +123,30 @@ export const paymentRules = pgTable("payment_rules", {
 });
 
 
+// One Paystack payment for a whole cart (see migrations/0052_cart_checkouts.sql). Each order in it keeps its own row and points here.
+export const cartCheckouts = pgTable("cart_checkouts", {
+  id: serial("id").primaryKey(),
+  reference: text("reference").notNull().unique(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  provider: text("provider").notNull(),
+  amountKobo: integer("amount_kobo").notNull(),
+  currency: text("currency").notNull().default("NGN"),
+  status: text("status").notNull().default("creating"),
+  checkoutUrl: text("checkout_url"),
+  providerTransactionId: text("provider_transaction_id"),
+  providerDomain: text("provider_domain"),
+  phone: text("phone").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+});
+
 export const orders = pgTable("orders", {
   id: serial("id").primaryKey(),
   productId: integer("product_id").notNull().references(() => products.id),
   idempotencyKey: text("idempotency_key").notNull().unique(),
+  // Set when this order is one line of a cart paid with ONE payment (cart_checkouts); null for every ordinary order.
+  cartCheckoutId: integer("cart_checkout_id").references(() => cartCheckouts.id),
   customerName: text("customer_name").notNull(),
   customerEmail: text("customer_email"),
   phone: text("phone").notNull(),

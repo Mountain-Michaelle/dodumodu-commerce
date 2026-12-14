@@ -15,6 +15,7 @@ import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
+import "./dockLoad.js";
 
 const IDEMPOTENCY_KEY_STORAGE = "skincare_order_idempotency_key";
 // Draft writes are debounced: localStorage is synchronous and the customer
@@ -494,8 +495,49 @@ export function initProductPage({ slug, productId }) {
   // snapshot — but the Turnstile token in it was spent on the order that has
   // just been placed, so drop it before the customer can try again.
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) { leaving = false; resetTurnstile(); } // back to the page from the thank-you page: it can take another order
-    else optional("turnstile-sync", () => syncTurnstile(form)); // a form that arrived filled (draft, browser restore, autofill) starts the check too
+    if (event.persisted) {
+      // back to the page from the thank-you page: it can take another order, so the previous order's "received" note (and its link to
+      // that order's confirmation) is cleared, never left under the button while the next order is filled in
+      leaving = false; resetTurnstile();
+      if (statusEl.querySelector('a[href="/thank-you"]') || /received/i.test(statusEl.textContent || "")) say(statusEl, "");
+    }
+    else {
+      // Reloaded right after an order was accepted (the customer saw a slow page and pulled to refresh): say so, with the way to the
+      // confirmation, so the same details are not typed in and sent again as a second order. ONLY for a reload: a page opened afresh,
+      // or reached some other way, starts clean, and the note goes the moment the customer starts typing another order, so it can
+      // never sit under the button claiming "received" while a new order is being filled in (and its link can never lead to the old one).
+      optional("recent-order", () => {
+        const nav = /** @type {any} */ (performance.getEntriesByType && performance.getEntriesByType("navigation")[0]);
+        if (!nav || nav.type !== "reload") return;
+        const last = JSON.parse(sessionStorage.getItem("skincare_last_order") || "null");
+        if (last && last.slug === slug && !last.checkoutUrl && Date.now() - (last.at || 0) < 180000) {
+          sayWithLink("Your order was already received.", "/thank-you", "View your confirmation");
+          const clear = () => {
+            if (statusEl.querySelector('a[href="/thank-you"]')) say(statusEl, "");
+            form.removeEventListener("input", clear);
+            form.removeEventListener("change", clear);
+          };
+          form.addEventListener("input", clear);
+          form.addEventListener("change", clear);
+        }
+      });
+      optional("turnstile-sync", () => syncTurnstile(form)); // a form that arrived filled in (draft, browser restore, autofill) starts the check too
+    }
+  });
+
+  // notice.js only links absolute https addresses in a new tab; this one is a same-page-flow link to our own thank-you page (or the payment page).
+  function sayWithLink(text, href, label) {
+    say(statusEl, text, "success");
+    const a = document.createElement("a");
+    a.href = href; a.textContent = label;
+    statusEl.appendChild(document.createTextNode(" "));
+    statusEl.appendChild(a);
+  }
+
+  /** Resolves after the next frame has been drawn (or after 120 ms, for a hidden tab where frames never come). */
+  const nextPaint = () => new Promise((resolve) => {
+    const t = setTimeout(resolve, 120);
+    requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); resolve(); }, 0));
   });
 
   form.addEventListener("submit", async (event) => {
@@ -524,6 +566,9 @@ export function initProductPage({ slug, productId }) {
     retryBanner.dataset.visible = "false";
     say(statusEl, "Placing your order...", "loading");
     busy = true;
+    // Let the browser draw the spinner BEFORE the rest of the tap's work (draft write, signature, check teardown). On a slow phone that
+    // work used to run first, so the button looked dead for as long as it took.
+    await nextPaint();
     clearTimeout(draftTimer); saveDraft(form, slug);
 
     // Checkout is conversion-sensitive: no payment method ever waits for the bot check. The order goes out in this tap with a fresh
@@ -604,9 +649,19 @@ export function initProductPage({ slug, productId }) {
     if (!result.checkoutUrl) clearIdempotencyKey(); // going to pay: the key stays, so a cancel and the same details resume this order (cleared once paid)
     clearTimeout(draftTimer);
     if (!result.checkoutUrl) clearDraft(slug); // going to pay: what was typed stays until the payment is confirmed (a cancel comes back here)
-    restForm();
-    try { sessionStorage.setItem("skincare_last_order", JSON.stringify({ ...result, page: location.pathname, slug })); } catch (e) { /* callback reference remains sufficient */ }
+    try { sessionStorage.setItem("skincare_last_order", JSON.stringify({ ...result, page: location.pathname, slug, at: Date.now() })); } catch (e) { /* callback reference remains sufficient */ }
     disposeTurnstile();
+    // The next page can take seconds on a weak connection. Until then the customer must SEE that the order is in: the details stay on
+    // screen (an emptied form looks like a failed order and gets typed in again, which is a second order), the button says so, and a
+    // link is offered if the page is slow. The form is put back to its first-visit state only when the page is really leaving
+    // (pagehide runs before the browser snapshots the page for Back), so Back still never returns a mid-flight page.
+    submitButton.disabled = true;
+    submitButton.dataset.loading = "false";
+    submitButton.dataset.placed = "true";
+    say(statusEl, "Order received. Opening your confirmation. Please do not reload.", "success");
+    const url = result.checkoutUrl || "/thank-you";
+    setTimeout(() => { if (leaving) sayWithLink("Order received.", url, "Tap here if the next page does not open"); }, 3500);
+    window.addEventListener("pagehide", () => { delete submitButton.dataset.placed; restForm(); }, { once: true });
     navigateAfterOrder(result);
   }
 

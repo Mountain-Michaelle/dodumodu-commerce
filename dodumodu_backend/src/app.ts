@@ -12,6 +12,7 @@ import type { Env } from "./env";
 import { apiRateLimit, adminRateLimit, adminWriteRateLimit } from "./middleware/rateLimit";
 import { catalogRoute } from "./routes/catalog";
 import { ordersRoute } from "./routes/orders";
+import { cartRoute } from "./routes/cart";
 import { paymentsRoute } from "./routes/payments";
 import { adminRoute } from "./routes/admin";
 import { ciRoute } from "./routes/ci";
@@ -110,6 +111,7 @@ app.use("*", async (c, next) => {
   try { c.res.headers.set("Server-Timing", `app;dur=${Date.now() - t0}`); } catch { /* an immutable response simply goes without */ }
 });
 app.route("/", ordersRoute);
+app.route("/", cartRoute);
 
 // Webhook + reconcile are authenticated by signature/shared secret, not the
 // general per-IP limiter — provider webhook retries and scheduled reconciliation
@@ -275,6 +277,14 @@ app.get(site.APP_JS_PATH, (c) => {
 if (site.CHECK_JS_PATH) {
   app.get(site.CHECK_JS_PATH, (c) => c.body(site.CHECK_JS, 200, {
     "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=31536000, immutable",
+  }));
+}
+
+// The lazy effect chunks (scripts and stylesheets): same arrangement (static assets normally; this is the fallback).
+for (const [path, body] of Object.entries(site.FX_FILES as Record<string, string>)) {
+  app.get(path, (c) => c.body(body, 200, {
+    "Content-Type": path.endsWith(".css") ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=31536000, immutable",
   }));
 }

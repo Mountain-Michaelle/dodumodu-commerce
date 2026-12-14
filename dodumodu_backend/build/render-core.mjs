@@ -14,6 +14,8 @@ import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/secti
 import { normalizeStorefront, isSafeFooterHref } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
+import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
+import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
 
 
 // ---- HTML text escaping (for element content) ----
@@ -176,8 +178,16 @@ function howToSection(page) {
 // them may pay on delivery is NOT decided here: the backend's rules (codPolicyService) travel in the page data, the form greys out the
 // option for a state that is not on them, and the order route re-checks. Every state can pay online. Built once per publish: no script.
 // "Other" is no longer offered, but the backend still accepts it from a page cached before this change.
-function stateOptions() {
-  return NIGERIA_STATES.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`).join('\n')
+function stateOptions(rules) {
+  const opt = (n) => `<option value="${escapeHtml(n)}">${escapeHtml(stateLabel(n))}</option>`
+  const cod = list(rules?.codStates)
+  const first = NIGERIA_STATES.filter((n) => isStateInList(n, cod))
+  // No pay-on-delivery state (or rules missing): the plain alphabetical list, exactly as before. Otherwise the states that can pay on
+  // delivery come first, in their own group, and every other state follows: all of them stay in the page (autofill and a restored
+  // value need them), and the server still decides each order. Baked at publish time, so the browser does no extra work.
+  if (!first.length || first.length === NIGERIA_STATES.length) return NIGERIA_STATES.map(opt).join('\n')
+  const rest = NIGERIA_STATES.filter((n) => !first.includes(n))
+  return `<optgroup label="Pay on delivery available">${first.map(opt).join('')}</optgroup><optgroup label="Other states (pay online)">${rest.map(opt).join('')}</optgroup>`
 }
 
 function faqSection(page) {
@@ -297,6 +307,15 @@ function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
 // This page is a lead funnel: nothing on it may lead away from it. A footer link is kept only if it stays on the page (#anchor), is
 // customer care (tel:, mailto:), or is a site path, which is sent to THIS product page (so a saved "/" Home link cannot reach the homepage).
 // Any other destination (https://, another path) is dropped, even if an older save still holds it.
+// One small shared icon per kind of link (the sprite is already in the page): a bigger, clearer thing to tap than a bare word.
+function footerIcon(target, label) {
+  if (target.startsWith('#order-form')) return 'icon-cart'
+  if (/^tel:/i.test(target)) return 'icon-phone'
+  if (/^mailto:/i.test(target)) return 'icon-mail'
+  if (/^\/[^/]*\/?$/.test(target)) return 'icon-home'
+  return /support|help|contact|whatsapp|chat/i.test(label) ? 'icon-chat' : 'icon-chevron-right'
+}
+
 function footerLinks(storefront, orderEnabled, home) {
   return storefront.footer.links.flatMap((link) => {
     const label = link.label.trim()
@@ -304,7 +323,7 @@ function footerLinks(storefront, orderEnabled, home) {
     if (!label || !isSafeFooterHref(href)) return []
     if (href === '#order-form' && !orderEnabled) return []
     const target = href.startsWith('/') ? (href === '/' ? home : '') : /^(#|tel:|mailto:)/i.test(href) ? href : ''
-    return target ? [`<li><a href="${escapeUrl(target)}">${escapeHtml(label)}</a></li>`] : []
+    return target ? [`<li><a href="${escapeUrl(target)}"><svg class="icon" aria-hidden="true"><use href="#${footerIcon(target, label)}"></use></svg>${escapeHtml(label)}</a></li>`] : []
   }).join('')
 }
 
@@ -434,7 +453,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // Phone-only bottom order button, managed per product in the admin (storefront.dock). Shown by the same stick.js state
     // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
-      ? `<div class="order-dock"><a class="order-dock-btn" href="#order-form" tabindex="-1">${escapeHtml(storefront.dock.text.trim() || 'Place your order now')}</a></div>` : '',
+      ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; const off = bestPackageOff(snapshot.product); return `<div class="order-dock"${off ? ` data-off="${off}"` : ''}><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
@@ -463,7 +482,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     FOOTER_LINKS: footerLinks(storefront, orderEnabled, `/${snapshot.slug}/`),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
-    STATE_OPTIONS: stateOptions(),
+    STATE_OPTIONS: stateOptions(snapshot.paymentRules),
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),

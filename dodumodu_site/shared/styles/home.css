@@ -1,128 +1,103 @@
 /* DODUMODU homepage (/). Its own rules only: the shared chrome is chrome.css and the product card is product-card.css. Bundled from HOME_STYLES
    (tokens + chrome + product-card + this file) and inlined into the page by the backend build. NEVER part of SITE_STYLES. */
 
-/* The review strip is a scroller that takes keyboard focus (so the arrow keys scroll it): it needs the same visible outline as a link. */
-.rv-track:focus { outline: 3px solid var(--h-ink); outline-offset: 3px; }
-.rv-track:focus:not(:focus-visible) { outline: none; }
-
+/* Its line is always reserved, so a result count appearing or going never moves the products below it. */
+.search-status { min-height: 1.5em; margin: 0 auto 6px; color: var(--color-text-muted); font-size: .9rem; }
+.sec.searching { min-height: 80vh; }
+/* room to keep the results where they were scrolled to, however few there are */
+.nf { max-width: 26em; margin: 8px auto 0; padding: 32px 16px 40px; text-align: center; }
+.nf[hidden] { display: none; }
+.nf-ic { width: 44px; height: 44px; margin: 0 auto 12px; fill: none; stroke: var(--color-text-muted); stroke-width: 1.6; stroke-linecap: round; }
+.nf-t { margin: 0; font: 400 1.375rem/1.2 var(--h-serif); }
+.nf-p { margin: 10px 0 20px; color: var(--color-text-muted); overflow-wrap: anywhere; }
 /* ---------- Hero ---------- */
+/* Shown or hidden as a whole (no height animation: an animated height moves everything below it for 300 ms). The script keeps the
+   visitor's place by correcting the scroll in the same frame, so the switch is invisible. */
 .hero { padding: 8px 0 28px; }
-
+.hero[hidden] { display: none; }
 .hero-in {
   display: flex; flex-direction: column; overflow: hidden; padding: 28px 20px;
   background: var(--h-tint); background: linear-gradient(135deg, var(--h-tint) 0%, var(--h-tint-2) 100%);
   border-radius: 24px;
 }
-
 .hero h1 { font: 400 2.375rem/1.08 var(--h-serif); letter-spacing: -.01em; color: var(--h-ink); }
-
 .hero-copy p { margin-top: 16px; max-width: 34em; color: #4a3f39; font-size: 1.0625rem; }
-
 .hero-cta { display: flex; flex-wrap: wrap; margin: 24px -6px -6px; }
-
 .hero-cta .btn { margin: 6px; }
-
 .hero-media { position: relative; display: block; margin-top: 28px; text-decoration: none; }
-
 .hero-media img {
   width: 100%; max-height: 420px; object-fit: cover; border-radius: 18px;
   box-shadow: 0 18px 40px rgba(43, 35, 32, .18);
 }
-
 .chip {
   position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 14px;
   border-radius: 999px; background: rgba(255, 255, 255, .96); color: var(--h-ink); font-size: .9rem; font-weight: 600;
   box-shadow: 0 6px 18px rgba(43, 35, 32, .14);
 }
-
 .chip strong { font-weight: 700; }
-
 /* ---------- Sections ---------- */
 .sec { padding: 40px 0; }
-
-.sec-head { max-width: 40em; margin: 0 auto 28px; text-align: center; }
-
+.sec-head { max-width: 40em; margin: 0 auto 14px; text-align: center; }
 .sec-head h2, .promo h2 { font: 400 1.875rem/1.15 var(--h-serif); letter-spacing: -.005em; }
-
 .sec-head p { margin-top: 10px; color: var(--color-text-muted); }
-
 /* ---------- Product grid ---------- */
 .grid { display: flex; flex-wrap: wrap; justify-content: center; margin: 0 -8px; }
-
 /* a partial last row is centred, not stranded at the left */
 .grid > li { width: 50%; padding: 8px; }
-
+.sec.searching .grid > li { animation: li-in .2s ease; }
+@keyframes li-in { from { opacity: 0; } to { opacity: 1; } }
 /* ---------- Offer ---------- */
 .promo { padding: 40px 0; background: var(--h-deep); color: #fff; }
-
 .promo-in { display: flex; flex-direction: column; }
-
 .promo-media img { width: 100%; max-height: 360px; object-fit: cover; border-radius: 16px; }
-
 .promo-copy { padding-top: 24px; }
-
 .promo .eyebrow { color: var(--color-accent); }
-
 .promo-copy p { margin-top: 14px; color: #e9dfd9; }
-
 .promo-copy .btn { margin-top: 22px; }
-
 /* ---------- Reviews ---------- */
 .reviews { padding: 44px 0 36px; background: var(--h-soft); }
-
 .rv-wrap { position: relative; }
-
 .rv-track {
   display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-behavior: smooth;
   -webkit-scroll-snap-type: x mandatory; scroll-snap-type: x mandatory; padding: 6px 16px 22px;
   scroll-padding: 0 16px; /* snap leaves the side padding visible, so the strip rests at 0, not at the padding's width */
 }
-
 .rv-track:focus { outline-offset: -3px; }
-
 /* inside the strip: it runs to the screen edge, so an outer outline would be clipped */
 .rv {
   flex: 0 0 84%; max-width: 360px; margin-right: 14px; padding: 22px 20px; background: var(--color-surface);
   border-radius: 16px; box-shadow: var(--shadow-card); scroll-snap-align: start;
 }
-
 /* Few reviews are centred; many scroll. Auto margins (not justify-content: center, which would make the left edge unreachable) collapse to
    zero as soon as the strip overflows. */
 .rv:first-child { margin-left: auto; }
-
 .rv:last-child { margin-right: auto; }
-
 .rv blockquote p { font-size: 1rem; line-height: 1.6; color: #3d332e; }
-
 .rv figcaption { display: flex; align-items: center; margin-top: 18px; }
-
 .rv-av {
   flex: 0 0 auto; width: 40px; height: 40px; margin-right: 12px; border-radius: 50%; background: var(--h-tint-2);
   display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--color-primary-text);
 }
-
 .rv-name { display: block; font-weight: 700; line-height: 1.25; }
-
 .rv-about { font-size: .85rem; color: var(--color-text-muted); }
-
 .rv-about a { display: inline-block; padding: 12px 6px; margin: -12px -6px; color: var(--color-primary-text); }
-
 /* a 40px tap area; the padding is cancelled by the margin, so nothing moves */
 .rv-btn { display: none; }
+/* ---------- Cart: add button, header link, confirmation ---------- */
+.grid > li { position: relative; }
 
-/* ---------- Tablet ---------- */
 @media (min-width: 640px) {
+  /* ---------- Tablet ---------- */
   .grid > li { width: 33.3333%; }
   .rv { flex-basis: 46%; }
 }
 
-/* Exactly four products on a tablet: two by two, not three and one. (A quantity query: the first item that is also the fourth from
-   the end, and its siblings. It works on any browser that has :nth-last-child, so no :has().) */
 @media (min-width: 640px) and (max-width: 1023px) {
+  /* Exactly four products on a tablet: two by two, not three and one. (A quantity query: the first item that is also the fourth from
+     the end, and its siblings. It works on any browser that has :nth-last-child, so no :has().) */
   .grid > li:first-child:nth-last-child(4), .grid > li:first-child:nth-last-child(4) ~ li { width: 50%; }
 }
 
-/* ---------- Desktop ---------- */
 @media (min-width: 768px) {
   .hero { padding: 12px 0 40px; }
   .hero-in { flex-direction: row; align-items: center; padding: 48px; }
@@ -155,7 +130,6 @@
   .hero h1 { font-size: 3.75rem; }
 }
 
-/* Motion is decoration: with a reduced-motion preference nothing moves. */
 @media (prefers-reduced-motion: reduce) {
   .rv-track { scroll-behavior: auto; }
 }

@@ -10,6 +10,7 @@ import { createPaymentProviderRegistry, resolvePaymentProvider } from "../paymen
 import { recordPaymentEvent } from "../services/paymentAudit";
 import { normalizePhone } from "../shared/normalizePhone";
 import { PaymentProviderError, type PaymentProviderId } from "../payments/types";
+import { cartService, isCartReference } from "../services/cartService";
 
 async function retryInboxRow(
   db: ReturnType<typeof createDb>,
@@ -77,6 +78,21 @@ async function processRegisteredProviderInboxBatch(
           processingStatus: "dead_letter", leaseUntil: null, lastErrorCode: "invalid_event_payload", processedAt: new Date(),
         }).where(eq(paymentWebhookEvents.id, item.id));
         deadLettered += 1;
+        continue;
+      }
+      // A payment for a whole cart (reference ddmc-...) belongs to cart_checkouts, not to one order's attempt: it is verified with the
+      // provider and applied to every order in the cart by cartService. Anything else below is exactly as it was.
+      if (event.reference && isCartReference(event.reference)) {
+        if (event.status === "unknown") {
+          await db.update(paymentWebhookEvents).set({ processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null }).where(eq(paymentWebhookEvents.id, item.id));
+          processed += 1;
+          continue;
+        }
+        const result = await cartService.settle(db, env, event.reference, "webhook");
+        if (result === "paid" || result === "failed") {
+          await db.update(paymentWebhookEvents).set({ processingStatus: "processed", leaseUntil: null, processedAt: new Date(), lastErrorCode: null }).where(eq(paymentWebhookEvents.id, item.id));
+          processed += 1;
+        } else await retry(result === "unknown_reference" ? "cart_not_found" : "cart_not_settled");
         continue;
       }
       const attempt = attemptByReference.get(event.reference);
@@ -441,8 +457,9 @@ paymentsRoute.post("/process-payment-jobs", async (c) => {
     }
   }
   const reconciliation = await paymentService.reconcilePending(db, c.env);
+  const carts = await cartService.reconcile(db, c.env).catch(() => ({ checked: 0, paid: 0, failed: 0 }));
   const outbox = await paymentService.processOutbox(db, 20);
-  return c.json({ providerInboxes, reconciliation, outbox });
+  return c.json({ providerInboxes, reconciliation, carts, outbox });
 });
 
 paymentsRoute.post("/process-payment-outbox", async (c) => {

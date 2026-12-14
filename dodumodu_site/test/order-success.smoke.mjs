@@ -147,6 +147,13 @@ const naira = (amount) => `₦${amount.toLocaleString("en-NG")}`;
   assert.equal(posted.length, 1, "the order was submitted once");
   assert.equal(posted[0].quantity, 3, "the order carried the quantity the customer chose");
 
+  // 0. While the next page loads the customer sees the order is in, with the details still on screen (an emptied form reads as a
+  //    failed order and gets typed in again). The form is put back only when the page really leaves (pagehide, before the snapshot).
+  assert.match(doc.querySelector(".form-status").textContent, /Order received/, "the customer is told the order is in");
+  assert.notEqual(doc.querySelector("[name='customerName']").value, "", "the details stay on screen until the page leaves");
+  assert.equal(submitButton.disabled, true, "no second order can be started meanwhile");
+  window.dispatchEvent(new window.Event("pagehide"));
+
   // 1. Loading has stopped — the visible "spinner never stops" symptom.
   assert.equal(submitButton.dataset.loading, "false", "the spinner is not left running");
   assert.equal(submitButton.disabled, false, "the button is live again, not stuck disabled");

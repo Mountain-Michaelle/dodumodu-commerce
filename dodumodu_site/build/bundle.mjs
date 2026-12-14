@@ -7,7 +7,7 @@ import {
 import { createHash } from "node:crypto";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADMIN_STYLES, BLOG_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
+import { ADMIN_STYLES, BLOG_STYLES, CART_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(__dirname, "..");
@@ -328,6 +328,9 @@ function emitHeaders() {
 /check.*
   Cache-Control: public, max-age=31536000, immutable
 
+/fx*
+  Cache-Control: public, max-age=31536000, immutable
+
 /*.html
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -380,6 +383,16 @@ async function emitHtml(srcPath, replacements, cssMode) {
  * backend build from the published snapshots, so the {{HOME_*}} tokens are left as they are. They are tokens and not HTML
  * comments because slimMarkup() strips comments.
  */
+function emitCartFrame(srcPath, cartCss, cartJs) {
+  let html = readFileSync(srcPath, "utf8");
+  html = html.replaceAll("__CART_CSS__", cartCss.filename).replaceAll("__CART_JS__", cartJs);
+  const rel = join("cart", "frame.html");
+  const outPath = join(distDir, rel);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, slimMarkup(html));
+  return { rel, after: Buffer.byteLength(html) };
+}
+
 function emitHome(srcPath, homeCss, homeJs) {
   let html = readFileSync(srcPath, "utf8");
   html = html
@@ -442,12 +455,26 @@ async function main() {
   // The bot check is its own small file, fetched at the first selection in the order form (turnstileLazy.js). Built FIRST: the main
   // bundle carries its hashed name, so the two always travel together and a cached main script never points at a missing file.
   const checkJs = await bundleJs("turnstileChunk.js", "check", { squeeze: true });
-  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
+  // The effect chunks, by importance (each a script + a real stylesheet, see scripts/fxLoad.js): the bottom button's light and pointer, the
+  // discount star, the order form's extras, and the thank-you page's stylesheet. Built from the LAST link of the chain backwards, so every
+  // chunk carries the hashed name of the one after it (and its own stylesheet) and a cached script never points at a missing file.
+  const fxThanksCss = await bundleCss(["fx/thanks.css"], "fxthanks");
+  const fxFormCss = await bundleCss(["fx/form.css"], "fxform");
+  const fxFormJs = await bundleJs("fxForm.js", "fxform", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxFormCss.filename}`) } });
+  const fxStarCss = await bundleCss(["fx/star.css"], "fxstar");
+  const fxStarJs = await bundleJs("fxStar.js", "fxstar", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxStarCss.filename}`), __FX_FORM__: JSON.stringify(`/${fxFormJs}`) } });
+  const fxDockCss = await bundleCss(["fx/dock.css"], "fxdock");
+  const dockJs = await bundleJs("fxDock.js", "fxdock", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxDockCss.filename}`), __FX_STAR__: JSON.stringify(`/${fxStarJs}`), __FX_FORM__: JSON.stringify(`/${fxFormJs}`) } });
+  const siteJs = await bundleJs("orchestrate.js", "site", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`), __DOCKFX_JS__: JSON.stringify(`/${dockJs}`) } });
 
   // Homepage bundle: its own sheet and script, built from its own list. Nothing here feeds SITE_STYLES or the checkout bundle,
   // so the product pages' hashed files are byte-identical with or without a homepage.
   const homeCss = await bundleCss(HOME_STYLES, "home");
-  const homeJs = await bundleJs("home.js", "home", { squeeze: true });
+  const homeJs = await bundleJs("homeEntry.js", "home", { squeeze: true });
+
+  // Cart + thank-you pages: their own sheet and script. The script reuses the bot check module, so it carries the same hashed chunk name.
+  const cartCss = await bundleCss(CART_STYLES, "cart");
+  const cartJs = await bundleJs("cartPage.js", "cart", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
   const blogCss = await bundleCss(BLOG_STYLES, "blog");
 
   // Admin bundle — never shipped to a customer-facing page.
@@ -457,6 +484,8 @@ async function main() {
   const replacements = {
     "__SITE_CSS__": siteCss.filename,
     "__SITE_JS__": siteJs,
+    // The thank-you page fetches its effects stylesheet after load (its own tiny loader names it with this marker).
+    "__FXTHANKS_CSS__": `/${fxThanksCss.filename}`,
     "__ADMIN_CSS__": adminCss.filename,
     "__ADMIN_JS__": adminJs,
     // Environment values. The source keeps these placeholders; the dist copy
@@ -499,6 +528,9 @@ async function main() {
   const blogPath = join(siteRoot, "blog", "index.html");
   const blogPage = existsSync(blogPath) ? emitBlog(blogPath, blogCss) : null;
 
+  const cartFramePath = join(siteRoot, "cart", "index.html");
+  const cartFrame = existsSync(cartFramePath) ? emitCartFrame(cartFramePath, cartCss, cartJs) : null;
+
   copyStaticFile("sitemap.xml", replacements);
   copyStaticFile("robots.txt", replacements);
 
@@ -516,6 +548,9 @@ async function main() {
   console.log(`  ${blogCss.filename}`);
   if (blogPage) console.log(`  ${blogPage.rel}: ${blogPage.before} -> ${blogPage.after} bytes (own sheet, no script)`);
   if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
+  console.log(`  ${cartCss.filename}`);
+  console.log(`  ${cartJs}`);
+  if (cartFrame) console.log(`  ${cartFrame.rel}: ${cartFrame.after} bytes (cart + thank-you pages are filled in by the backend build)`);
   console.log(`  ${adminCss.filename}`);
   console.log(`  ${adminJs}`);
   console.log(`  _headers (hashed assets cached 1y, HTML revalidated)`);

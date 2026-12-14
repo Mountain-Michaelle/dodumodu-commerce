@@ -47,7 +47,7 @@ for (const [tone, text] of [["success", col("success")], ["error", col("error")]
 }
 // 7. loading: the existing leaf wheel (not a new spinner), animated, and still under reduced motion
 assert.match(motion, /\[data-tone=loading\]:before/, "the loading message uses the order button's leaf wheel");
-assert.match(motion, /\.submit-button\[data-loading=true\]:after,\[data-tone=loading\]:before\{[^}]*var\(--dm-wheel\)/);
+assert.match(motion, /\.submit-button\[data-loading=true\]:after,\[data-tone=loading\]:before\{[^}]*var\(--dm-wheel-dark\)/);
 assert.match(motion, /prefers-reduced-motion:reduce\)\{\[data-tone=loading\]:before\{animation:none/, "reduced motion stops the wheel (after the rule that animates it)");
 assert.doesNotMatch(css, /notice-spin/, "no second spinner");
 // 8. accessibility: only a failure is assertive; the markup supplies role/atomic; the words carry the state, not the spinner alone

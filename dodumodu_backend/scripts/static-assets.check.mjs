@@ -88,6 +88,14 @@ check("the Worker's Turnstile key and order address are baked in", () => {
   assert.match(glow, /<meta name="rt" content="\/rfdgttddj_fggfghhjh">/)
 })
 check('a product with the bot check off has no key', () => assert.match(cream, /id="cf-turnstile" data-sitekey=""/))
+check('the lazy effect chunks (button, star, form, thank-you) are written as immutable assets and the product page policy lets its own stylesheets load', () => {
+  const names = readdirSync(a.assets).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f))
+  for (const k of ['fxdock', 'fxstar', 'fxform']) assert.ok(names.some((f) => f.startsWith(k + '.') && f.endsWith('.js')) && names.some((f) => f.startsWith(k + '.') && f.endsWith('.css')), k)
+  assert.ok(names.some((f) => f.startsWith('fxthanks.') && f.endsWith('.css')))
+  const headers = readFileSync(join(a.assets, '_headers'), 'utf8')
+  for (const f of names) assert.match(headers, new RegExp('\\n/' + f.replace(/\./g, '\\.') + '\\n[^\\n]*\\n?[\\s\\S]*?immutable'))
+  assert.match(headers, /style-src 'self' 'sha256-/)
+})
 check('"/" is the new homepage (the Worker home page), not the flagship product page; it has its own policy header and its hashed script', () => {
   const idx = readFileSync(join(a.assets, 'index.html'), 'utf8')
   assert.notEqual(idx, glow)

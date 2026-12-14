@@ -38,3 +38,6 @@ export const HOME_STYLES = ["tokens.css", "chrome.css", "product-card.css", "hom
 // The blog (/blog/) is a third independent page family: the same shared chrome and product card as the homepage, plus its own sheet.
 // It ships no script at all. Like HOME_STYLES it is never added to SITE_STYLES.
 export const BLOG_STYLES = ["tokens.css", "chrome.css", "product-card.css", "blog.css"];
+
+// The cart and thank-you pages: the homepage sheets (chrome, product card, home) plus the cart screens. Never added to HOME_STYLES or SITE_STYLES.
+export const CART_STYLES = ["tokens.css", "chrome.css", "product-card.css", "home.css", "cart.css"];

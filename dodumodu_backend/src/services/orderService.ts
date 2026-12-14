@@ -104,6 +104,20 @@ function priceSelection(product: { price: number }, selection: Selection, tiers:
   };
 }
 
+/**
+ * The server's price for ONE cart line: the same selection and arithmetic an order uses, so a quote and the order that follows it can
+ * never disagree. Throws the same domain errors (bad package, bad quantity). Reads only the tier table, and only when the product has no packages.
+ */
+export async function priceLine(
+  db: Db, env: Env,
+  product: { id: number; price: number; packageOptions: unknown },
+  input: { packageId?: string | null; quantity: number },
+) {
+  const selection = resolveSelection(product, { packageId: input.packageId ?? undefined, quantity: input.quantity }, parseInt(env.MAX_ORDER_QUANTITY, 10));
+  const tiers = selection.lines ? [] : await discountTiersRepo.findActive(db, product.id);
+  return { selection, ...priceSelection(product, selection, tiers) };
+}
+
 export function generateReference(): string {
   // Always `ddmd-` + 15 unique lowercase hex chars: recognizable in a WhatsApp
   // thread or a pasted sheet, and with 16^15 (~1.15 quintillion) possibilities
@@ -132,6 +146,10 @@ export const orderService = {
       idempotencyKeyUnused?: boolean;
       /** The product record the caller read for THIS request, so it is not read a second time. Never a cached copy from another request. */
       product?: Awaited<ReturnType<typeof productsRepo.findById>>;
+      /** One line of a cart paid with ONE payment (src/services/cartService.ts): the order is stored but no checkout is opened for it. */
+      skipPayment?: boolean;
+      /** The cart payment this order belongs to; null/absent for an ordinary order. */
+      cartCheckoutId?: number | null;
       ip?: string | null;
       deviceId?: string | null;
       clientKind?: string | null;
@@ -268,6 +286,7 @@ export const orderService = {
         questionNotes: input.questionNotes ?? null,
         paymentMethod: input.paymentMethod,
         packageId: selection.packageId,
+        ...(options.cartCheckoutId ? { cartCheckoutId: options.cartCheckoutId } : {}),
         packageItems: selection.lines,
         quantity: selection.units,
         unitPrice,
@@ -344,7 +363,7 @@ export const orderService = {
     // history row must come after the creation row: with it ON everything stays inline and in order, exactly as before.
     if (options.defer && env.ASSIGNMENT_MODE_ENABLED !== "true") options.defer(bookkeeping);
     else await bookkeeping();
-    if (order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
+    if (!options.skipPayment && order.paymentMethod === "pay_now" && order.status === "awaiting_payment") {
       try {
         checkoutUrl = await paymentService.createCheckout(db, env, order, {
           fresh: true,

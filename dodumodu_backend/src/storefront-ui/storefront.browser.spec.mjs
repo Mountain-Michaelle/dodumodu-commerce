@@ -31,6 +31,7 @@ const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
 const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
+const FXFILES = readdirSync(DIST).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)); // the lazy effect chunks, fetched after load when idle
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -79,6 +80,13 @@ const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true, 
 const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
 // HTML trim: the same gallery page trimmed as the build does it (comments, unused icons, favicon moved to a file); it must look and behave the same.
 const TRIMMED = trimPage(HTML_GALLERY, { faviconPath: (h) => `/fav.${h}.svg`, extraText: readFileSync(join(DIST, JS), "utf8") });
+// Hero text that always fits: the same page with absurdly long dashboard text (a long unbroken word, a long badge, a long button label).
+const LONG = "Supercalifragilisticexpialidocious".repeat(3);
+const HTML_LONG = HTML
+  .replace(/(<h1 id="product-title">)[^<]*/, `$1${LONG} Serum`)
+  .replace(/(<span class="badge"><svg[^>]*><use[^>]*><\/use><\/svg>)[^<]*/, `$1 Free delivery everywhere in Lagos, Ogun, Oyo, Abuja and every other state we can reach ${LONG}`)
+  .replace(/(<a class="cta-btn cta-summary"[^>]*>)[^<]*/, `$1Order Now · Pay on Delivery · ${LONG}`)
+  .replace(/(<div class="trust-item" role="listitem"><svg[^>]*><use[^>]*><\/use><\/svg>)[^<]*/, `$1 ${LONG} tested`);
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
@@ -90,6 +98,7 @@ before(async () => {
     else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
     else if (u === "/serum-two-trim") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(TRIMMED.html);
     else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
+    else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
@@ -97,6 +106,7 @@ before(async () => {
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
+    else if (FXFILES.includes(u.slice(1))) res.writeHead(200, { "content-type": u.endsWith(".css") ? "text/css" : "text/javascript" }).end(readFileSync(join(DIST, u.slice(1))));
     else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/") && u.endsWith(".avif")) res.writeHead(200, { "content-type": "image/avif" }).end(AVIF_BYTES);
@@ -548,7 +558,7 @@ test("an unchosen payment method shows its message like the other fields: red op
   const f = page.locator('[data-field="paymentMethod"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.getAttribute("data-invalid"), "true");
-  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running")); // the borders ease over 0.15 s; read them once they have settled
+  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running" || /^(dk|dt|shim)/.test(x.animationName || ""))); // the lazy effects (countdown dot, hero shimmer) loop by design: only the form's own motion is waited for // the borders ease over 0.15 s; read them once they have settled
   const radioBorder = await page.locator(".radio-option").first().evaluate((e) => getComputedStyle(e).borderColor);
   const nameBorder = await page.locator('[name="customerName"]').evaluate((e) => getComputedStyle(e).borderColor);
   assert.equal(radioBorder, nameBorder, "the options are marked in the same red as an invalid input");
@@ -598,10 +608,14 @@ test("Checkout UX: wording, optional WhatsApp, delivery note per state, order re
   // The payment explainer, and the review follows the choices without touching the amount.
   assert.ok((await text('[data-pay-option="pay_now"]')).includes("Secure online payment. Your order is confirmed only after we verify the payment."));
   assert.ok((await text('[data-pay-option="cod"]')).includes("Pay when the package arrives, where available."));
+  // The pay-on-delivery states are baked first, in their own group; every other state follows.
+  const groups = await page.$$eval("#state optgroup", (gs) => gs.map((g) => [g.label, [...g.querySelectorAll("option")].length]));
+  assert.deepEqual(groups, [["Pay on delivery available", 1], ["Other states (pay online)", 36]]);
+  assert.equal(await page.$eval("#state optgroup option", (o) => o.textContent), "Lagos", "Lagos is the first state offered");
   await page.selectOption("[name=state]", "Kano");
   assert.equal(await page.locator('[name="paymentMethod"][value="cod"]').isDisabled(), true, "Kano is not on the backend's COD list");
   // Complete the form (no WhatsApp number): the review now opens, growing downward rather than jumping.
-  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "08012345678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
+  await page.fill("[name=customerName]", "Ada Obi"); await page.fill("[name=phone]", "0801 234-5678"); await page.fill("[name=address]", "12 Allen Avenue, Ikeja");
   await page.locator("[name=deliveryDate]").selectOption("tomorrow");
   await page.waitForSelector("#order-review[data-open]", { timeout: 3000 });
   const h0 = await page.$eval("#order-review", (e) => e.getBoundingClientRect().height);
@@ -759,6 +773,33 @@ test("LCP: the first photo is fetched alone; the other photos are released once 
   await ctx.close();
 });
 
+test("hero text always fits: very long titles, badges, buttons and trust lines never push the page sideways or leave the screen, at 320 px", async () => {
+  assert.notEqual(HTML_LONG, HTML, "the stress text was applied");
+  for (const width of [320, 360, 412]) {
+    const { ctx, page } = await open({ viewport: { width, height: 700 }, path: "/serum-two-long" });
+    const r = await page.evaluate(() => {
+      const out = [];
+      for (const e of document.querySelectorAll(".product-summary, .product-summary *")) {
+        const b = e.getBoundingClientRect();
+        if (b.width > 0 && (b.right > innerWidth + 0.5 || b.left < -0.5)) out.push(`${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0]} ${Math.round(b.left)}..${Math.round(b.right)}`);
+      }
+      return { out: out.slice(0, 8), overflow: document.documentElement.scrollWidth - innerWidth, h1: getComputedStyle(document.querySelector("#product-title")).fontSize };
+    });
+    assert.equal(r.overflow, 0, `no sideways scroll at ${width}px`);
+    assert.deepEqual(r.out, [], `nothing in the hero leaves the screen at ${width}px`);
+    await ctx.close();
+  }
+});
+
+test("tap targets: header, breadcrumb and footer links are at least 44 px tall and carry a small icon from the shared sprite", async () => {
+  const { ctx, page } = await open({ viewport: { width: 360, height: 640 } });
+  const r = await page.evaluate(() => [...document.querySelectorAll(".site-logo, .site-nav a, .breadcrumbs a, .footer-links a, .footer-brand")].map((a) => ({ n: (a.textContent || "").trim().slice(0, 20) || a.className, h: Math.round(a.getBoundingClientRect().height), w: Math.round(a.getBoundingClientRect().width), icon: !!a.querySelector("svg use[href^='#icon-']") })));
+  assert.ok(r.length >= 4, JSON.stringify(r));
+  for (const x of r) assert.ok(x.h >= 44 && x.w >= 24, `too small to tap: ${JSON.stringify(x)}`);
+  assert.ok(r.filter((x) => /^(Home|Order|Customer Support)$/.test(x.n)).every((x) => x.icon), "text links carry their icon: " + JSON.stringify(r));
+  await ctx.close();
+});
+
 test("HTML trim: the trimmed page paints pixel-for-pixel like the original, loads its favicon file under the CSP, and has no violations", async () => {
   assert.equal(TRIMMED.fellBack, null, String(TRIMMED.fellBack));
   assert.ok(TRIMMED.savedBytes > 0 && Object.keys(TRIMMED.files).length === 1);
@@ -773,16 +814,23 @@ test("HTML trim: the trimmed page paints pixel-for-pixel like the original, load
     return { png, log, v };
   };
   const a = await shot("/serum-two-gallery");
+  const a2 = await shot("/serum-two-gallery"); // the original against ITSELF: how much two loads of the same page differ on this machine
   const b = await shot("/serum-two-trim");
   assert.deepEqual(b.v, [], "no CSP violation on the trimmed page");
-  // Compared pixel by pixel; a handful of anti-aliasing/timing pixels may differ between any two loads of the SAME page, so the bar is
-  // "no more than 0.05% of pixels", which a missing icon or a shifted line would exceed many times over.
   const sharp = (await import("sharp")).default;
-  const [ra, rb] = await Promise.all([a.png, b.png].map((p) => sharp(p).raw().toBuffer({ resolveWithObject: true })));
-  assert.deepEqual([ra.info.width, ra.info.height], [rb.info.width, rb.info.height], "same page size");
-  let diff = 0;
-  for (let i = 0; i < ra.data.length; i += ra.info.channels) if (ra.data[i] !== rb.data[i] || ra.data[i + 1] !== rb.data[i + 1] || ra.data[i + 2] !== rb.data[i + 2]) diff += 1;
-  assert.ok(diff <= (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page`);
+  const raw = (p) => sharp(p).raw().toBuffer({ resolveWithObject: true });
+  const [ra, ra2, rb] = await Promise.all([raw(a.png), raw(a2.png), raw(b.png)]);
+  const diffOf = (x, y) => {
+    if (x.info.width !== y.info.width || x.info.height !== y.info.height) return Infinity;
+    let n = 0;
+    for (let i = 0; i < x.data.length; i += x.info.channels) if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) n += 1;
+    return n;
+  };
+  const noise = diffOf(ra, ra2);
+  const diff = diffOf(ra, rb);
+  // The trimmed page may differ from the original by no more than two loads of the original differ from each other (plus 0.05% of the
+  // pixels): a missing icon or a shifted line would exceed that many times over.
+  assert.ok(diff <= noise + (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page (the original against itself: ${noise})`);
   assert.ok(!JSON.stringify(b.log.failed).includes("/fav."), "the favicon file did not fail: " + JSON.stringify(b.log.failed));
 });
 
@@ -806,5 +854,246 @@ test("AVIF: a browser that cannot use the AVIF source falls back to the same pho
   assert.ok(await page.evaluate(() => [...document.querySelectorAll(".carousel img")].every((i) => /\.png$/.test(i.currentSrc))), "every photo came from the <img>, not the AVIF source");
   const media = log.requests.filter((r) => r.type === "image" && r.url.includes("/media/")).map((r) => r.url);
   assert.ok(media.length >= 4 && media.every((u) => !/\.avif/.test(u)), "no AVIF was requested: " + media.join(" "));
+  await ctx.close();
+});
+
+// ---- Slow phones and slow networks: the order must never look like it failed ----
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const slowThankYou = (ms) => async (p) => { await p.route("**/thank-you", async (rt) => { await wait(ms); rt.fulfill({ contentType: "text/html", body: "<h1>THANKS</h1>" }); }); };
+const tapSubmit = async (page) => { await page.locator(".submit-button").scrollIntoViewIfNeeded(); const b = await page.locator(".submit-button").boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+
+test("LOW-END: a slow next page after an accepted order never shows an emptied form; the details stay, the customer is told, and a link appears", async () => {
+  const { ctx, page, log } = await open({ cpu: 6, tweak: slowThankYou(5000) });
+  await fillForm(page);
+  // The page is sampled from inside, every 150 ms, and reported out: a page waiting for its next document cannot be queried from outside.
+  const seen = []; await page.exposeFunction("__seen", (v) => seen.push(JSON.parse(v)));
+  await page.evaluate(() => setInterval(() => { const a = document.querySelector(".form-status a"); window.__seen(JSON.stringify({ name: document.querySelector("[name=customerName]").value, phone: document.querySelector("[name=phone]").value, disabled: document.querySelector(".submit-button").disabled, text: document.querySelector(".form-status").textContent, link: a ? a.getAttribute("href") : "" })); }, 150));
+  await tapSubmit(page);
+  await page.waitForURL("**/thank-you", { timeout: 9000 });
+  const placed = seen.filter((v) => /Order received/.test(v.text));
+  assert.ok(placed.length >= 3, "the customer saw the confirmation message while the next page loaded");
+  assert.ok(placed.every((v) => v.name === "Ada Obi" && v.phone === "08012345678"), "the details stayed on screen the whole time");
+  assert.ok(placed.every((v) => v.disabled), "no second order can be started");
+  assert.ok(seen.every((v) => v.name === "Ada Obi"), "the form was never emptied before the page left");
+  assert.ok(placed.some((v) => /thank-you/.test(v.link)), "a link to the confirmation appeared for a slow page");
+  assert.equal(log.posts.length, 1, "exactly one order");
+  await ctx.close();
+});
+
+test("LOW-END: reloading right after an accepted order says so instead of showing a blank form that invites a second order", async () => {
+  const { ctx, page, log } = await open({ cpu: 4, tweak: async (p) => { await p.route("**/thank-you", () => {}); } }); // the next page never arrives
+  await fillForm(page);
+  await tapSubmit(page);
+  await page.waitForFunction(() => /Order received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 4000, polling: 100 });
+  await page.reload({ waitUntil: "commit" }).catch(() => {}); // pull to refresh: the stuck next page is abandoned
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await page.waitForFunction(() => /already received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 3000 });
+  assert.match(await page.locator(".form-status a").getAttribute("href"), /thank-you/);
+  // the customer starts another order: the old note goes at once, so it cannot sit under the button claiming "received" over new details
+  await page.fill("[name=customerName]", "Second Customer");
+  await page.waitForFunction(() => !document.querySelector(".form-status a") && !/received/i.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 2000 });
+  assert.equal(log.posts.length, 1);
+  await ctx.close();
+});
+
+test("a page opened afresh (not reloaded) right after an order starts clean: no stale 'received' note and no link to the old order", async () => {
+  const { ctx, page, log } = await open({ cpu: 4, tweak: async (p) => { await p.route("**/thank-you", () => {}); } });
+  await fillForm(page);
+  await tapSubmit(page);
+  await page.waitForFunction(() => /Order received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 4000, polling: 100 });
+  await page.goto(`${base}/serum-two`); // a new visit, not a refresh
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(".form-status a").count(), 0, "no link to the previous order");
+  assert.ok(!/received/i.test(await page.locator(".form-status").textContent()), "no stale note");
+  assert.equal(log.posts.length, 1);
+  await ctx.close();
+});
+
+test("LOW-END: the spinner is painted within 250 ms of the tap on a 6x slower CPU, and a full browser storage does not stop the order", async () => {
+  const { ctx, page, log } = await open({ cpu: 6, tweak: async (p) => { await p.addInitScript(() => { Storage.prototype.setItem = function () { throw new DOMException("full", "QuotaExceededError"); }; }); } });
+  await fillForm(page);
+  let ms = -1; await page.exposeFunction("__ms", (v) => { ms = Math.round(v); });
+  await page.evaluate(() => {
+    const b = document.querySelector(".submit-button"); let down = 0;
+    b.addEventListener("pointerdown", () => { down = performance.now(); }, true);
+    new MutationObserver(() => { if (b.dataset.loading === "true" && down) { const d = down; down = 0; requestAnimationFrame(() => requestAnimationFrame(() => window.__ms(performance.now() - d))); } }).observe(b, { attributes: true });
+  });
+  await tapSubmit(page);
+  await page.waitForURL("**/thank-you", { timeout: 8000 });
+  assert.equal(log.posts.length, 1, "the order went through with storage full");
+  assert.ok(ms > 0 && ms < 250, `spinner painted ${ms} ms after the tap`);
+  await ctx.close();
+});
+
+test("Bottom button effects: lazy file after load on phones only, star from the build-time best discount, light only while the page is still, CSP clean", async () => {
+  const idle = async (page) => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, 500); }); await page.waitForTimeout(100); await page.evaluate(() => window.scrollBy(0, 3)); };
+  // priced page: the star carries the highest quantity discount of any package (10% / 25% -> 25%)
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  await a.page.waitForLoadState("load");
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.dataset.off), "25", "the best percentage was baked into the page");
+  await a.page.waitForTimeout(900);
+  await a.page.waitForTimeout(4000); // the chunks arrive one after another, each when the browser is idle
+  const fxReq = a.log.requests.map((r) => (/\/(fx[a-z]+)\.[a-f0-9]{8}\.min\.(js|css)/.exec(r.url) || [])[1] + "." + (/\.(js|css)$/.exec(r.url) || [])[1]).filter((x) => !x.startsWith("undefined"));
+  assert.deepEqual(fxReq, ["fxdock.js", "fxdock.css", "fxstar.js", "fxstar.css", "fxform.js", "fxform.css"], "chunks by importance: button, star, form; each fetched once, after load");
+  await idle(a.page);
+  await a.page.waitForTimeout(400);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), false, "no star before the light has finished");
+  await a.page.waitForTimeout(500); // light starts 0.7 s after the page is still
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkfx")), true, "light runs while still");
+  await a.page.evaluate(() => window.scrollBy(0, 40));
+  await a.page.waitForTimeout(100);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkmv")), true, "scrolling stops the pointer at once");
+  await idle(a.page);
+  await a.page.waitForTimeout(6000);
+  assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
+  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*IF YOU ORDER NOW\s*FREE DELIVERY/);
+  assert.deepEqual(await a.page.evaluate(() => document.adoptedStyleSheets.length), 0, "real stylesheets, not constructed ones (old Android has none)");
+  // every rule of every effect stylesheet was accepted by the browser (one bad rule would silently drop an effect)
+  const countRules = (t) => { let d = 0, n = 0; for (const ch of t) { if (ch === "{") { if (d === 0) n++; d++; } else if (ch === "}") d--; } return n; };
+  for (const f of FXFILES.filter((x) => x.endsWith(".css") && !x.startsWith("fxthanks"))) {
+    const got = await a.page.evaluate((name) => { const sh = [...document.styleSheets].find((x) => (x.href || "").includes(name)); return sh ? sh.cssRules.length : -1; }, f);
+    assert.equal(got, countRules(readFileSync(join(DIST, f), "utf8")), `${f}: all rules accepted`);
+  }
+  assert.equal(await a.page.$eval(".dkw", (e) => getComputedStyle(e).zIndex), "-1", "the star sits behind the button");
+  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 14, "sparks, dark-gold stars and puffs");
+  assert.equal(await a.page.$eval(".dock-art", () => getComputedStyle(document.querySelector(".dkpz .dock-arrow") || document.body).animationName === "dkd"), true, "the pointer nudges on a pause (the rule comes from the lazy file)");
+  assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+  assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
+  await a.ctx.close();
+  // no package saves anything -> no data-off and no star
+  const b = await open({ viewport: { width: 360, height: 740 } });
+  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(900);
+  assert.equal(await b.page.$eval(".order-dock", (e) => e.hasAttribute("data-off")), false);
+  assert.equal(await b.page.$(".dkw"), null, "no star without a saving");
+  await b.ctx.close();
+  // desktop: the button is not shown, so none of its effects run (the order form's extras still do)
+  const c = await open({ viewport: { width: 1200, height: 800 }, mobile: false });
+  await c.page.waitForLoadState("load"); await c.page.waitForTimeout(900);
+  assert.equal(await c.page.$eval(".order-dock", (e) => e.hasAttribute("data-fx")), false, "the button's effects do not run on a desktop screen");
+  await c.ctx.close();
+});
+
+test("Bottom button effects also load on data saver and when the script runs after the load event", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { Object.defineProperty(navigator, "connection", { value: { saveData: true }, configurable: true }); Object.defineProperty(navigator, "deviceMemory", { value: 1, configurable: true }); });
+  const reqs = []; page.on("request", (r) => reqs.push(r.url()));
+  await page.goto(base + "/serum-two-priced");
+  await page.waitForTimeout(1500);
+  assert.equal(reqs.filter((u) => /fxdock\.[a-f0-9]+\.min\.js/.test(u)).length, 1, "data saver and a 1 GB phone still get the effects");
+  assert.equal(await page.evaluate(() => document.querySelector(".order-dock").getAttribute("data-fx")), "1");
+  await ctx.close();
+});
+
+test("Bottom button effects: when they play (light on every pause, star 10-30 s then 5-15 s, 10 s rest)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__r = 0; Math.random = () => window.__r; });
+  await page.clock.install();
+  await page.goto(base + "/serum-two-priced");
+  await page.clock.runFor(6000); // load, then idle: the effects file arrives
+  await page.waitForTimeout(600);
+  const cls = (c) => page.$eval(".order-dock", (e, k) => e.classList.contains(k), c);
+  const pause = async (ms) => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, window.scrollY > 501 ? 500 : 503); }); await page.waitForTimeout(120); await page.clock.runFor(ms); };
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await page.clock.runFor(800);
+  await pause(800);
+  assert.equal(await cls("dkfx"), true, "the light starts on the first pause");
+  await page.clock.runFor(3000);
+  assert.equal(await cls("dkon"), true, "the star follows on the first pause");
+  await page.evaluate(() => window.scrollTo(0, window.scrollY > 501 ? 500 : 503)); await page.waitForTimeout(120); await page.clock.runFor(300);
+  assert.equal(await cls("dkon"), true, "the star stays while the page scrolls");
+  await page.clock.runFor(6000); // light (shortest hold 5 s) has gone
+  assert.equal(await cls("dkfx"), false, "the light faded after its hold");
+  await page.clock.runFor(5000);
+  assert.equal(await cls("dkon"), false, "first star: shortest stay is 10 s and it is gone by 30 s");
+  await pause(4500); // inside the 10 s rest
+  assert.equal(await cls("dkfx"), true, "the light plays on every pause");
+  assert.equal(await cls("dkon"), false, "no star during its 10 s rest");
+  await page.clock.runFor(12000);
+  await page.evaluate(() => { window.__r = 0.999; });
+  await pause(4500);
+  assert.equal(await cls("dkon"), true, "the star comes back on a pause after the rest");
+  await page.clock.runFor(10000);
+  assert.equal(await cls("dkon"), true, "still there inside 15 s");
+  await page.clock.runFor(5500);
+  assert.equal(await cls("dkon"), false, "later stars last at most 15 s");
+  await ctx.close();
+});
+
+test("Order form extras: best package ribbon + one pulse, live countdown to the 3 pm cutoff, nothing pushed around", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  await a.page.waitForLoadState("load");
+  await a.page.waitForTimeout(900);
+  const best = await a.page.$$eval(".package-option.dkbest .package-name", (els) => els.map((e) => e.textContent));
+  assert.equal(best.length, 1, "exactly one package carries the ribbon");
+  assert.equal(await a.page.$eval(".package-option.dkbest", (e) => getComputedStyle(e, "::after").content), '"BEST VALUE"');
+  const cut = await a.page.$eval(".dkcut", (e) => e.textContent);
+  assert.match(cut, /^Order within (\d+h )?\d\d?m \d\ds for delivery today$|^Order now for delivery tomorrow$/);
+  assert.equal(await a.page.$eval("#order-section p.dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
+  assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), false, "no pulse until the form is on screen");
+  await a.page.evaluate(() => document.getElementById("package-field").scrollIntoView());
+  await a.page.waitForTimeout(500);
+  assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), true, "the ring pulses when the form first comes into view");
+  await a.page.evaluate(() => document.querySelector("p.dkcut").scrollIntoView());
+  await a.page.waitForTimeout(400);
+  const t1 = await a.page.$eval(".dkcut", (e) => e.textContent);
+  await a.page.waitForTimeout(1300);
+  const t2 = await a.page.$eval(".dkcut", (e) => e.textContent);
+  if (/within/.test(t1)) assert.notEqual(t1, t2, "the countdown ticks while on screen");
+  assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+  assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+  await a.ctx.close();
+});
+
+test("Hero photo: a short gold loading shimmer that stops by itself, none for reduced motion", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-priced" });
+  const info = await a.page.$eval(".hero-fallback, #carousel .carousel-slide", (e) => { const c = getComputedStyle(e); return { an: c.animationName, it: c.animationIterationCount, bg: c.backgroundImage.slice(0, 15) }; });
+  assert.equal(info.an, "shim"); assert.equal(info.it, "3"); assert.match(info.bg, /linear-gradient/);
+  await a.ctx.close();
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto(base + "/serum-two-priced");
+  assert.equal(await page.$eval(".hero-fallback, #carousel .carousel-slide", (e) => getComputedStyle(e).animationName), "none");
+  await ctx.close();
+});
+
+test("Hero photo: while a slow photo downloads the shimmer is really painted (the box looks different a moment later)", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.route(/\.(jpe?g|webp|avif|png)(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, 5000)); route.continue().catch(() => {}); });
+  await page.goto(base + "/serum-two-priced", { waitUntil: "domcontentloaded" });
+  const box = ".hero-fallback, #carousel .carousel-slide";
+  await page.waitForTimeout(300);
+  const s1 = await page.locator(box).first().screenshot();
+  await page.waitForTimeout(500);
+  const s2 = await page.locator(box).first().screenshot();
+  assert.ok(!s1.equals(s2), "the sweep moved between two looks at the still-empty photo box");
+  await ctx.close();
+});
+
+test("Sustained scrolling: the light and star keep going for 3 s, then the light fades and the sparks wait", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { Math.random = () => 0; Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 }); Object.defineProperty(navigator, "deviceMemory", { value: 8 }); }); // a normal phone: the 3 s grace applies (a weak one gets none)
+  await page.clock.install();
+  await page.goto(base + "/serum-two-priced");
+  await page.clock.runFor(6000); await page.waitForTimeout(600);
+  const cls = (c) => page.$eval(".order-dock", (e, k) => e.classList.contains(k), c);
+  const nudge = async () => { await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, window.scrollY > 501 ? 500 : 503); }); await page.waitForTimeout(120); };
+  await nudge(); await page.clock.runFor(3900); // pause: light + star
+  assert.equal(await cls("dkon"), true); assert.equal(await cls("dkpz"), true, "the pointer nudges once the page has paused");
+  for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
+  assert.equal(await cls("dkmv"), true, "moving: the pointer goes back to rest");
+  assert.equal(await cls("dkpz"), false, "scrolling ends the nudge: the pointer rests until the next pause");
+  assert.equal(await cls("dksc"), false, "1.5 s into a scroll nothing has faded yet");
+  for (let i = 0; i < 3; i++) { await nudge(); await page.clock.runFor(500); }
+  assert.equal(await cls("dksc"), true, "after 3 s of scrolling the sparks wait");
+  assert.equal(await cls("dkon"), true, "the star itself stays");
+  await page.clock.runFor(1500); // the finger lifts: back to normal after the pause
+  assert.equal(await cls("dkmv"), false);
+  assert.equal(await cls("dkpz"), true, "the pause starts the nudge again");
+  assert.equal(await page.$eval(".dock-arrow", (e) => e.getAttribute("style") || ""), "", "no leftover inline state after the glide back");
   await ctx.close();
 });

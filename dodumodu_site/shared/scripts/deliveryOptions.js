@@ -5,7 +5,7 @@
 // and reading back UTC parts is exact — no Intl timezone database, which older
 // Android WebViews get wrong or lack data for.
 const WAT_OFFSET_MINUTES = 60;
-const CUTOFF_HOUR = 15;
+export const CUTOFF_HOUR = 15;
 
 const LABELS = { today: "Today", tomorrow: "Tomorrow", next_tomorrow: "Next Tomorrow" };
 

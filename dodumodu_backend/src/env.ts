@@ -102,6 +102,8 @@ export type Env = {
   /** "off" = never render a page from the database: only pages baked into the build are served (no database read on any page view). Unset = unbaked slugs fall back to their saved snapshot. */
   STOREFRONT_DB_FALLBACK?: string;
   MAX_ORDER_QUANTITY: string;
+  /** "on" opens POST /api/cart/checkout (one Paystack payment for a whole cart). Anything else: the cart page still works, paying is refused with a clear message. */
+  CART_CHECKOUT?: string;
   /** Comma-separated CORS allowlist. See isOriginAllowed in app.ts. */
   ALLOWED_ORIGINS: string;
   /** Provider selected for new checkout attempts. */

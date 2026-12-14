@@ -1,0 +1,11 @@
+/* Effect chunk 3 of 4 - the order form's extras (fxform.<hash>.min.css): the best package's ribbon and ring, and the delivery countdown. */
+@keyframes dkring{0%{opacity:.95;transform:scale(1)}100%{opacity:0;transform:scale(1.07)}}
+@keyframes dkblink{0%,100%{opacity:1}50%{opacity:.35}}
+.package-list .package-option.dkbest{position:relative;border-color:#f7a21b;box-shadow:0 0 0 1px rgba(247,162,27,.4),0 0 14px rgba(247,162,27,.28)}
+.package-list .package-option.dkbest::after{content:"BEST VALUE";position:absolute;top:-10px;right:14px;padding:4px 9px;border-radius:999px;background:linear-gradient(90deg,#ffe08a,#f7a21b);color:#2e1400;font:800 10px/1 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;letter-spacing:.08em;box-shadow:0 0 10px rgba(247,162,27,.6)}
+.package-list .package-option.dkbest::before{content:"";position:absolute;top:-3px;left:-3px;right:-3px;bottom:-3px;border:2px solid #f7a21b;border-radius:inherit;opacity:0;pointer-events:none}
+.dkpulse .package-option.dkbest::before{animation:dkring 1.1s ease-out 3}
+#order-section p.dkcut{display:flex;align-items:center;justify-content:center;gap:9px;margin:14px 0 0;padding:9px 12px;text-align:center;border-radius:12px;background:#10200d;border:1px solid rgba(247,162,27,.7);box-shadow:0 0 14px rgba(247,162,27,.28),inset 0 0 12px rgba(247,162,27,.08);color:#ffd45e;font-weight:700;font-size:.86rem;line-height:1.3;font-variant-numeric:tabular-nums}
+#order-section p.dkcut b{color:#fff3c4;font-weight:800}
+.dkdot{flex:none;width:8px;height:8px;border-radius:50%;background:#ff9d1a;box-shadow:0 0 8px #ff9d1a;animation:dkblink 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.dkdot{animation:none}.dkpulse .package-option.dkbest::before{animation:none}}

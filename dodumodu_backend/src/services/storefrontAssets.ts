@@ -73,8 +73,10 @@ export type AssetInput = {
   onTrimReport?: (r: { pages: number; fellBack: string[]; savedBytes: number }) => void; // for build-meta and the build log
   avifFiles?: Set<string>;            // the AVIF twins that ship, as "/media/<key>.avif" (a page only ever names these)
   home?: { html: string; csp: string; js: string; jsPath: string }; // the homepage at "/": its own page, own policy (a header: the page has no <meta> one) and own hashed script. Absent = "/" is the flagship page
+  cart?: { cartHtml: string; doneHtml: string; csp: string; js: string; jsPath: string }; // /cart/ and /cart/thank-you/: static shells, their own policy and hashed script
   checkJs?: string;                   // the bot check's own file, fetched at the first form selection
   checkJsPath?: string;               // "/check.<hash>.min.js"
+  fxFiles?: Record<string, string>;   // the lazy effect chunks ("/fxdock.<hash>.min.js" and ".css", ...), fetched after load one after another
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
@@ -157,7 +159,13 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   }
   files["thank-you.html"] = input.thankYouHtml;
   files[jsFile] = input.js;
+  if (input.cart) {
+    files["cart/index.html"] = input.cart.cartHtml;
+    files["cart/thank-you/index.html"] = input.cart.doneHtml;
+    files[input.cart.jsPath.replace(/^\//, "")] = input.cart.js;
+  }
   if (input.checkJs && input.checkJsPath) files[input.checkJsPath.replace(/^\//, "")] = input.checkJs;
+  for (const [path, body] of Object.entries(input.fxFiles ?? {})) files[path.replace(/^\//, "")] = body;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
     files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])), input.blog?.entries);
@@ -177,6 +185,13 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   ];
   if (input.checkJs && input.checkJsPath) {
     blocks.push(rule(input.checkJsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.checkJsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
+  }
+  for (const path of Object.keys(input.fxFiles ?? {})) {
+    blocks.push(rule(path, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.(js|css)$/.test(path) ? IMMUTABLE : NO_STORE_DRIFT }));
+  }
+  if (input.cart) {
+    blocks.splice(2, 0, rule("/cart/", { "Content-Security-Policy": input.cart.csp, "Cache-Control": HTML_CACHE }), rule("/cart/thank-you/", { "Content-Security-Policy": input.cart.csp, "Cache-Control": HTML_CACHE }));
+    blocks.push(rule(input.cart.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.cart.jsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
   }
   if (input.home) {
     blocks.splice(2, 0, rule("/", { "Content-Security-Policy": input.home.csp, "Cache-Control": HTML_CACHE }));

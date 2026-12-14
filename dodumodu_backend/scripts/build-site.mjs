@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
 import { renderProduct, productTemplate } from '../build/render-product.mjs'
 import { renderHome } from '../build/render-home.mjs'
+import { renderCartPages } from '../build/render-cart.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -114,7 +115,8 @@ export function buildCsp({ scriptHashes, styleHashes, imgOrigins = [], connectOr
   return [
     `default-src 'none'`,
     `script-src 'self' ${scriptHashes.join(' ')}${turnstile ? ` ${CF_CHALLENGES}` : ''}`,
-    `style-src ${styleHashes.join(' ')}`,
+    // 'self' lets the lazy effect stylesheets (fx*.css, same origin) load; inline styles still need a hash and style attributes stay blocked.
+    `style-src 'self' ${styleHashes.join(' ')}`.trim(),
     `img-src ${["'self'", 'data:', ...imgOrigins].join(' ')}`,
     `connect-src ${["'self'", ...connectOrigins].join(' ')}`,
     ...(turnstile ? [`frame-src ${CF_CHALLENGES}`] : []),
@@ -183,6 +185,11 @@ const js = read(jsMatch[1])
 const checkJsName = readdirSync(IN).find((f) => /^check\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
 const checkJsPath = checkJsName ? `/${checkJsName}` : ''
 const checkJs = checkJsName ? read(checkJsName) : ''
+// The lazy effect chunks (fx<name>.<hash>.min.js / .css, see dodumodu_site/build/bundle.mjs): fetched after load, one after another by
+// importance. Optional like the check file; every one is served as its own immutable asset. Keyed by "/<file>".
+const fxFiles = Object.fromEntries(
+  readdirSync(IN).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)).sort().map((f) => [`/${f}`, read(f)]),
+)
 
 // 1c) strict CSP validation + hashes
 const bad = baseHtml.match(/\sstyle="|\son[a-z]+="/)
@@ -382,6 +389,7 @@ const home = renderHome(homeFrame, products.filter((p) => PRODUCTS[p.slug]), {
 })
 const homeJs = read(homeJsPath)
 
+
 // ---------------------------------------------------------------------------
 // 4) Write src/generated/site.ts
 // ---------------------------------------------------------------------------
@@ -412,6 +420,7 @@ const out =
   lit('APP_JS_PATH', jsPath) +
   lit('CHECK_JS', checkJs) +
   lit('CHECK_JS_PATH', checkJsPath) +
+  lit('FX_FILES', fxFiles) +
   lit('APP_JS_ETAG', etag(js)) +
   lit('CSP', CSP)
 
@@ -495,10 +504,27 @@ if (avifMode !== 'off' && mediaFiles.size > 0) {
   avifFiles = t.files
   console.log(`  avif: ${t.kept} of ${t.tried} photo(s) have an AVIF twin${t.kept ? ` (${(t.bytesWebp / 1024).toFixed(0)} KB -> ${(t.bytesAvif / 1024).toFixed(0)} KB, ${(100 * (t.bytesAvif - t.bytesWebp) / t.bytesWebp).toFixed(0)}%)` : ''}; mode ${avifMode}`)
 }
+// 3c) The cart (/cart/) and its thank-you page (/cart/thank-you/): static shells with their own sheet, policy and script.
+const cartFrame = read('cart/frame.html')
+const cartCssFile = cartFrame.match(LINK)?.[1]
+const cartJsPath = cartFrame.match(SCRIPT)?.[1]
+if (!cartCssFile || !cartJsPath) throw new Error('cart/frame.html must link its own stylesheet and script (run the site build first)')
+const cartPages = renderCartPages(cartFrame, products.filter((p) => PRODUCTS[p.slug]), {
+  css: read(cartCssFile),
+  sprite: parts.sprite,
+  deliveryBase: parts.imageDeliveryBase,
+  imageMode: parts.imageMode,
+  apiBase: parts.apiBase || '',
+  turnstileSiteKey: runtime?.turnstileSiteKey || '',
+  flagshipSlug,
+})
+const cartJs = read(cartJsPath)
+
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
   home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,
+  cart: runtime ? { cartHtml: cartPages.cart.html, doneHtml: cartPages.done.html, csp: cartPages.cart.csp, js: cartJs, jsPath: cartJsPath } : undefined,
   thankYouHtml: read('thank-you.html'),
   js,
   jsPath,
@@ -510,6 +536,7 @@ const assetFiles = await buildAssetFiles({
   avifHero: /^(1|true|on|yes)$/i.test((process.env.IMAGE_AVIF_HERO ?? '').trim()),
   checkJs,
   checkJsPath,
+  fxFiles,
   siteUrl: runtime ? siteUrl : '',
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },

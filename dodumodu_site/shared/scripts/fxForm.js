@@ -1,0 +1,8 @@
+/* Effect chunk 3 of 4 (fxform.<hash>.min.js + .css): the order form's extras (pageFx.js). ES2015, no globals. */
+/* global __FX_CSS__ */
+// @ts-ignore: replaced at build time by esbuild `define` (bundle.mjs)
+const CSS = typeof __FX_CSS__ === "string" ? __FX_CSS__ : "";
+import { loadCss } from "./fxLoad.js";
+import { pageFx } from "./pageFx.js";
+
+if (CSS) loadCss(CSS, (ok) => { if (ok) pageFx(); });
