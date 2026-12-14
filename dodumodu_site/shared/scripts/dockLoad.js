@@ -1,6 +1,6 @@
-// Fetches the storefront's lazy effects (dockfx.<hash>.min.js, built first so the name always matches) once the page has finished
-// loading and the browser is idle. The file carries the bottom button's effects (which switch themselves off on a wider screen) and the
-// order form's extras (best-package ribbon, delivery countdown). This trigger is the only thing the first script carries for them.
+// Fetches the first of the storefront's lazy effect chunks (fxdock.<hash>.min.js, built first so the name always matches; it fetches the next ones itself, see fxLoad.js) once the page has finished
+// loading and the browser is idle. The chunks, by importance: the bottom button's light and pointer, the discount star, the order form's extras (ribbon, countdown).
+// This trigger is the only thing the first script carries for them.
 // The file is small (a few KB), so it is fetched on data saver too and on low-memory phones; it never competes with the page because it
 // waits for load + idle, and a failed fetch is retried once.
 /* global __DOCKFX_JS__ */

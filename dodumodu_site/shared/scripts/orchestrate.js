@@ -495,14 +495,30 @@ export function initProductPage({ slug, productId }) {
   // snapshot — but the Turnstile token in it was spent on the order that has
   // just been placed, so drop it before the customer can try again.
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) { leaving = false; resetTurnstile(); } // back to the page from the thank-you page: it can take another order
+    if (event.persisted) {
+      // back to the page from the thank-you page: it can take another order, so the previous order's "received" note (and its link to
+      // that order's confirmation) is cleared, never left under the button while the next order is filled in
+      leaving = false; resetTurnstile();
+      if (statusEl.querySelector('a[href="/thank-you"]') || /received/i.test(statusEl.textContent || "")) say(statusEl, "");
+    }
     else {
       // Reloaded right after an order was accepted (the customer saw a slow page and pulled to refresh): say so, with the way to the
-      // confirmation, so the same details are not typed in and sent again as a second order.
+      // confirmation, so the same details are not typed in and sent again as a second order. ONLY for a reload: a page opened afresh,
+      // or reached some other way, starts clean, and the note goes the moment the customer starts typing another order, so it can
+      // never sit under the button claiming "received" while a new order is being filled in (and its link can never lead to the old one).
       optional("recent-order", () => {
+        const nav = /** @type {any} */ (performance.getEntriesByType && performance.getEntriesByType("navigation")[0]);
+        if (!nav || nav.type !== "reload") return;
         const last = JSON.parse(sessionStorage.getItem("skincare_last_order") || "null");
         if (last && last.slug === slug && !last.checkoutUrl && Date.now() - (last.at || 0) < 180000) {
           sayWithLink("Your order was already received.", "/thank-you", "View your confirmation");
+          const clear = () => {
+            if (statusEl.querySelector('a[href="/thank-you"]')) say(statusEl, "");
+            form.removeEventListener("input", clear);
+            form.removeEventListener("change", clear);
+          };
+          form.addEventListener("input", clear);
+          form.addEventListener("change", clear);
         }
       });
       optional("turnstile-sync", () => syncTurnstile(form)); // a form that arrived filled in (draft, browser restore, autofill) starts the check too

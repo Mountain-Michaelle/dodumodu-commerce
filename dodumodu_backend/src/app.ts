@@ -281,10 +281,10 @@ if (site.CHECK_JS_PATH) {
   }));
 }
 
-// The bottom order button's effects script: same arrangement (a static asset normally; this is the fallback).
-if (site.DOCK_JS_PATH) {
-  app.get(site.DOCK_JS_PATH, (c) => c.body(site.DOCK_JS, 200, {
-    "Content-Type": "application/javascript; charset=utf-8",
+// The lazy effect chunks (scripts and stylesheets): same arrangement (static assets normally; this is the fallback).
+for (const [path, body] of Object.entries(site.FX_FILES as Record<string, string>)) {
+  app.get(path, (c) => c.body(body, 200, {
+    "Content-Type": path.endsWith(".css") ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=31536000, immutable",
   }));
 }

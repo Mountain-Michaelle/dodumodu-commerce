@@ -31,7 +31,7 @@ const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
 const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
-const DOCKFX = readdirSync(DIST).find((f) => /^dockfx\..*\.min\.js$/.test(f)); // the bottom button's effects, fetched after load when idle
+const FXFILES = readdirSync(DIST).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)); // the lazy effect chunks, fetched after load when idle
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -106,7 +106,7 @@ before(async () => {
     else if (u === "/serum-two-cod6") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD6);
     else if (u === "/serum-two-cod") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_COD);
     else if (u === "/serum-two") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML);
-    else if (DOCKFX && u === `/${DOCKFX}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, DOCKFX)));
+    else if (FXFILES.includes(u.slice(1))) res.writeHead(200, { "content-type": u.endsWith(".css") ? "text/css" : "text/javascript" }).end(readFileSync(join(DIST, u.slice(1))));
     else if (CHECK && u === `/${CHECK}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, CHECK)));
     else if (u === `/${JS}`) res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(join(DIST, JS)));
     else if (u.startsWith("/media/") && u.endsWith(".avif")) res.writeHead(200, { "content-type": "image/avif" }).end(AVIF_BYTES);
@@ -885,10 +885,27 @@ test("LOW-END: reloading right after an accepted order says so instead of showin
   await fillForm(page);
   await tapSubmit(page);
   await page.waitForFunction(() => /Order received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 4000, polling: 100 });
-  await page.goto(`${base}/serum-two`); // pull to refresh: the stuck next page is abandoned
+  await page.reload({ waitUntil: "commit" }).catch(() => {}); // pull to refresh: the stuck next page is abandoned
   await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
   await page.waitForFunction(() => /already received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 3000 });
   assert.match(await page.locator(".form-status a").getAttribute("href"), /thank-you/);
+  // the customer starts another order: the old note goes at once, so it cannot sit under the button claiming "received" over new details
+  await page.fill("[name=customerName]", "Second Customer");
+  await page.waitForFunction(() => !document.querySelector(".form-status a") && !/received/i.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 2000 });
+  assert.equal(log.posts.length, 1);
+  await ctx.close();
+});
+
+test("a page opened afresh (not reloaded) right after an order starts clean: no stale 'received' note and no link to the old order", async () => {
+  const { ctx, page, log } = await open({ cpu: 4, tweak: async (p) => { await p.route("**/thank-you", () => {}); } });
+  await fillForm(page);
+  await tapSubmit(page);
+  await page.waitForFunction(() => /Order received/.test(document.querySelector(".form-status")?.textContent || ""), null, { timeout: 4000, polling: 100 });
+  await page.goto(`${base}/serum-two`); // a new visit, not a refresh
+  await page.waitForFunction(() => document.getElementById("order-form")?.dataset.enhanced === "true");
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(".form-status a").count(), 0, "no link to the previous order");
+  assert.ok(!/received/i.test(await page.locator(".form-status").textContent()), "no stale note");
   assert.equal(log.posts.length, 1);
   await ctx.close();
 });
@@ -916,7 +933,9 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   await a.page.waitForLoadState("load");
   assert.equal(await a.page.$eval(".order-dock", (e) => e.dataset.off), "25", "the best percentage was baked into the page");
   await a.page.waitForTimeout(900);
-  assert.equal(a.log.requests.filter((r) => /dockfx\.[a-f0-9]+\.min\.js/.test(r.url)).length, 1, "effects file fetched once, after load");
+  await a.page.waitForTimeout(4000); // the chunks arrive one after another, each when the browser is idle
+  const fxReq = a.log.requests.map((r) => (/\/(fx[a-z]+)\.[a-f0-9]{8}\.min\.(js|css)/.exec(r.url) || [])[1] + "." + (/\.(js|css)$/.exec(r.url) || [])[1]).filter((x) => !x.startsWith("undefined"));
+  assert.deepEqual(fxReq, ["fxdock.js", "fxdock.css", "fxstar.js", "fxstar.css", "fxform.js", "fxform.css"], "chunks by importance: button, star, form; each fetched once, after load");
   await idle(a.page);
   await a.page.waitForTimeout(400);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), false, "no star before the light has finished");
@@ -928,10 +947,16 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   await idle(a.page);
   await a.page.waitForTimeout(6000);
   assert.equal(await a.page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "star comes in once the light is done");
-  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*IF YOU ORDER NOW/);
-  assert.equal(await a.page.evaluate(() => Math.max(...document.adoptedStyleSheets.map((x) => x.cssRules.length))), 57, "every effect rule was accepted by the browser (one bad rule would silently drop an effect)");
+  assert.match(await a.page.$eval(".dkw", (e) => e.textContent), /25%\s*DISCOUNT\s*IF YOU ORDER NOW\s*FREE DELIVERY/);
+  assert.deepEqual(await a.page.evaluate(() => document.adoptedStyleSheets.length), 0, "real stylesheets, not constructed ones (old Android has none)");
+  // every rule of every effect stylesheet was accepted by the browser (one bad rule would silently drop an effect)
+  const countRules = (t) => { let d = 0, n = 0; for (const ch of t) { if (ch === "{") { if (d === 0) n++; d++; } else if (ch === "}") d--; } return n; };
+  for (const f of FXFILES.filter((x) => x.endsWith(".css") && !x.startsWith("fxthanks"))) {
+    const got = await a.page.evaluate((name) => { const sh = [...document.styleSheets].find((x) => (x.href || "").includes(name)); return sh ? sh.cssRules.length : -1; }, f);
+    assert.equal(got, countRules(readFileSync(join(DIST, f), "utf8")), `${f}: all rules accepted`);
+  }
   assert.equal(await a.page.$eval(".dkw", (e) => getComputedStyle(e).zIndex), "-1", "the star sits behind the button");
-  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 12, "sparks and puffs");
+  assert.equal(await a.page.$eval(".dkw", (e) => e.querySelectorAll(".dks").length), 14, "sparks, dark-gold stars and puffs");
   assert.equal(await a.page.$eval(".dock-art", () => getComputedStyle(document.querySelector(".dkpz .dock-arrow") || document.body).animationName === "dkd"), true, "the pointer nudges on a pause (the rule comes from the lazy file)");
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
@@ -956,7 +981,7 @@ test("Bottom button effects also load on data saver and when the script runs aft
   const reqs = []; page.on("request", (r) => reqs.push(r.url()));
   await page.goto(base + "/serum-two-priced");
   await page.waitForTimeout(1500);
-  assert.equal(reqs.filter((u) => /dockfx/.test(u)).length, 1, "data saver and a 1 GB phone still get the effects");
+  assert.equal(reqs.filter((u) => /fxdock\.[a-f0-9]+\.min\.js/.test(u)).length, 1, "data saver and a 1 GB phone still get the effects");
   assert.equal(await page.evaluate(() => document.querySelector(".order-dock").getAttribute("data-fx")), "1");
   await ctx.close();
 });

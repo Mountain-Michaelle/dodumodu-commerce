@@ -53,7 +53,7 @@ export const DEFAULT_STOREFRONT = {
   ),
   order: {
     intro: 'Complete the form below with your delivery details, review your order and choose how you would like to pay.',
-    submitNote: 'Choosing Pay on delivery? You pay only after you open and check your package.',
+    submitNote: '',
     labels: {
       package: 'Choose a package', quantity: 'Choose quantity',
       customerName: 'Full name', phone: 'Phone number', whatsapp: 'WhatsApp number (if different)',
