@@ -66,7 +66,7 @@ function priceOf(row) {
  * @param rows  [{ slug, name, price, snapshot }] exactly as build-site.mjs holds them (published snapshots only)
  * @returns the homepage model; every list may be empty
  */
-export function buildHomeModel(rows, { flagshipSlug = 'glow-serum', hasBlog = false } = {}) {
+export function buildHomeModel(rows, { flagshipSlug = 'glow-serum', hasBlog = false, blog = null } = {}) {
   const items = []
   const reviews = []
   const seen = new Set()
@@ -121,7 +121,11 @@ export function buildHomeModel(rows, { flagshipSlug = 'glow-serum', hasBlog = fa
     offer: offer ? { item: offer, ...offer.price.deal } : null,
     reviews: reviews.slice(0, MAX_REVIEWS),
     hasCod,
-    hasBlog: Boolean(hasBlog), // the blog has published posts: the header and footer link to /blog/
+    hasBlog: Boolean(hasBlog), // the blog has published posts: the footer links to /blog/
+    // The owner's hand-picked articles (3 to 5), already ordered. Header and footer links, and the #blog section, come from this.
+    blog: blog && blog.featured?.length
+      ? { featured: blog.featured.slice(0, 5).map((p) => ({ href: `/blog/${p.slug}/`, title: p.title, excerpt: p.excerpt, category: p.categoryName, cover: p.cover ? { key: p.cover, width: p.coverWidth, height: p.coverHeight } : null, coverAlt: p.coverAlt, minutes: p.minutes })) }
+      : null,
     footer: footer ? { copyright: text(footer.copyright) } : null,
   }
 }

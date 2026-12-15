@@ -9,7 +9,8 @@ export const BLOG_DESCRIPTION = 'Skincare guides, ingredient explainers and advi
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 const ldJson = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`
-const isoMidday = (d) => `${d}T08:00:00+00:00`
+// A full timestamp (what the CMS stores) is used as is; a bare date gets a fixed hour.
+const isoMidday = (d) => (String(d).includes('T') ? new Date(d).toISOString() : `${d}T08:00:00+00:00`)
 
 /** The <head> content for one page (the composer puts the page's Content-Security-Policy <meta> in front of it). */
 export function pageHead(p) {
@@ -17,7 +18,7 @@ export function pageHead(p) {
   const out = [`<title>${escapeHtml(p.title)}</title>`, `<meta name="description" content="${escapeHtmlAttr(p.description)}">`]
   if (p.noindex) out.push('<meta name="robots" content="noindex, follow">')
   else out.push('<meta name="robots" content="index, follow, max-image-preview:large">')
-  out.push(`<link rel="canonical" href="${escapeHtmlAttr(p.canonical ?? abs(p.path))}">`)
+  out.push(`<link rel="canonical" href="${escapeHtmlAttr(p.canonical || abs(p.path))}">`)
   if (p.prev) out.push(`<link rel="prev" href="${escapeHtmlAttr(abs(p.prev))}">`)
   if (p.next) out.push(`<link rel="next" href="${escapeHtmlAttr(abs(p.next))}">`)
   out.push(`<link rel="alternate" type="application/rss+xml" title="${escapeHtmlAttr(BLOG_TITLE)}" href="${escapeHtmlAttr(abs('/blog/rss.xml'))}">`)
@@ -54,8 +55,8 @@ export function postJsonLd(post, { siteUrl, image }) {
     description: post.description,
     url,
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
-    datePublished: isoMidday(post.date),
-    dateModified: isoMidday(post.updated ?? post.date),
+    datePublished: isoMidday(post.publishedIso ?? post.date),
+    dateModified: isoMidday(post.updatedIso ?? post.updated ?? post.date),
     author: team ? { '@type': 'Organization', name: post.author } : { '@type': 'Person', name: post.author },
     publisher: { '@type': 'Organization', name: SITE_NAME, url: abs('/') },
     articleSection: post.categoryName ?? post.category,
@@ -63,10 +64,19 @@ export function postJsonLd(post, { siteUrl, image }) {
     inLanguage: 'en',
   }
   if (image) article.image = [image]
+  const videos = (post.videos ?? []).map((v) => ({
+    '@type': 'VideoObject',
+    name: v.title,
+    description: v.description || v.title,
+    thumbnailUrl: v.thumbUrl || undefined,
+    uploadDate: v.uploadDate || post.publishedIso?.slice(0, 10) || post.date,
+    ...(v.durationSeconds ? { duration: `PT${Math.floor(v.durationSeconds / 60)}M${v.durationSeconds % 60}S` } : {}),
+    contentUrl: v.provider === 'youtube' ? `https://www.youtube.com/watch?v=${v.videoId}` : `https://vimeo.com/${v.videoId}`,
+  })).filter((v) => v.thumbnailUrl)
   if (post.tags.length) article.keywords = post.tags.join(', ')
   return {
     '@context': 'https://schema.org',
-    '@graph': [article, crumbList([['Home', '/'], ['Blog', '/blog/'], [post.categoryName ?? post.category, categoryPath(post.categorySlug)], [post.title, postPath(post.slug)]], abs)],
+    '@graph': [article, ...videos, crumbList([['Home', '/'], ['Blog', '/blog/'], [post.categoryName ?? post.category, categoryPath(post.categorySlug)], [post.title, postPath(post.slug)]], abs)],
   }
 }
 
@@ -86,19 +96,26 @@ export function listJsonLd(name, description, path, posts, { siteUrl, crumbs }) 
 export function rssXml(posts, siteUrl) {
   const abs = (p) => absoluteUrl(p, siteUrl) || p
   const newest = posts.slice(0, 50)
-  const items = newest.map((p) => `<item><title>${xml(p.title)}</title><link>${xml(abs(postPath(p.slug)))}</link><guid isPermaLink="true">${xml(abs(postPath(p.slug)))}</guid><pubDate>${new Date(`${p.date}T08:00:00Z`).toUTCString()}</pubDate><category>${xml(p.categoryName ?? p.category)}</category><description>${xml(p.description)}</description></item>`).join('')
-  const built = newest.length ? new Date(`${(newest[0].updated ?? newest[0].date)}T08:00:00Z`).toUTCString() : new Date(0).toUTCString()
+  const items = newest.map((p) => `<item><title>${xml(p.title)}</title><link>${xml(abs(postPath(p.slug)))}</link><guid isPermaLink="true">${xml(abs(postPath(p.slug)))}</guid><pubDate>${new Date(p.publishedIso ?? `${p.date}T08:00:00Z`).toUTCString()}</pubDate><category>${xml(p.categoryName ?? p.category)}</category><description>${xml(p.excerpt ?? p.description)}</description></item>`).join('')
+  const built = newest.length ? new Date(newest[0].updatedIso ?? `${(newest[0].updated ?? newest[0].date)}T08:00:00Z`).toUTCString() : new Date(0).toUTCString()
   return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${xml(BLOG_TITLE)}</title><link>${xml(abs('/blog/'))}</link><description>${xml(BLOG_DESCRIPTION)}</description><language>en</language><lastBuildDate>${built}</lastBuildDate><atom:link href="${xml(abs('/blog/rss.xml'))}" rel="self" type="application/rss+xml"/>${items}</channel></rss>\n`
 }
 
 /** Pages that belong in the sitemap: the index, every post and every category. (Numbered index pages stay crawlable but are not listed.) */
 export function sitemapEntries(model) {
-  const latest = (posts) => posts.reduce((m, p) => ((p.updated ?? p.date) > m ? (p.updated ?? p.date) : m), '0000-00-00')
+  const stamp = (p) => p.updatedIso ?? p.updated ?? p.date
+  const latest = (posts) => posts.reduce((m, p) => (stamp(p) > m ? stamp(p) : m), '0000-00-00')
   return [
     { path: '/blog/', lastmod: latest(model.listed) },
-    ...model.listed.map((p) => ({ path: postPath(p.slug), lastmod: p.updated ?? p.date })),
+    // Only canonical articles: one whose canonical points to another address is not offered to search engines as its own page.
+    ...model.listed.filter((p) => !p.canonical || p.canonical.replace(/\/+$/, '').endsWith(postPath(p.slug).replace(/\/+$/, ''))).map((p) => ({ path: postPath(p.slug), lastmod: stamp(p) })),
     ...model.categories.map((c) => ({ path: categoryPath(c.slug), lastmod: latest(c.posts) })),
   ]
+}
+
+/** The archive's search index: one short record per listed article (title, address, summary, category, tags). Fetched lazily, once. */
+export function searchIndexJson(listed) {
+  return JSON.stringify({ v: 1, posts: listed.map((p) => ({ t: p.title, u: postPath(p.slug), e: p.excerpt, c: p.categoryName, g: p.tags.join(' '), d: p.date })) })
 }
 
 export { pagePath }

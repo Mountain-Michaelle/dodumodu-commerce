@@ -1,38 +1,48 @@
 // Composes the whole blog from the frame (dodumodu_site/blog/index.html, built to dist/blog/frame.html) and the validated posts.
 // Static: the result is a { path -> bytes } map written to public-assets and served by Cloudflare before the Worker runs, so a post
-// costs no Worker time at all. No JavaScript is shipped on any blog page.
+// costs no Worker time at all. An article page ships no JavaScript. The archive's index pages ship ONE small script (the search box), and
+// work without it.
 import { createHash } from 'node:crypto'
 import { absoluteUrl } from './render-core.mjs'
 import { renderHeader, renderFooter, renderIndexMain, renderCategoryMain, renderPostMain, coverSources, postPath, categoryPath, pagePath } from './blog/sections.mjs'
-import { pageHead, postJsonLd, listJsonLd, rssXml, sitemapEntries, BLOG_TITLE, BLOG_DESCRIPTION, SITE_NAME } from './blog/head.mjs'
+import { pageHead, postJsonLd, listJsonLd, rssXml, sitemapEntries, searchIndexJson, BLOG_TITLE, BLOG_DESCRIPTION, SITE_NAME } from './blog/head.mjs'
 
 const sha256b64 = (s) => createHash('sha256').update(s).digest('base64')
 
 /** The blog's Content-Security-Policy (as a <meta>: the header adds only frame-ancestors, like the product pages). No script at all. */
-export function blogCsp({ styleHash, imageOrigins = [] }) {
+export function blogCsp({ styleHash, imageOrigins = [], search = false }) {
   return [
     "default-src 'none'",
     `style-src 'sha256-${styleHash}'`,
+    // The search box: its own script and its own index file, nothing else, and a form that can only go back to this site.
+    ...(search ? ["script-src 'self'", "connect-src 'self'"] : []),
     `img-src 'self' data:${imageOrigins.length ? ' ' + imageOrigins.join(' ') : ''}`,
     "base-uri 'none'",
-    "form-action 'none'",
+    `form-action ${search ? "'self'" : "'none'"}`,
     "object-src 'none'",
   ].join('; ')
 }
 
 const FORBIDDEN_ELEMENTS = /^(form|input|select|textarea|iframe|object|embed|dialog|button)$/i
+const SEARCH_ELEMENTS = /^(form|input|button)$/i
+const SEARCH_SCRIPT = /^\/blogsearch\.[a-f0-9]{8}\.min\.js$/
 
 /**
  * The finished page is checked as a whole. STRUCTURE only: element names and attribute names, never ids, classes or text, because
  * all of those can legitimately come from a post (a heading "Order of application" gets the id "order-of-application").
  */
-export function assertBlogStructure(html, where) {
+export function assertBlogStructure(html, where, { search = false } = {}) {
+  let ownScripts = 0
   for (const s of html.matchAll(/<script\b([^>]*)>/gi)) {
-    if (!/\stype="application\/ld\+json"/.test(s[1]) || /\ssrc=/.test(s[1])) throw new Error(`${where}: a blog page may carry no script (only JSON-LD data)`)
+    if (/\stype="application\/ld\+json"/.test(s[1]) && !/\ssrc=/.test(s[1])) continue
+    // The archive's search script: exactly one, deferred, and only the hashed file this build produced.
+    const src = /\ssrc="([^"]*)"/.exec(s[1])?.[1] ?? ''
+    if (search && SEARCH_SCRIPT.test(src) && ++ownScripts === 1) continue
+    throw new Error(`${where}: a blog page may carry no script (only JSON-LD data${search ? ' and the search script' : ''})`)
   }
   for (const tag of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
     const [, name, attrs] = tag
-    if (FORBIDDEN_ELEMENTS.test(name)) throw new Error(`${where}: a blog page must not contain <${name}>`)
+    if (FORBIDDEN_ELEMENTS.test(name) && !(search && SEARCH_ELEMENTS.test(name))) throw new Error(`${where}: a blog page must not contain <${name}>`)
     for (const a of attrs.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g)) {
       const attr = a[1].toLowerCase()
       if (attr === 'style') throw new Error(`${where}: a style="" attribute is not allowed (the CSP allows only the hashed sheet)`)
@@ -61,25 +71,25 @@ function imageOriginsOf(html) {
  * @returns { files: Record<string, string>, entries: {path, lastmod}[], counts }
  */
 export function renderBlog(frame, model, opts) {
-  const { css, sprite, siteUrl = '', deliveryBase = '/media', imageMode = 'transform', productItems = new Map(), copyright = '', hasShop = false } = opts
+  const { searchJs = '', css, sprite, siteUrl = '', deliveryBase = '/media', imageMode = 'transform', productItems = new Map(), copyright = '', hasShop = false } = opts
   if (!model.listed.length) return { files: {}, entries: [], counts: { posts: 0, pages: 0, categories: 0 } }
   const ctx = { deliveryBase, imageMode, siteUrl, productItems, copyright, hasShop, current: 'blog' }
   const abs = (path) => absoluteUrl(path, siteUrl) || path
   const styleHash = sha256b64(css)
   const files = {}
 
-  function assemble(path, { head, main }) {
+  function assemble(path, { head, main, search = false }) {
     const header = renderHeader(ctx)
     const footer = renderFooter(ctx)
-    const csp = `<meta http-equiv="Content-Security-Policy" content="${blogCsp({ styleHash, imageOrigins: imageOriginsOf(header + main + footer) })}">`
-    const values = { BLOG_HEAD: csp + head, SPRITE: sprite, BLOG_HEADER: header, BLOG_MAIN: main, BLOG_FOOTER: footer }
+    const csp = `<meta http-equiv="Content-Security-Policy" content="${blogCsp({ styleHash, imageOrigins: imageOriginsOf(header + main + footer), search })}">`
+    const values = { BLOG_HEAD: csp + head, SPRITE: sprite, BLOG_HEADER: header, BLOG_MAIN: main, BLOG_FOOTER: footer, BLOG_SCRIPT: search ? `<script src="/${searchJs}" defer></script>` : '' }
     // One pass over the FRAME: whatever a post says is never scanned for tokens.
     let html = frame.replace(/<link rel="stylesheet" href="[^"]+">/, () => `<style>${css}</style>`)
     html = html.replace(/\{\{([A-Z_]+)\}\}/g, (all, name) => {
       if (!(name in values)) throw new Error(`blog frame has an unknown token ${all}`)
       return values[name]
     })
-    assertBlogStructure(html, path)
+    assertBlogStructure(html, path, { search })
     const file = `${path.replace(/^\//, '')}index.html`
     if (files[file] !== undefined) throw new Error(`blog: two pages want ${file}`)
     files[file] = html
@@ -99,6 +109,7 @@ export function renderBlog(frame, model, opts) {
         jsonld: listJsonLd(BLOG_TITLE, BLOG_DESCRIPTION, path, model.pages[i], { siteUrl, crumbs: n === 1 ? [['Home', '/'], ['Blog', '/blog/']] : [['Home', '/'], ['Blog', '/blog/'], [`Page ${n}`, path]] }),
       }),
       main: renderIndexMain(model, n, ctx),
+      search: Boolean(searchJs),
     })
   })
 
@@ -124,8 +135,8 @@ export function renderBlog(frame, model, opts) {
     assemble(path, {
       head: pageHead({
         title, description: p.description, path, siteUrl, image, canonical: p.canonical, noindex: p.noindex,
-        article: { date: p.date, updated: p.updated && p.updated !== p.date ? p.updated : null, category: p.categoryName ?? p.category, tags: p.tags, author: p.author },
-        jsonld: postJsonLd(p, { siteUrl, image }),
+        article: { date: p.publishedIso, updated: p.updatedIso !== p.publishedIso ? p.updatedIso : null, category: p.categoryName ?? p.category, tags: p.tags, author: p.author },
+        jsonld: postJsonLd({ ...p, videos: (p.videos || []).map((v) => ({ ...v, thumbUrl: coverUrl({ cover: v.thumbKey }, 'post') })) }, { siteUrl, image }),
       }),
       main: renderPostMain(p, model, ctx),
     })
@@ -138,6 +149,8 @@ export function renderBlog(frame, model, opts) {
   }
 
   files['blog/rss.xml'] = rssXml(model.listed, siteUrl)
+  files['blog/search.json'] = searchIndexJson(model.listed)
+  if (searchJs) files[searchJs] = opts.searchJsSource ?? ''
   return {
     files,
     entries: sitemapEntries(model),

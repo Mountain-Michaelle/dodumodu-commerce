@@ -133,3 +133,7 @@
 @media (prefers-reduced-motion: reduce) {
   .rv-track { scroll-behavior: auto; }
 }
+
+/* Blog section: the owner's hand-picked articles (a few lines of the summary, then "read all"). */
+.blog-ex { display: block; margin-top: 6px; font-size: .9rem; line-height: 1.45; color: var(--color-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.blog-all { margin-top: 18px; text-align: center; }

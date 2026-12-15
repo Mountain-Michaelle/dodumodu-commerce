@@ -12,7 +12,7 @@
 // handler is tested to give identical bytes.
 import { injectTurnstile, stripTurnstile } from "./turnstileInjection";
 import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderApi";
-import { robotsTxt, sitemapXml, type SitemapExtra } from "../staticAssets";
+import { robotsTxt, sitemapFiles, type SitemapExtra } from "../staticAssets";
 import { htmlCsp } from "../middleware/securityHeaders";
 import { inlineAppScript } from "./inlineScriptPage";
 import { trimPage, type TrimMode } from "./htmlTrim";
@@ -81,7 +81,7 @@ export type AssetInput = {
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
   mediaPrefix?: string;               // set when uploaded images are shipped as assets under /media/<prefix>/
-  blog?: { files: Record<string, string>; entries: SitemapExtra[] }; // the blog: its static pages (blog/**/index.html, blog/rss.xml) and the sitemap lines. Absent = no blog
+  blog?: { files: Record<string, string>; entries: SitemapExtra[]; redirects?: Array<{ from: string; to: string }> }; // the blog: its static pages (blog/**/index.html, blog/rss.xml) and the sitemap lines. Absent = no blog
 };
 
 const HTML_CACHE = "public, max-age=60, stale-while-revalidate=3600"; // what the Worker's page handler sent
@@ -168,7 +168,14 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   for (const [path, body] of Object.entries(input.fxFiles ?? {})) files[path.replace(/^\//, "")] = body;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
-    files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])), input.blog?.entries);
+    Object.assign(files, sitemapFiles(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])), input.blog?.entries));
+  }
+
+  // Permanent redirects (Cloudflare static assets read _redirects): an article whose address changed keeps answering at the old one, and
+  // the numbered-page address that does not exist ("/blog/page/1/") goes to the archive. Capped at the platform's limit; newest wins.
+  if (input.blog && Object.keys(input.blog.files).length) {
+    const lines = [`/blog/page/1/ /blog/ 301`, ...(input.blog.redirects ?? []).map((r) => `/blog/${r.from}/ /blog/${r.to}/ 301`)];
+    files["_redirects"] = lines.slice(0, 2000).join("\n") + "\n";
   }
 
   input.onTrimReport?.(trimReport);
@@ -205,10 +212,16 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     blocks.push(rule("/blog/category/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
     blocks.push(rule("/blog/page/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
     blocks.push(rule("/blog/rss.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    blocks.push(rule("/blog/search.json", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    // The archive's search script: hashed, so immutable. Only the index pages load it.
+    for (const file of Object.keys(input.blog.files)) {
+      if (/^blogsearch\.[a-f0-9]{8}\.min\.js$/.test(file)) blocks.push(rule(`/${file}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE }));
+    }
   }
   if (input.siteUrl) {
     blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
     blocks.push(rule("/sitemap.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    if (files["sitemap-1.xml"] !== undefined) blocks.push(rule("/sitemap-:n.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
   }
   if (input.mediaPrefix) {
     const prefix = input.mediaPrefix.replace(/^\/+|\/+$/g, "");

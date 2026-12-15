@@ -23,10 +23,6 @@ on:
         description: "Why this deploy is being run"
         required: false
         default: "manual"
-  # A blog post merged to main goes live without anyone pressing publish: posts are files in content/blog (docs/blog.md).
-  push:
-    branches: [main]
-    paths: ["content/blog/**"]
   # The Worker sends client_payload { build_id, publish_ref, ... } - ids only, no secrets, no parameters.
   repository_dispatch:
     types: [storefront-deploy]

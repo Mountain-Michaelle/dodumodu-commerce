@@ -1,35 +1,49 @@
-# Blog
+# Blog (SEO content hub)
 
-The blog is a set of **static pages built from markdown files** in `content/blog/`. There is no database table, no migration and no
-admin screen: a post is a file, so it is reviewed and versioned like code, and every page is served by Cloudflare without running the
-Worker. Blog pages ship **no JavaScript** and run under a policy with one hashed stylesheet.
+Articles are written in the admin **Blog** module, stored in Neon, and published as **static HTML** by the existing storefront build.
+Nothing about a visitor's request touches the database.
 
-## Writing a post
+## How an article goes live
 
-1. Copy `content/blog/_template.md` to `content/blog/my-post-title.md` (the file name becomes the address: `/blog/my-post-title/`).
-2. Fill in the front matter (title, description, date, category, tags) and write the article in Markdown (`##` for sections).
-3. Merge to `main`. A change under `content/blog/` starts a storefront deploy by itself (`deploy-storefront.yml`, `push` on `main`).
+1. Edit (working copy, `blog_posts` columns). Rich HTML is sanitised on the server on every save (`src/services/blogSanitizer.ts`) and again at publish.
+2. **Publish** freezes a sanitised snapshot (`blog_posts.published`, `published_hash`). The public site only ever renders snapshots, so editing a published article changes nothing public until you publish again.
+3. Publish / unpublish / archive / delete-of-a-live-article create a `site_builds` row and send the usual `storefront-deploy` dispatch. The build fetches `GET /ci/blog` once (bearer `DEPLOY_TRIGGER_SECRET`) and writes `/blog/…` pages, `rss.xml`, `search.json`, `sitemap.xml` (or a sitemap index above 45,000 URLs) and `_redirects` into `public-assets`.
+4. If the dispatch fails the admin shows it; `POST /admin/blog/rebuild` retries.
 
-Useful front matter: `cover` + `coverAlt` (a Media library key or an https address), `products: [glow-serum]` (suggests those products
-under the article), `draft: true` (never published), `noindex: true` (a page, but not listed or in the sitemap), `date` in the future
-(held back until the first deploy on or after that day), `seoTitle` (a shorter title for search results).
+`published_at` never moves after the first publish. `updated` (and sitemap `lastmod`) moves only when the content fingerprint changes; re-publishing identical content is a no-op and triggers no build.
 
-Writer shortcuts in the text: `[text](product:glow-serum)` links a product, `![alt](media:uploads/a.jpg "1200x800 | caption")` shows an
-uploaded image through the normal responsive image pipeline. Raw HTML is shown as text, never rendered.
+## Pages
 
-## What gets built
+| URL | Content |
+| --- | --- |
+| `/blog/` , `/blog/page/N/` | Archive: every published, indexable article, 9 per page, plain links, category chips, search box |
+| `/blog/category/<slug>/` | Category archive |
+| `/blog/<slug>/` | Article (no script; strict CSP meta). A noindex article keeps its page but is not listed, linked or in the sitemap |
+| `/blog/rss.xml`, `/blog/search.json` | Feed and the lazy search index (fetched only when someone searches) |
+| `/#blog` | Homepage section: the 3–5 manually featured articles (`featured` + `featured_order`, max 5) and a link to `/blog/` |
 
-`/blog/` (9 per page, then `/blog/page/N/`), `/blog/category/<name>/`, `/blog/<slug>/`, `/blog/rss.xml`, sitemap entries and JSON-LD.
-The homepage header and footer link to `/blog/` only while there is at least one published post.
+Search: the archive form works without JavaScript (`/blog/?q=`); the one small script (`blogsearch.<hash>.min.js`, ES2015) loads `search.json` on demand.
 
-## Rules the build enforces
+## SEO rules enforced at publish
 
-Every problem in every file is listed at once and **stops the deploy** (a broken post can never go live): unknown field names (typos),
-a missing description or alt text, a bad date, a slug that is reserved (`page`, `category`, `rss`, `feed`, `fast`, `avif`, `lean`) or
-used twice. Style hints (title over 65 characters, short articles) are warnings only. A product page cannot take the slug `blog`.
+Hard blockers: title ≥ 10 chars, valid non-reserved slug, excerpt ≥ 50, body ≥ 300 chars of text, cover image alt text, author, complete video details,
+related/CTA products must be active, SEO title/description unique across live articles, at most 5 featured. The search-intent checklist
+(`POST /admin/blog/seo-check`) is advice only and warns about keyword stuffing; it has no numeric score.
+Canonical overrides are respected in `<link rel=canonical>`; an article whose canonical points elsewhere is not in the sitemap.
 
-## Code map
+Changing the slug of a once-live article records a 301 in `blog_slug_redirects` (emitted via `_redirects` while the article is live).
 
-`dodumodu_backend/build/blog/*` (front matter, markdown, model, sections, head), `build/render-blog.mjs`, wired in
-`scripts/build-site.mjs`; styles `dodumodu_site/shared/styles/blog.css` on the shared `chrome.css` and `product-card.css`;
-tests `build/render-blog.test.mjs` and the blog check in `scripts/static-assets.check.mjs`.
+## Permissions
+
+`blog.view/add/change/publish` (admin + general), `blog.delete` and rebuild are admin-only. Legacy: `blog:read|write|publish`.
+
+## Comments, likes and replies (P1 — not active)
+
+Comments will be readable by everyone, while commenting, liking and nested replies require a **customer** account and moderation. Neither exists yet,
+so there are no tables or routes. Design when they arrive: separate `customer` auth (never admin auth), `blog_comments(post_id, customer_id, parent_id, status)`
+with moderation states, comments rendered via a small lazy API call per article (never per-view into static HTML), rate limits and Turnstile on write.
+
+## Deployment checklist
+
+1. Apply migration `0053_blog_cms.sql` to Neon with the normal migration flow, then deploy the Worker.
+2. Merge; the next storefront build picks up published posts. No posts published = no blog pages and no blog nav link.

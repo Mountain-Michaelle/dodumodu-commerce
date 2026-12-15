@@ -182,3 +182,30 @@
 @media (prefers-reduced-motion: reduce) {
   .pcard:hover { transform: none; }
 }
+
+/* ---------- Archive search (the only script on the blog; the page works without it) ---------- */
+.bsearch { display: flex; align-items: stretch; max-width: 30em; margin: 20px auto 0; }
+.bsearch input {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--color-border); border-right: 0;
+  border-radius: 999px 0 0 999px; background: #fff; font: inherit; color: var(--h-ink);
+}
+.bsearch .btn { border-radius: 0 999px 999px 0; }
+.bresults { padding-top: 8px; }
+.bstatus { margin: 10px 0 14px; text-align: center; font-weight: 600; color: var(--color-text-muted); }
+.bresults[hidden], [data-blog-browse][hidden] { display: none; }
+
+/* ---------- Contextual call to action and video (from the CMS) ---------- */
+.cta { margin: 28px 0 0; padding: 18px 20px; border-radius: 14px; background: var(--h-soft); text-align: center; }
+.cta-t { margin: 0 0 10px; font: 400 1.25rem/1.3 var(--h-serif); color: var(--h-ink); }
+.prose table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.prose .video { margin: 0; }
+.video-link { position: relative; display: block; border-radius: 14px; overflow: hidden; color: #fff; text-decoration: none; background: var(--h-deep); }
+.prose .video-link { color: #fff; text-decoration: none; }
+.video-link img { display: block; width: 100%; height: auto; border-radius: 0; }
+.video-play {
+  position: absolute; top: 50%; left: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%;
+  background: rgba(31, 42, 68, .82);
+}
+.video-play::after { content: ""; position: absolute; top: 20px; left: 25px; border-style: solid; border-width: 12px 0 12px 19px; border-color: transparent transparent transparent #fff; }
+.video-cap { display: block; padding: 10px 14px; font-weight: 600; font-size: .9375rem; background: var(--h-deep); }
+.video-on { font-weight: 400; opacity: .8; }

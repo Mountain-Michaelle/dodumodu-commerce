@@ -20,7 +20,13 @@ export function robotsTxt(siteUrl: string): string {
 /** A page that is not a product (a blog post, say): its path from the site root, and the day it last changed (YYYY-MM-DD). */
 export type SitemapExtra = { path: string; lastmod?: string };
 
-export function sitemapXml(siteUrl: string, products: Record<string, unknown>, extra: SitemapExtra[] = []): string {
+/** A sitemap file may hold 50,000 URLs; stay well under it so a growing blog never produces one search engines reject. */
+export const SITEMAP_MAX_URLS = 45_000;
+
+const LASTMOD = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/;
+const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function sitemapUrls(siteUrl: string, products: Record<string, unknown>, extra: SitemapExtra[]): string[] {
   const base = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const urls = [
     `  <url><loc>${base === "" ? "/" : base + "/"}</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
@@ -30,13 +36,44 @@ export function sitemapXml(siteUrl: string, products: Record<string, unknown>, e
     urls.push(`  <url><loc>${loc}</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`);
   }
   for (const e of extra) {
-    const loc = base === "" ? e.path : `${base}${e.path}`;
-    const lastmod = e.lastmod && /^\d{4}-\d{2}-\d{2}$/.test(e.lastmod) ? `<lastmod>${e.lastmod}</lastmod>` : "";
+    const loc = xmlEsc(base === "" ? e.path : `${base}${e.path}`);
+    const lastmod = e.lastmod && LASTMOD.test(e.lastmod) ? `<lastmod>${e.lastmod}</lastmod>` : "";
     urls.push(`  <url><loc>${loc}</loc>${lastmod}<changefreq>${e.path === "/blog/" ? "daily" : "monthly"}</changefreq><priority>${e.path === "/blog/" ? "0.7" : "0.6"}</priority></url>`);
   }
-  return `<?xml version="1.0" encoding="UTF-8"?>
+  return urls;
+}
+
+const urlset = (urls: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.join("\n")}
 </urlset>
 `;
+
+export function sitemapXml(siteUrl: string, products: Record<string, unknown>, extra: SitemapExtra[] = []): string {
+  return urlset(sitemapUrls(siteUrl, products, extra));
+}
+
+/**
+ * The sitemap as FILES. Under the limit it is the single /sitemap.xml it always was (nothing changes for a small site); over it,
+ * /sitemap.xml becomes a sitemap INDEX and the URLs move to /sitemap-1.xml, /sitemap-2.xml, ... Each part's lastmod is the newest
+ * lastmod inside it, so a crawler can skip the parts that did not change. robots.txt keeps pointing at /sitemap.xml either way.
+ */
+export function sitemapFiles(siteUrl: string, products: Record<string, unknown>, extra: SitemapExtra[] = [], max = SITEMAP_MAX_URLS): Record<string, string> {
+  const urls = sitemapUrls(siteUrl, products, extra);
+  if (urls.length <= max) return { "sitemap.xml": urlset(urls) };
+  const base = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
+  const files: Record<string, string> = {};
+  const entries: string[] = [];
+  for (let i = 0, part = 1; i < urls.length; i += max, part += 1) {
+    const chunk = urls.slice(i, i + max);
+    files[`sitemap-${part}.xml`] = urlset(chunk);
+    const newest = chunk.map((u) => /<lastmod>([^<]+)<\/lastmod>/.exec(u)?.[1] ?? "").filter(Boolean).sort().pop();
+    entries.push(`  <sitemap><loc>${base}/sitemap-${part}.xml</loc>${newest ? `<lastmod>${newest}</lastmod>` : ""}</sitemap>`);
+  }
+  files["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries.join("\n")}
+</sitemapindex>
+`;
+  return files;
 }

@@ -476,6 +476,8 @@ async function main() {
   const cartCss = await bundleCss(CART_STYLES, "cart");
   const cartJs = await bundleJs("cartPage.js", "cart", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
   const blogCss = await bundleCss(BLOG_STYLES, "blog");
+  // The archive's search box (index pages only; article pages ship no script at all).
+  const blogSearchJs = await bundleJs("blogSearch.js", "blogsearch", { squeeze: true });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
@@ -546,6 +548,7 @@ async function main() {
   console.log(`  ${homeCss.filename}`);
   console.log(`  ${homeJs}`);
   console.log(`  ${blogCss.filename}`);
+  console.log(`  ${blogSearchJs}`);
   if (blogPage) console.log(`  ${blogPage.rel}: ${blogPage.before} -> ${blogPage.after} bytes (own sheet, no script)`);
   if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
   console.log(`  ${cartCss.filename}`);

@@ -60,7 +60,7 @@ export function renderPostCard(post, ctx, { level = 2, kind = 'card', eager = fa
   const img = coverImg(post, kind, ctx, { eager })
   const media = img || `<span class="pcard-ph" aria-hidden="true">${escapeHtml(post.title.charAt(0).toUpperCase())}</span>`
   const h = `h${level}`
-  return `<a class="pcard" href="${postPath(post.slug)}"><span class="pcard-media">${media}</span><span class="pcard-body"><span class="kicker">${escapeHtml(post.categoryName ?? post.category)}</span><${h}>${escapeHtml(post.title)}</${h}><span class="pcard-ex">${escapeHtml(post.description)}</span><span class="meta"><time datetime="${post.date}">${longDate(post.date)}</time> &middot; ${post.minutes} min read</span></span></a>`
+  return `<a class="pcard" href="${postPath(post.slug)}"><span class="pcard-media">${media}</span><span class="pcard-body"><span class="kicker">${escapeHtml(post.categoryName ?? post.category)}</span><${h}>${escapeHtml(post.title)}</${h}><span class="pcard-ex">${escapeHtml(post.excerpt)}</span><span class="meta"><time datetime="${post.date}">${longDate(post.date)}</time> &middot; ${post.minutes} min read</span></span></a>`
 }
 
 const cardItem = (post, ctx, opts) => `<li>${renderPostCard(post, ctx, opts)}</li>`
@@ -107,7 +107,16 @@ export function renderIndexMain(model, pageNumber, ctx) {
     : `<p class="eyebrow">Journal</p><h1>All articles, page ${pageNumber}</h1><p>Skincare guides, ingredient explainers and advice from the DODUMODU team.</p>`
   const feat = featured ? `<section class="feat" aria-label="Latest article">${renderPostCard(featured, ctx, { level: 2, kind: 'feat', eager: true })}</section>` : ''
   const grid = rest.length ? `<section class="wrap" aria-label="Articles"><ul class="pgrid" role="list">${rest.map((p) => cardItem(p, ctx)).join('')}</ul></section>` : ''
-  return `<section class="bh"><div class="wrap">${heading}${renderChips(model, null)}</div></section>${feat}${grid}<div class="wrap">${renderPager(pageNumber, model.pages.length)}</div><div class="back"></div>`
+  return `<section class="bh"><div class="wrap">${heading}${renderSearch()}${renderChips(model, null)}</div></section>${renderResults()}<div data-blog-browse>${feat}${grid}<div class="wrap">${renderPager(pageNumber, model.pages.length)}</div></div><div class="back"></div>`
+}
+
+// ---- search (the archive's only script; see dodumodu_site/shared/scripts/blogSearch.js). Without it the form reloads /blog/ and the full
+// paginated list below is the way to browse. ----
+function renderSearch() {
+  return '<form class="bsearch" role="search" action="/blog/" method="get" data-blog-search><label class="visually-hidden" for="bq">Search articles</label><input id="bq" name="q" type="search" placeholder="Search articles" autocomplete="off" enterkeyhint="search" maxlength="80"><button class="btn btn-primary btn-sm" type="submit">Search</button></form>'
+}
+function renderResults() {
+  return '<section class="wrap bresults" data-blog-results aria-label="Search results" hidden><p class="bstatus" data-blog-status role="status" aria-live="polite"></p><ul class="pgrid" role="list" data-blog-list></ul></section>'
 }
 
 export function renderCategoryMain(model, category, ctx) {
@@ -120,6 +129,15 @@ function renderToc(post) {
   const h2 = post.headings.filter((h) => h.level === 2)
   if (h2.length < 3) return ''
   return `<nav class="toc" aria-label="Contents"><p>On this page</p><ol>${h2.map((h) => `<li><a href="#${escapeHtmlAttr(h.id)}">${escapeHtml(h.text)}</a></li>`).join('')}</ol></nav>`
+}
+
+/** The contextual call to action: one product, in the article's own words, linking to its page. Plain link: these pages carry no script. */
+function renderCta(post, ctx) {
+  if (!post.cta) return ''
+  const item = ctx.productItems?.get(post.cta.productSlug)
+  if (!item) return ''
+  const text = post.cta.text || `See ${item.name}`
+  return `<aside class="cta" aria-label="Related product"><p class="cta-t">${escapeHtml(item.name)}</p><a class="btn btn-primary" href="${escapeUrl(item.href)}">${escapeHtml(text)}</a></aside>`
 }
 
 function renderShare(post, siteUrl) {
@@ -139,11 +157,11 @@ function renderShare(post, siteUrl) {
 export function renderPostMain(post, model, ctx) {
   const crumbs = `<div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li><a href="/blog/">Blog</a></li><li><a href="${categoryPath(post.categorySlug)}">${escapeHtml(post.categoryName)}</a></li><li><span aria-current="page">${escapeHtml(post.title)}</span></li></ol></nav></div>`
   const updated = post.updated && post.updated !== post.date ? `<span>Updated <time datetime="${post.updated}">${longDate(post.updated)}</time></span>` : ''
-  const head = `<header class="post-head"><p class="kicker"><a href="${categoryPath(post.categorySlug)}">${escapeHtml(post.categoryName)}</a></p><h1>${escapeHtml(post.title)}</h1><p class="post-lead">${escapeHtml(post.description)}</p><p class="byline"><span><strong>${escapeHtml(post.author)}</strong></span><span><time datetime="${post.date}">${longDate(post.date)}</time></span>${updated}<span>${post.minutes} min read</span></p></header>`
+  const head = `<header class="post-head"><p class="kicker"><a href="${categoryPath(post.categorySlug)}">${escapeHtml(post.categoryName)}</a></p><h1>${escapeHtml(post.title)}</h1><p class="post-lead">${escapeHtml(post.excerpt)}</p><p class="byline"><span><strong>${escapeHtml(post.author)}</strong>${post.authorRole ? `, ${escapeHtml(post.authorRole)}` : ''}</span><span><time datetime="${post.date}">${longDate(post.date)}</time></span>${updated}<span>${post.minutes} min read</span></p></header>`
   const cover = post.cover && coverSources(post, 'post', ctx) ? `<figure class="cover"><div class="cover-box">${coverImg(post, 'post', ctx, { eager: true })}</div></figure>` : ''
   const tags = post.tags.length ? `<p>Topics</p><ul class="tags" role="list">${post.tags.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''
   const foot = `<footer class="post-foot">${tags}${renderShare(post, ctx.siteUrl)}</footer>`
-  const body = `<article><div class="wrap">${head}${cover}<div class="post-wrap">${renderToc(post)}<div class="prose">${post.html}</div>${foot}</div></div></article>`
+  const body = `<article><div class="wrap">${head}${cover}<div class="post-wrap">${renderToc(post)}<div class="prose">${post.html}</div>${renderCta(post, ctx)}${foot}</div></div></article>`
 
   const items = post.products.map((slug) => ctx.productItems?.get(slug)).filter(Boolean)
   const shop = items.length

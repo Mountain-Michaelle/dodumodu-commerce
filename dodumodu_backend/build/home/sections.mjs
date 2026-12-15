@@ -41,7 +41,9 @@ export function renderHeader(model) {
   if (model.items.length) links.push(['#products', 'Products'])
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
-  if (model.hasBlog) links.push(['/blog/', 'Blog'])
+  // "Blog" opens the homepage's own selection when there is one, otherwise the archive.
+  if (model.blog) links.push(['#blog', 'Blog'])
+  else if (model.hasBlog) links.push(['/blog/', 'Blog'])
   const nav = links.length
     ? `<nav class="nav" id="home-navigation" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
     : ''
@@ -114,6 +116,17 @@ export function renderReviews(model) {
   const cards = model.reviews.map((r) => `<li class="rv"><figure><blockquote><p>${escapeHtml(r.quote)}</p></blockquote><figcaption><span class="rv-av" aria-hidden="true">${escapeHtml(r.author.charAt(0).toUpperCase())}</span><span><span class="rv-name">${escapeHtml(r.author)}</span><span class="rv-about">About <a href="${escapeUrl(r.about.href)}">${escapeHtml(r.about.name)}</a></span></span></figcaption></figure></li>`).join('')
   const chevron = (id) => `<svg width="22" height="22" aria-hidden="true" focusable="false"><use href="#${id}"/></svg>`
   return `<section class="reviews" id="reviews" aria-labelledby="reviews-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">Reviews</p><h2 id="reviews-h">Honest reviews from customers</h2></div></div><div class="wrap rv-wrap"><button class="rv-btn rv-prev" type="button" data-reviews-prev hidden aria-label="Previous reviews">${chevron('icon-chevron-left')}</button><ul class="rv-track" role="list" tabindex="0" data-reviews-track aria-label="Customer reviews">${cards}</ul><button class="rv-btn rv-next" type="button" data-reviews-next hidden aria-label="Next reviews">${chevron('icon-chevron-right')}</button></div></section>`
+}
+
+// ---- blog (the owner's hand-picked articles; the full list is /blog/) ----------------------------------------------------------
+export function renderBlog(model, ctx) {
+  if (!model.blog) return ''
+  const cards = model.blog.featured.map((p) => {
+    const img = p.cover ? productImg(p.cover, 'card', ctx, { alt: p.coverAlt }) : ''
+    const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(p.title.charAt(0).toUpperCase())}</span>`
+    return `<li><a class="card" href="${escapeUrl(p.href)}"><span class="card-media">${media}</span><span class="card-body"><span class="card-rate">${escapeHtml(p.category)} &middot; ${p.minutes} min read</span><h3 class="card-name">${escapeHtml(p.title)}</h3><span class="blog-ex">${escapeHtml(p.excerpt)}</span></span></a></li>`
+  }).join('')
+  return `<section class="sec" id="blog" aria-labelledby="blog-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">From the journal</p><h2 id="blog-h">Skincare advice you can use</h2></div><ul class="grid" role="list">${cards}</ul><p class="blog-all"><a class="btn btn-ghost" href="/blog/">Read all articles</a></p></div></section>`
 }
 
 // ---- footer --------------------------------------------------------------------------------------------------------------------

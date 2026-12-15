@@ -15,6 +15,7 @@ export const NAV = [
     { id: "media", label: "Media" },
   ] },
   { group: "Content", items: [
+    { id: "blog", label: "Blog", perm: "blog.view" },
     { id: "testimonials", label: "Testimonials", perm: "testimonials.view" },
     { id: "pages", label: "Product pages", perm: "products.view" },
   ] },
@@ -42,6 +43,7 @@ const TITLES = {
   categories: ["Categories", "How the catalogue is grouped."],
   products: ["Products", "What is sold, and where it sits."],
   media: ["Media", "Every image that has been uploaded."],
+  blog: ["Blog", "Articles that bring people to the shop from search. Publishing rebuilds the site."],
   testimonials: ["Testimonials", "Reviews and WhatsApp screenshots, per product."],
   pages: ["Product pages", "The copy a published page is built from."],
   discounts: ["Discount tiers", "Quantity discounts, applied to the next order."],
