@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fixtureSet } from '../build/blog/fixtures.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SECRET = 'test-secret-0123456789abcdef'
@@ -43,6 +44,7 @@ const server = http.createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
   if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: [snapshot('glow-serum'), snapshot('night-cream')] }))
   if (/^\/ci\/builds\/[^/]+\/start$/.test(req.url)) { req.resume(); return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}') } // set when the workflow's BUILD_ID is present
+  if (req.url.startsWith('/ci/blog')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(fixtureSet()))
   if (req.url === '/ci/runtime-config') return void res.writeHead(runtimeStatus, { 'content-type': 'application/json' }).end(JSON.stringify(runtimeConfig))
   res.writeHead(404).end()
 })
@@ -74,7 +76,7 @@ const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`) } catch (
 
 // 1) the publish build: everything is emitted and carries the Worker's settings
 const a = await build(['--snapshots'])
-check('publish build succeeds', () => assert.equal(a.status, 0, a.log.slice(-600)))
+check('publish build succeeds', () => assert.equal(a.status, 0, a.log.slice(-600).replace(/\n/g, ' ; ')))
 const files = ls(a.assets)
 check('pages, home, thank-you, bundle, robots, sitemap and _headers are written', () => {
   for (const f of ['_headers', 'index.html', 'glow-serum/index.html', 'night-cream/index.html', 'thank-you.html', 'robots.txt', 'sitemap.xml']) assert.ok(files.includes(f), `${f} missing from ${files.join(', ')}`)
@@ -111,6 +113,22 @@ check('nothing links away: pages carry their own CSP meta and the markers the ve
   assert.match(glow, /name="storefront-publish-id" content="pub_0123456789abcdef0123"/)
 })
 check('sitemap lists every baked product', () => assert.match(readFileSync(join(a.assets, 'sitemap.xml'), 'utf8'), /shop\.example\.com\/night-cream\//))
+check('the blog (published snapshots from /ci/blog) is written as static pages, listed in the sitemap, linked from the homepage and has its own header rules', () => {
+  for (const f of ['blog/index.html', 'blog/rss.xml', 'blog/search.json', 'blog/harmattan-skin-care-tips/index.html', 'blog/category/skincare-tips/index.html']) assert.ok(readFileSync(join(a.assets, f), 'utf8').length > 200, f)
+  const sm = readFileSync(join(a.assets, 'sitemap.xml'), 'utf8')
+  assert.match(sm, /shop\.example\.com\/blog\/harmattan-skin-care-tips\/<\/loc>\s*<lastmod>2026-12-05/)
+  assert.doesNotMatch(sm, /hidden-note/)
+  assert.match(sm, /shop\.example\.com\/night-cream\//, 'products stay in the sitemap')
+  const home = readFileSync(join(a.assets, 'index.html'), 'utf8')
+  assert.match(home, /href="\/blog\/"/)
+  assert.match(home, /id="blog"/)
+  const headers = readFileSync(join(a.assets, '_headers'), 'utf8')
+  assert.match(headers, /\/blog\/:slug\//)
+  assert.match(headers, /\/blog\/search\.json/)
+  assert.match(readFileSync(join(a.assets, '_redirects'), 'utf8'), /\/blog\/old-harmattan-tips\/ \/blog\/harmattan-skin-care-tips\/ 301/)
+  assert.doesNotMatch(readFileSync(join(a.assets, 'blog/harmattan-skin-care-tips/index.html'), 'utf8'), /<script(?![^>]*ld\+json)/)
+  assert.match(readFileSync(join(a.assets, 'blog/index.html'), 'utf8'), /<script src="\/blogsearch\.[a-f0-9]{8}\.min\.js" defer>/)
+})
 
 // 1b) uploaded photos the pages use are shipped as static files at the same /media/... address, and nothing else is
 check('the images the page uses are written under /media/ with an immutable cache rule', () => {

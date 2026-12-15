@@ -47,6 +47,18 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   rule("GET", "media", "media.view"),
   rule("POST", "media", "media.add"),
   rule("DELETE", `media/${ID}`, "media.delete"),
+  // blog (deleting an article or a category, and the manual rebuild, are deliberately unlisted: administrator-only)
+  rule("GET", "blog", "blog.view"),
+  rule("GET", "blog/groups", "blog.view"),
+  rule("GET", `blog/${ID}`, "blog.view"),
+  rule("POST", "blog/seo-check", "blog.view"),
+  rule("POST", "blog", "blog.add"),
+  rule("POST", "blog/groups", "blog.add"),
+  rule("PUT", `blog/${ID}`, "blog.change"),
+  rule("POST", `blog/${ID}/publish`, "blog.publish"),
+  rule("POST", `blog/${ID}/unpublish`, "blog.publish"),
+  rule("POST", `blog/${ID}/archive`, "blog.publish"),
+  rule("POST", `blog/${ID}/restore`, "blog.publish"),
   // testimonials
   rule("GET", "testimonials", "testimonials.view"),
   rule("PUT", "testimonials", "testimonials.add"),
@@ -95,6 +107,9 @@ export function legacyFromGrants(role: string, grants: readonly string[]): Permi
   if (any("products.add", "products.change", "products.delete")) out.push(PERMISSIONS.productsWrite);
   if (any("media.view")) out.push(PERMISSIONS.mediaRead);
   if (any("media.add", "media.delete")) out.push(PERMISSIONS.mediaWrite);
+  if (any("blog.view")) out.push(PERMISSIONS.blogRead);
+  if (any("blog.add", "blog.change")) out.push(PERMISSIONS.blogWrite);
+  if (any("blog.publish")) out.push(PERMISSIONS.blogPublish);
   if (any("orders.view", "abuse.view", "reports.view")) out.push(PERMISSIONS.ordersRead);
   if (any("orders.change", "orders.status.delivered", "abuse.resolve")) out.push(PERMISSIONS.ordersWrite);
   if (any("orders.status.paid", "orders.status.failed")) out.push(PERMISSIONS.ordersPaymentOverride);

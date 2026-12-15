@@ -136,6 +136,14 @@ export const REGISTRY: readonly RegistryEntry[] = [
   priv("testimonials.delete", "testimonials", "Delete testimonial", ["testimonials.view"], {
     adminOnly: true, roles: ["admin"], important: true, notify: "instant", sensitive: true,
   }),
+  // Blog: writing is for the content team; publishing changes the live site (and rebuilds it), so it is its own grant.
+  sec("blog.view", "blog", "View blog articles", { roles: ["admin", "general"] }),
+  priv("blog.add", "blog", "Write blog articles", ["blog.view"], { roles: ["admin", "general"] }),
+  priv("blog.change", "blog", "Edit blog articles", ["blog.view"], { roles: ["admin", "general"] }),
+  priv("blog.publish", "blog", "Publish, unpublish and archive blog articles", ["blog.view"], { roles: ["admin", "general"], important: true, notify: "digest" }),
+  priv("blog.delete", "blog", "Delete blog articles", ["blog.view"], {
+    adminOnly: true, roles: ["admin"], important: true, notify: "instant", sensitive: true,
+  }),
   sec("abuse.view", "abuse", "View abuse reports", { roles: ["admin", "general"] }),
   // Blocking and flagging are decisions about a person, a device or an address: administrators only, never grantable.
   priv("abuse.resolve", "abuse", "Resolve abuse report", ["abuse.view"], {

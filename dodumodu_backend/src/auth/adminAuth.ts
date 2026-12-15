@@ -31,6 +31,10 @@ export const PERMISSIONS = {
   ordersPaymentOverride: "orders:payment-override",
   ordersDelete: "orders:delete",
   settingsWrite: "settings:write",
+  blogRead: "blog:read",
+  blogWrite: "blog:write",
+  /** Publish, unpublish, archive, delete: what changes the live site (and starts a rebuild). */
+  blogPublish: "blog:publish",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

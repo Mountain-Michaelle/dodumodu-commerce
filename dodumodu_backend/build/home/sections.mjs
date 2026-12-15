@@ -41,6 +41,9 @@ export function renderHeader(model) {
   if (model.items.length) links.push(['#products', 'Products'])
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  // "Blog" opens the homepage's own selection when there is one, otherwise the archive.
+  if (model.blog) links.push(['#blog', 'Blog'])
+  else if (model.hasBlog) links.push(['/blog/', 'Blog'])
   const nav = links.length
     ? `<nav class="nav" id="home-navigation" aria-label="Main"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav>`
     : ''
@@ -72,7 +75,9 @@ export function renderHero(model, ctx) {
 }
 
 // ---- product grid ----------------------------------------------------------------------------------------------------------
-function card(item, ctx) {
+/** One product card: the homepage grid and the product suggestions at the end of a blog post both use it, with the same shared CSS.
+ *  The blog passes { cart: false }: its pages carry no script, so an add-to-cart button there would do nothing. */
+export function renderProductCard(item, ctx, { cart = true } = {}) {
   const img = productImg(item.image, 'card', ctx)
   const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(item.name.charAt(0).toUpperCase())}</span>`
   const badge = item.price.maxBps > 0 ? `<span class="card-badge">Save up to ${escapeHtml(formatBps(item.price.maxBps))}%</span>` : ''
@@ -84,7 +89,7 @@ function card(item, ctx) {
     ? `<span class="card-was"><span class="visually-hidden">was </span>${escapeHtml(formatNaira(item.price.deal.subtotal))}</span>` : ''
   // The add button is a SIBLING of the link (a button inside a link is invalid and unreliable): the <li> positions it over the card's
   // bottom-right corner, opposite the name and price. It carries only the public slug and package id; nothing about money.
-  const add = `<button class="card-add" type="button" data-cart-add="${escapeHtmlAttr(item.slug)}" data-cart-pkg="${escapeHtmlAttr(item.price.pkg || '')}" data-cart-name="${escapeHtmlAttr(item.name)}" aria-label="Add ${escapeHtmlAttr(item.name)} to cart"><svg viewBox="0 0 292 416" aria-hidden="true" focusable="false"><use href="#home-icon-dcart-add"/></svg></button>`
+  const add = !cart ? '' : `<button class="card-add" type="button" data-cart-add="${escapeHtmlAttr(item.slug)}" data-cart-pkg="${escapeHtmlAttr(item.price.pkg || '')}" data-cart-name="${escapeHtmlAttr(item.name)}" aria-label="Add ${escapeHtmlAttr(item.name)} to cart"><svg viewBox="0 0 292 416" aria-hidden="true" focusable="false"><use href="#home-icon-dcart-add"/></svg></button>`
   return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>${add}`
 }
 
@@ -93,7 +98,7 @@ const NOT_FOUND = '<div class="nf" data-home-empty hidden><svg class="nf-ic" vie
 
 export function renderProducts(model, ctx) {
   if (!model.items.length) return ''
-  return `<section class="sec" id="products" aria-label="Product collection"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${card(i, ctx)}</li>`).join('')}</ul>${NOT_FOUND}</div></section>`
+  return `<section class="sec" id="products" aria-label="Product collection"><div class="wrap"><div class="sec-head"><p class="eyebrow">The collection</p><p>Open a product to see its packages and place your order.</p></div><p class="search-status sec-head" data-home-search-status role="status" aria-live="polite" aria-atomic="true"></p><ul class="grid" role="list" data-home-products>${model.items.map((i) => `<li data-home-product>${renderProductCard(i, ctx)}</li>`).join('')}</ul>${NOT_FOUND}</div></section>`
 }
 
 // ---- offer (a package that really carries a discount) ----------------------------------------------------------------------
@@ -113,12 +118,24 @@ export function renderReviews(model) {
   return `<section class="reviews" id="reviews" aria-labelledby="reviews-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">Reviews</p><h2 id="reviews-h">Honest reviews from customers</h2></div></div><div class="wrap rv-wrap"><button class="rv-btn rv-prev" type="button" data-reviews-prev hidden aria-label="Previous reviews">${chevron('icon-chevron-left')}</button><ul class="rv-track" role="list" tabindex="0" data-reviews-track aria-label="Customer reviews">${cards}</ul><button class="rv-btn rv-next" type="button" data-reviews-next hidden aria-label="Next reviews">${chevron('icon-chevron-right')}</button></div></section>`
 }
 
+// ---- blog (the owner's hand-picked articles; the full list is /blog/) ----------------------------------------------------------
+export function renderBlog(model, ctx) {
+  if (!model.blog) return ''
+  const cards = model.blog.featured.map((p) => {
+    const img = p.cover ? productImg(p.cover, 'card', ctx, { alt: p.coverAlt }) : ''
+    const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(p.title.charAt(0).toUpperCase())}</span>`
+    return `<li><a class="card" href="${escapeUrl(p.href)}"><span class="card-media">${media}</span><span class="card-body"><span class="card-rate">${escapeHtml(p.category)} &middot; ${p.minutes} min read</span><h3 class="card-name">${escapeHtml(p.title)}</h3><span class="blog-ex">${escapeHtml(p.excerpt)}</span></span></a></li>`
+  }).join('')
+  return `<section class="sec" id="blog" aria-labelledby="blog-h"><div class="wrap"><div class="sec-head"><p class="eyebrow">From the journal</p><h2 id="blog-h">Skincare advice you can use</h2></div><ul class="grid" role="list">${cards}</ul><p class="blog-all"><a class="btn btn-ghost" href="/blog/">Read all articles</a></p></div></section>`
+}
+
 // ---- footer --------------------------------------------------------------------------------------------------------------------
 export function renderFooter(model) {
   const links = [['/', 'Home']]
   if (model.items.length) links.push(['#products', 'Products'])
   if (model.offer) links.push(['#offers', 'Offers'])
   if (model.reviews.length) links.push(['#reviews', 'Reviews'])
+  if (model.hasBlog) links.push(['/blog/', 'Blog'])
   const f = model.footer
   const notes = `<p>${escapeHtml(f?.copyright || '\u00a9 DODUMODU')}</p>`
   return `<footer class="ft"><div class="wrap"><div class="ft-in"><a class="ft-brand" href="/" aria-label="DODUMODU home">${LOGO('dm', 128, 30)}</a><nav aria-label="Footer"><ul>${links.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join('')}</ul></nav></div>${notes}</div></footer>`

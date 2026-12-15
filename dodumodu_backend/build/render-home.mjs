@@ -2,7 +2,7 @@
 // string plus its ETag and CSP, computed at build time, so serving it is a lookup. No request, no database, no checkout (the cart is the visitor's own browser storage).
 import { createHash } from 'node:crypto'
 import { buildHomeModel } from './home/model.mjs'
-import { renderHeader, renderHero, renderProducts, renderOffer, renderReviews, renderFooter, imageSources } from './home/sections.mjs'
+import { renderHeader, renderHero, renderProducts, renderOffer, renderReviews, renderBlog, renderFooter, imageSources } from './home/sections.mjs'
 import { absoluteUrl, escapeHtmlAttr, escapeJsonString, escapeUrl } from './render-core.mjs'
 
 const sha256b64 = (s) => createHash('sha256').update(s).digest('base64')
@@ -79,15 +79,15 @@ function assertStructure(html) {
  * @param opts   { css, sprite, deliveryBase, imageMode, siteUrl, flagshipSlug }
  */
 export function renderHome(frame, rows, opts) {
-  const { css, sprite, deliveryBase = '/media', imageMode = 'transform', siteUrl = '', flagshipSlug = 'glow-serum' } = opts
+  const { css, sprite, deliveryBase = '/media', imageMode = 'transform', siteUrl = '', flagshipSlug = 'glow-serum', hasBlog = false, blog = null } = opts
   const ctx = { deliveryBase, imageMode }
-  const model = buildHomeModel(rows, { flagshipSlug })
+  const model = buildHomeModel(rows, { flagshipSlug, hasBlog, blog })
 
   const tokens = {
     '{{HOME_HEAD}}': headExtras(model, ctx, siteUrl),
     '{{SPRITE}}': sprite,
     '{{HOME_HEADER}}': renderHeader(model),
-    '{{HOME_MAIN}}': [renderHero(model, ctx), renderProducts(model, ctx), renderOffer(model, ctx), renderReviews(model)].join(''),
+    '{{HOME_MAIN}}': [renderHero(model, ctx), renderProducts(model, ctx), renderOffer(model, ctx), renderReviews(model), renderBlog(model, ctx)].join(''),
     '{{HOME_FOOTER}}': renderFooter(model),
   }
   // Function replacers throughout: a "$&" in a product name or in the CSS must stay literal text.

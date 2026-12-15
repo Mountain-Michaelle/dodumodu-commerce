@@ -12,7 +12,7 @@
 // handler is tested to give identical bytes.
 import { injectTurnstile, stripTurnstile } from "./turnstileInjection";
 import { injectOrderApi, resolveOrderApi, type OrderApi } from "../config/orderApi";
-import { robotsTxt, sitemapXml } from "../staticAssets";
+import { robotsTxt, sitemapFiles, type SitemapExtra } from "../staticAssets";
 import { htmlCsp } from "../middleware/securityHeaders";
 import { inlineAppScript } from "./inlineScriptPage";
 import { trimPage, type TrimMode } from "./htmlTrim";
@@ -81,6 +81,7 @@ export type AssetInput = {
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
   mediaPrefix?: string;               // set when uploaded images are shipped as assets under /media/<prefix>/
+  blog?: { files: Record<string, string>; entries: SitemapExtra[]; redirects?: Array<{ from: string; to: string }> }; // the blog: its static pages (blog/**/index.html, blog/rss.xml) and the sitemap lines. Absent = no blog
 };
 
 const HTML_CACHE = "public, max-age=60, stale-while-revalidate=3600"; // what the Worker's page handler sent
@@ -150,6 +151,12 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     files["index.html"] = input.home.html;
     files[input.home.jsPath.replace(/^\//, "")] = input.home.js;
   } else if (flagship) files["index.html"] = files[`${flagship.slug}/index.html`];
+  // The blog is plain files too. A product page and a blog page can never want the same path (a product slug "blog" is refused when
+  // the product is created), and if they somehow do, the build stops here instead of one silently overwriting the other.
+  for (const [file, body] of Object.entries(input.blog?.files ?? {})) {
+    if (files[file] !== undefined) throw new Error(`the blog wants ${file}, but another page already has it (a product with the slug "blog"?)`);
+    files[file] = body;
+  }
   files["thank-you.html"] = input.thankYouHtml;
   files[jsFile] = input.js;
   if (input.cart) {
@@ -161,7 +168,14 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   for (const [path, body] of Object.entries(input.fxFiles ?? {})) files[path.replace(/^\//, "")] = body;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
-    files["sitemap.xml"] = sitemapXml(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])));
+    Object.assign(files, sitemapFiles(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])), input.blog?.entries));
+  }
+
+  // Permanent redirects (Cloudflare static assets read _redirects): an article whose address changed keeps answering at the old one, and
+  // the numbered-page address that does not exist ("/blog/page/1/") goes to the archive. Capped at the platform's limit; newest wins.
+  if (input.blog && Object.keys(input.blog.files).length) {
+    const lines = [`/blog/page/1/ /blog/ 301`, ...(input.blog.redirects ?? []).map((r) => `/blog/${r.from}/ /blog/${r.to}/ 301`)];
+    files["_redirects"] = lines.slice(0, 2000).join("\n") + "\n";
   }
 
   input.onTrimReport?.(trimReport);
@@ -190,9 +204,24 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     blocks.splice(2, 0, rule("/", { "Content-Security-Policy": input.home.csp, "Cache-Control": HTML_CACHE }));
     blocks.push(rule(input.home.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": /\.[a-f0-9]{8}\.min\.js$/.test(input.home.jsPath) ? IMMUTABLE : NO_STORE_DRIFT }));
   } else if (flagship) blocks.splice(2, 0, rule("/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+  if (input.blog && Object.keys(input.blog.files).length) {
+    // "/blog/" itself is covered by the "/:slug/" rule above (its page carries its own <meta> policy, like a product page). These are
+    // written so that NO two rules can match one path: a post is exactly two segments, a category or a numbered page exactly three.
+    // (A post may therefore never be called "fast", "avif" or "lean": those would also match the A/B rules above. The post validator refuses.)
+    blocks.push(rule("/blog/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+    blocks.push(rule("/blog/category/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+    blocks.push(rule("/blog/page/:slug/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE }));
+    blocks.push(rule("/blog/rss.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    blocks.push(rule("/blog/search.json", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    // The archive's search script: hashed, so immutable. Only the index pages load it.
+    for (const file of Object.keys(input.blog.files)) {
+      if (/^blogsearch\.[a-f0-9]{8}\.min\.js$/.test(file)) blocks.push(rule(`/${file}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE }));
+    }
+  }
   if (input.siteUrl) {
     blocks.push(rule("/robots.txt", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
     blocks.push(rule("/sitemap.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
+    if (files["sitemap-1.xml"] !== undefined) blocks.push(rule("/sitemap-:n.xml", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
   }
   if (input.mediaPrefix) {
     const prefix = input.mediaPrefix.replace(/^\/+|\/+$/g, "");

@@ -7,7 +7,7 @@ import {
 import { createHash } from "node:crypto";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADMIN_STYLES, CART_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
+import { ADMIN_STYLES, BLOG_STYLES, CART_STYLES, HOME_STYLES, SITE_STYLES } from "./styles.manifest.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(__dirname, "..");
@@ -410,6 +410,23 @@ function emitHome(srcPath, homeCss, homeJs) {
   return { rel, before, after: Buffer.byteLength(final) };
 }
 
+/**
+ * The blog frame (blog/index.html) -> dist/blog/frame.html, with its own hashed sheet and NO script: blog pages ship none.
+ * Like the homepage frame it never carries the checkout runtime config, and its {{BLOG_*}} tokens are filled in later by the
+ * backend build, one page per post, category and index page. Named "frame" so nothing serves it as a page.
+ */
+function emitBlog(srcPath, blogCss) {
+  let html = readFileSync(srcPath, "utf8");
+  html = html.replaceAll("__BLOG_CSS__", blogCss.filename).replaceAll("https://yoursite.com", config.siteUrl);
+  const before = Buffer.byteLength(html);
+  const final = slimMarkup(html);
+  const rel = join("blog", "frame.html");
+  const outPath = join(distDir, rel);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, final);
+  return { rel, before, after: Buffer.byteLength(final) };
+}
+
 /** Copies a file into dist, applying the same placeholder replacements as HTML. */
 function copyStaticFile(name, replacements = {}) {
   const src = join(siteRoot, name);
@@ -458,6 +475,9 @@ async function main() {
   // Cart + thank-you pages: their own sheet and script. The script reuses the bot check module, so it carries the same hashed chunk name.
   const cartCss = await bundleCss(CART_STYLES, "cart");
   const cartJs = await bundleJs("cartPage.js", "cart", { squeeze: true, define: { __CHECK_JS__: JSON.stringify(`/${checkJs}`) } });
+  const blogCss = await bundleCss(BLOG_STYLES, "blog");
+  // The archive's search box (index pages only; article pages ship no script at all).
+  const blogSearchJs = await bundleJs("blogSearch.js", "blogsearch", { squeeze: true });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
@@ -507,6 +527,8 @@ async function main() {
 
   const homePath = join(siteRoot, "home", "index.html");
   const homePage = existsSync(homePath) ? emitHome(homePath, homeCss, homeJs) : null;
+  const blogPath = join(siteRoot, "blog", "index.html");
+  const blogPage = existsSync(blogPath) ? emitBlog(blogPath, blogCss) : null;
 
   const cartFramePath = join(siteRoot, "cart", "index.html");
   const cartFrame = existsSync(cartFramePath) ? emitCartFrame(cartFramePath, cartCss, cartJs) : null;
@@ -525,6 +547,9 @@ async function main() {
   console.log(`  ${siteJs}`);
   console.log(`  ${homeCss.filename}`);
   console.log(`  ${homeJs}`);
+  console.log(`  ${blogCss.filename}`);
+  console.log(`  ${blogSearchJs}`);
+  if (blogPage) console.log(`  ${blogPage.rel}: ${blogPage.before} -> ${blogPage.after} bytes (own sheet, no script)`);
   if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
   console.log(`  ${cartCss.filename}`);
   console.log(`  ${cartJs}`);

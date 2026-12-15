@@ -679,3 +679,61 @@ export const visitorYearSnapshots = pgTable("visitor_year_snapshots", {
   definitionVersion: integer("definition_version").notNull().default(1),
   takenAt: timestamp("taken_at").notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Blog CMS (migration 0053). A post has a WORKING COPY (the columns) and a frozen PUBLISHED SNAPSHOT (`published`): the storefront
+// build renders only from the snapshot, so an edit reaches readers only when Publish is pressed, exactly like a product page.
+// ---------------------------------------------------------------------------
+export const blogCategories = pgTable("blog_categories", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const blogPosts = pgTable("blog_posts", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  status: text("status").notNull().default("draft"), // draft | published | archived
+  title: text("title").notNull().default(""),
+  excerpt: text("excerpt").notNull().default(""),
+  bodyHtml: text("body_html").notNull().default(""),
+  categoryId: integer("category_id").references(() => blogCategories.id, { onDelete: "set null" }),
+  tags: jsonb("tags").notNull().default([]),
+  authorName: text("author_name").notNull().default(""),
+  authorRole: text("author_role").notNull().default(""),
+  searchIntent: text("search_intent").notNull().default(""),
+  focusQuery: text("focus_query").notNull().default(""),
+  relatedTerms: jsonb("related_terms").notNull().default([]),
+  coverR2Key: text("cover_r2_key"),
+  coverAlt: text("cover_alt").notNull().default(""),
+  coverWidth: integer("cover_width"),
+  coverHeight: integer("cover_height"),
+  coverVariants: jsonb("cover_variants").notNull().default([]),
+  videos: jsonb("videos").notNull().default([]),
+  relatedProducts: jsonb("related_products").notNull().default([]),
+  ctaProductSlug: text("cta_product_slug").notNull().default(""),
+  ctaText: text("cta_text").notNull().default(""),
+  seoTitle: text("seo_title").notNull().default(""),
+  seoDescription: text("seo_description").notNull().default(""),
+  canonicalUrl: text("canonical_url").notNull().default(""),
+  indexable: boolean("indexable").notNull().default(true),
+  featured: boolean("featured").notNull().default(false),
+  featuredOrder: integer("featured_order").notNull().default(0),
+  published: jsonb("published"),
+  publishedHash: text("published_hash"),
+  publishedAt: timestamp("published_at"),
+  contentUpdatedAt: timestamp("content_updated_at"),
+  firstPublishedAt: timestamp("first_published_at"),
+  createdBy: text("created_by").notNull().default(""),
+  updatedBy: text("updated_by").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const blogSlugRedirects = pgTable("blog_slug_redirects", {
+  oldSlug: text("old_slug").primaryKey(),
+  postId: integer("post_id").notNull().references(() => blogPosts.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

@@ -15,6 +15,7 @@ import { discountsView, paymentView } from "./admin/views/settings.js";
 import { shadowView } from "./admin/views/shadow.js";
 import { blocksView } from "./admin/views/blocks.js";
 import { reportsView } from "./admin/views/reports.js";
+import { blogView } from "./admin/views/blog.js";
 import { usersView } from "./admin/views/users.js";
 import { authlogView } from "./admin/views/authlog.js";
 import { notificationsView } from "./admin/views/notifications.js";
@@ -38,6 +39,7 @@ const ROUTES = {
   products: productsView,
   media: mediaView,
   testimonials: testimonialsView,
+  blog: blogView,
   discounts: discountsView,
   payment: paymentView,
   shadow: shadowView,

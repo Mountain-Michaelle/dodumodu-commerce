@@ -24,6 +24,7 @@ const ADMIN_ONLY = new Set([
   "GET /discount-tiers", "PUT /discount-tiers", "GET /payment-rules", "PUT /payment-rules",
   // anything that publishes or deploys the storefront
   "POST /products/1/publish", "GET /products/1/status", "POST /products/1/redeploy", "GET /products/1/publishes",
+  "DELETE /blog/1", "DELETE /blog/groups/1", "POST /blog/rebuild",   // deleting an article/category and the manual rebuild
   "POST /deploy-trigger", "POST /builds/1/mark-deployed", "POST /builds/1/mark-verified", "POST /builds/1/mark-failed", "POST /builds/1/pre-deploy",
 ]);
 

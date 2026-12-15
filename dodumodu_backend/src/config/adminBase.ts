@@ -28,6 +28,7 @@ export const RESERVED_ROUTES = [
   "/sitemap.xml",
   "/media",
   "/assets",
+  "/blog",
 ] as const;
 
 // Exactly one opaque segment beginning with "/": no trailing slash, no extra

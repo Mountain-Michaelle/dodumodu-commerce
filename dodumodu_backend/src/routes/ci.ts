@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { publishesRepo } from "../data/publishesRepo";
+import { blogRepo } from "../data/blogRepo";
 import { siteBuildsRepo, IN_FLIGHT, type IntendedPublication } from "../data/siteBuildsRepo";
 import { isUsableSecret, secureEqual } from "../shared/secureEqual";
 import { readBuildId, readPublishVersion } from "../services/storefrontStatus";
@@ -54,6 +55,20 @@ ciRoute.get("/snapshots", async (c) => {
         ...(summary ? {} : { name: p.product?.name, description: p.product?.description, price: p.product?.price, payload: r.payload }),
       };
     }),
+  });
+});
+
+// The LIVE blog: every published article's frozen snapshot, and the old-address redirects. Read once per build; the public site never
+// asks for it again. `?summary=1` leaves the bodies out (the verifier only needs to know what should be live).
+ciRoute.get("/blog", async (c) => {
+  const db = createDb(c.env.DATABASE_URL);
+  const [live, redirects] = await Promise.all([blogRepo.listLive(db), blogRepo.liveRedirects(db)]);
+  const summary = c.req.query("summary") === "1";
+  return c.json({
+    posts: live.map((r) => (summary
+      ? { slug: r.slug, hash: r.hash, indexable: (r.snapshot as { indexable?: boolean } | null)?.indexable !== false }
+      : r.snapshot)),
+    redirects,
   });
 });
 

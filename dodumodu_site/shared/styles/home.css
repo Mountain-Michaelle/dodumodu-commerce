@@ -1,140 +1,15 @@
-/* DODUMODU homepage (/). Its own sheet: it is bundled from HOME_STYLES (tokens.css + this file) and inlined into the page by the
-   backend build. It is NEVER part of SITE_STYLES, so nothing here reaches a product page and no product, checkout or carousel
-   rule reaches this one.
+/* DODUMODU homepage (/). Its own rules only: the shared chrome is chrome.css and the product card is product-card.css. Bundled from HOME_STYLES
+   (tokens + chrome + product-card + this file) and inlined into the page by the backend build. NEVER part of SITE_STYLES. */
 
-   Older-device floor, same as the product pages: flexbox (no CSS grid or flex gap), no aspect-ratio, :has(), min()/clamp()
-   or inset, and :focus with a :focus-visible refinement. Display type is a system serif: no web font, so the CSP loads nothing
-   from anywhere. No style="" attribute is ever written into the page (the build refuses one). */
-
-:root {
-  --h-ink: #2b2320;
-  --h-deep: #1f1815;
-  --h-tint: #fbe9dd;
-  --h-tint-2: #f6dcc9;
-  --h-soft: #fbf1ea;
-  --h-serif: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
-}
-
-*, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 132px; }
-html.jump { scroll-behavior: auto; }
-body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: 16px/1.55 var(--font-body);
-  -webkit-font-smoothing: antialiased;
-}
-img { display: block; max-width: 100%; height: auto; }
-a { color: inherit; }
-ul { margin: 0; padding: 0; list-style: none; }
-h1, h2, h3, p, figure, blockquote { margin: 0; }
-
-/* The logo's definitions block: zero-size, never laid out. */
-.dm-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
-.dm { display: block; height: auto; color: var(--dm-ink, #1f2a44); pointer-events: none; }
-.visually-hidden {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
-  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-}
-
-/* Keyboard focus: visible on every interactive element, including the review strip (a scroller that takes focus so the arrow keys
-   can scroll it). */
-a:focus, button:focus, .rv-track:focus { outline: 3px solid var(--h-ink); outline-offset: 3px; }
-a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:not(:focus-visible) { outline: none; }
-
-.skip {
-  position: absolute; left: 8px; top: -64px; z-index: 50; padding: 12px 16px; border-radius: 8px;
-  background: var(--h-ink); color: #fff; font-weight: 600; text-decoration: none;
-}
-.skip:focus { top: 8px; }
-
-.wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
-
-/* ---------- Buttons ---------- */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 24px;
-  border: 2px solid transparent; border-radius: 999px; background: none; cursor: pointer;
-  font: 600 1rem/1.2 var(--font-body); text-decoration: none; text-align: center;
-  transition: background-color .2s, border-color .2s, transform .2s;
-}
-.btn-primary { background: var(--color-accent); color: var(--h-ink); }
-.btn-primary:hover { background: #ee9710; }
-.btn-ghost { border-color: var(--h-ink); color: var(--h-ink); }
-.btn-ghost:hover { background: var(--h-ink); color: #fff; }
-.btn-light { background: #fff; color: var(--h-ink); }
-.btn-light:hover { background: var(--h-tint); }
-.btn-sm { min-height: 44px; padding: 0 18px; font-size: .9rem; }
-
-/* ---------- Header ---------- */
-/* Like the product page's bar: an ordinary header at the top of the page, and when the visitor reaches the products it pins to the
-   top (position: fixed, the one thing every browser supports; sticky would also be stopped by an overflow-hidden ancestor) and slides in.
-   The slot keeps the header's height while it is pinned (the script sets it), so pinning and unpinning never move the page. Only
-   transform and opacity are animated: nothing is re-laid out, nothing shifts. */
-.hd-slot { position: relative; z-index: 30; }
-.hd { position: relative; background: var(--color-bg); }
-.hd[data-pinned] { position: fixed; top: 0; right: 0; left: 0; box-shadow: 0 4px 14px #0001; animation: hd-in .26s cubic-bezier(.2, .8, .2, 1) both; }
-.hd[data-pinned][data-instant] { animation: none; } /* the plain header was already on screen: swapping to the pinned one is invisible */
-.hd[data-pinned][data-leave] { animation: hd-out .2s ease both; pointer-events: none; }
-@keyframes hd-in { from { transform: translateY(-100%); opacity: .4; } to { transform: none; opacity: 1; } }
-@keyframes hd-out { from { transform: none; opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
-.hd-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
-.hd-in {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 10px;
-}
-.hd-menu {
-  display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: flex-start; width: 44px; height: 44px;
-  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--h-ink); cursor: pointer;
-}
-.hd-menu[hidden] { display: none; }
-.hd-menu svg { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.logo { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; height: 50px; padding: 0; line-height: 0; }
-.logo .dm { width: 132px; }
-.hd-cta { order: 2; flex: 0 0 auto; margin: 0; }
-.hd-search {
-  order: 3; display: flex; flex: 1 0 100%; align-items: center; min-width: 0; min-height: 48px; margin-top: 4px; padding: 4px 5px 4px 16px;
-  border: 1px solid transparent; border-radius: 999px; background: #f2f1f4; color: var(--color-text-muted);
-  -webkit-tap-highlight-color: transparent;
-}
-.hd-search-input {
-  flex: 1 1 auto; width: 0; min-width: 0; min-height: 38px; padding: 0; border: 0; outline: 0;
-  background: transparent; color: var(--h-ink); font: inherit; font-size: .88rem;
-}
-.hd-search-input::placeholder { color: var(--color-text-muted); opacity: 1; }
-.hd-search-scope { flex: 0 0 auto; margin: 0 10px; color: var(--h-ink); font-size: .82rem; font-weight: 600; }
-.hd-search-submit {
-  display: inline-flex; flex: 0 0 40px; align-items: center; justify-content: center; width: 40px; height: 40px;
-  padding: 0; border: 0; border-radius: 50%; background: var(--color-accent); color: var(--h-ink); cursor: pointer;
-}
-.hd-search-submit:hover { background: #ee9710; }
-.hd-search-submit:focus-visible { outline: 3px solid var(--h-ink); outline-offset: 3px; }
-.hd-search-submit svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.nav { order: 4; display: block; width: 100%; }
-.hd[data-menu-ready="true"] .nav { display: none; }
-.hd[data-menu-ready="true"][data-menu-open="true"] .nav { display: block; }
-.nav ul { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 0 2px; }
-.nav li { flex: 0 0 auto; margin-right: 4px; }
-.nav a {
-  display: block; padding: 10px 16px; border-radius: 999px; font-size: .9rem; font-weight: 600;
-  color: var(--color-text-muted); text-decoration: none;
-}
-.nav a:hover { background: var(--h-tint); color: var(--h-ink); }
-/* On a phone the open menu is a panel laid OVER the page, so opening it never pushes the content (or the sticky header) around. */
-@media (max-width: 767px) {
-  .hd[data-menu-ready="true"][data-menu-open="true"] .nav {
-    position: absolute; top: 100%; right: 0; left: 0; width: auto; padding: 4px 16px 12px;
-    background: var(--color-bg); box-shadow: 0 12px 20px #0001;
-  }
-}
 /* Its line is always reserved, so a result count appearing or going never moves the products below it. */
 .search-status { min-height: 1.5em; margin: 0 auto 6px; color: var(--color-text-muted); font-size: .9rem; }
-.sec.searching { min-height: 80vh; } /* room to keep the results where they were scrolled to, however few there are */
+.sec.searching { min-height: 80vh; }
+/* room to keep the results where they were scrolled to, however few there are */
 .nf { max-width: 26em; margin: 8px auto 0; padding: 32px 16px 40px; text-align: center; }
 .nf[hidden] { display: none; }
 .nf-ic { width: 44px; height: 44px; margin: 0 auto 12px; fill: none; stroke: var(--color-text-muted); stroke-width: 1.6; stroke-linecap: round; }
 .nf-t { margin: 0; font: 400 1.375rem/1.2 var(--h-serif); }
 .nf-p { margin: 10px 0 20px; color: var(--color-text-muted); overflow-wrap: anywhere; }
-
 /* ---------- Hero ---------- */
 /* Shown or hidden as a whole (no height animation: an animated height moves everything below it for 300 ms). The script keeps the
    visitor's place by correcting the scroll in the same frame, so the switch is invisible. */
@@ -144,10 +19,6 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
   display: flex; flex-direction: column; overflow: hidden; padding: 28px 20px;
   background: var(--h-tint); background: linear-gradient(135deg, var(--h-tint) 0%, var(--h-tint-2) 100%);
   border-radius: 24px;
-}
-.eyebrow {
-  margin-bottom: 12px; font-size: .78rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
-  color: var(--color-primary-text);
 }
 .hero h1 { font: 400 2.375rem/1.08 var(--h-serif); letter-spacing: -.01em; color: var(--h-ink); }
 .hero-copy p { margin-top: 16px; max-width: 34em; color: #4a3f39; font-size: 1.0625rem; }
@@ -164,41 +35,17 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
   box-shadow: 0 6px 18px rgba(43, 35, 32, .14);
 }
 .chip strong { font-weight: 700; }
-
 /* ---------- Sections ---------- */
 .sec { padding: 40px 0; }
 .sec-head { max-width: 40em; margin: 0 auto 14px; text-align: center; }
 .sec-head h2, .promo h2 { font: 400 1.875rem/1.15 var(--h-serif); letter-spacing: -.005em; }
 .sec-head p { margin-top: 10px; color: var(--color-text-muted); }
-
 /* ---------- Product grid ---------- */
-.grid { display: flex; flex-wrap: wrap; justify-content: center; margin: 0 -8px; } /* a partial last row is centred, not stranded at the left */
+.grid { display: flex; flex-wrap: wrap; justify-content: center; margin: 0 -8px; }
+/* a partial last row is centred, not stranded at the left */
 .grid > li { width: 50%; padding: 8px; }
 .sec.searching .grid > li { animation: li-in .2s ease; }
-@keyframes li-in { from { opacity: 0; } to { opacity: 1; } } /* opacity only: a result appearing never changes any size; not on first load */
-.card {
-  position: relative; display: block; height: 100%; overflow: hidden; color: inherit; text-decoration: none;
-  background: var(--color-surface); border-radius: 16px; box-shadow: var(--shadow-card);
-  transition: transform .2s, box-shadow .2s;
-}
-.card:hover { transform: translateY(-3px); box-shadow: 0 10px 28px rgba(43, 35, 32, .14); }
-.card-media { position: relative; display: block; padding-top: 100%; background: #f6ece5; }
-.card-media img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
-.card-ph {
-  position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-  font: 400 3rem/1 var(--h-serif); color: #c9a995;
-}
-.card-badge {
-  position: absolute; top: 10px; left: 10px; z-index: 1; padding: 4px 10px; border-radius: 999px;
-  background: var(--h-ink); color: #fff; font-size: .75rem; font-weight: 700;
-}
-.card-body { display: block; padding: 14px 14px 18px; }
-.card-rate { display: block; margin-bottom: 4px; font-size: .8rem; color: var(--color-text-muted); }
-.star { color: var(--color-accent); }
-.card-name { font-size: 1rem; font-weight: 700; line-height: 1.3; }
-.card-price { display: block; margin-top: 6px; font-size: 1rem; font-weight: 700; color: var(--color-primary-text); }
-.card-was { margin-left: 6px; font-weight: 400; color: var(--color-text-muted); text-decoration: line-through; }
-
+@keyframes li-in { from { opacity: 0; } to { opacity: 1; } }
 /* ---------- Offer ---------- */
 .promo { padding: 40px 0; background: var(--h-deep); color: #fff; }
 .promo-in { display: flex; flex-direction: column; }
@@ -207,7 +54,6 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 .promo .eyebrow { color: var(--color-accent); }
 .promo-copy p { margin-top: 14px; color: #e9dfd9; }
 .promo-copy .btn { margin-top: 22px; }
-
 /* ---------- Reviews ---------- */
 .reviews { padding: 44px 0 36px; background: var(--h-soft); }
 .rv-wrap { position: relative; }
@@ -216,7 +62,8 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
   -webkit-scroll-snap-type: x mandatory; scroll-snap-type: x mandatory; padding: 6px 16px 22px;
   scroll-padding: 0 16px; /* snap leaves the side padding visible, so the strip rests at 0, not at the padding's width */
 }
-.rv-track:focus { outline-offset: -3px; } /* inside the strip: it runs to the screen edge, so an outer outline would be clipped */
+.rv-track:focus { outline-offset: -3px; }
+/* inside the strip: it runs to the screen edge, so an outer outline would be clipped */
 .rv {
   flex: 0 0 84%; max-width: 360px; margin-right: 14px; padding: 22px 20px; background: var(--color-surface);
   border-radius: 16px; box-shadow: var(--shadow-card); scroll-snap-align: start;
@@ -233,44 +80,25 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
 }
 .rv-name { display: block; font-weight: 700; line-height: 1.25; }
 .rv-about { font-size: .85rem; color: var(--color-text-muted); }
-.rv-about a { display: inline-block; padding: 12px 6px; margin: -12px -6px; color: var(--color-primary-text); } /* a 40px tap area; the padding is cancelled by the margin, so nothing moves */
+.rv-about a { display: inline-block; padding: 12px 6px; margin: -12px -6px; color: var(--color-primary-text); }
+/* a 40px tap area; the padding is cancelled by the margin, so nothing moves */
 .rv-btn { display: none; }
+/* ---------- Cart: add button, header link, confirmation ---------- */
+.grid > li { position: relative; }
 
-/* ---------- Footer ---------- */
-.ft { padding: 36px 0 44px; border-top: 1px solid var(--color-border); }
-.ft-brand { display: inline-block; padding: 8px 0; line-height: 0; }
-.ft-brand .dm { width: 128px; opacity: .92; }
-.ft ul { display: flex; flex-wrap: wrap; margin: 20px -8px 0; }
-.ft li a { display: block; padding: 8px; font-weight: 600; color: var(--color-text-muted); text-decoration: none; }
-.ft li a:hover { color: var(--h-ink); text-decoration: underline; }
-.ft p { margin-top: 16px; max-width: 46em; font-size: .875rem; color: var(--color-text-muted); }
-
-/* ---------- Tablet ---------- */
 @media (min-width: 640px) {
+  /* ---------- Tablet ---------- */
   .grid > li { width: 33.3333%; }
   .rv { flex-basis: 46%; }
 }
-/* Exactly four products on a tablet: two by two, not three and one. (A quantity query: the first item that is also the fourth from
-   the end, and its siblings. It works on any browser that has :nth-last-child, so no :has().) */
+
 @media (min-width: 640px) and (max-width: 1023px) {
+  /* Exactly four products on a tablet: two by two, not three and one. (A quantity query: the first item that is also the fourth from
+     the end, and its siblings. It works on any browser that has :nth-last-child, so no :has().) */
   .grid > li:first-child:nth-last-child(4), .grid > li:first-child:nth-last-child(4) ~ li { width: 50%; }
 }
 
-/* ---------- Desktop ---------- */
 @media (min-width: 768px) {
-  .wrap { padding: 0 32px; }
-  html { scroll-padding-top: 88px; }
-  .hd-in { flex-wrap: nowrap; min-height: 76px; padding-top: 0; padding-bottom: 0; }
-  .hd-menu { display: none; }
-  .logo { flex: 0 0 auto; }
-  .logo .dm { width: 150px; }
-  .hd-search { order: 1; flex: 1 1 280px; max-width: 390px; min-width: 180px; margin: 0 0 0 22px; }
-  .hd-search-scope { margin-left: auto; }
-  .hd[data-menu-ready="true"] .nav, .nav { order: 2; display: block; flex: 1 1 auto; width: auto; margin-left: 12px; }
-  .nav ul { justify-content: flex-end; padding: 0; overflow: visible; }
-  .nav li { margin-right: 0; margin-left: 2px; }
-  .nav a { padding: 10px 12px; white-space: nowrap; }
-  .hd-cta { order: 3; flex: 0 0 auto; margin-left: 8px; }
   .hero { padding: 12px 0 40px; }
   .hero-in { flex-direction: row; align-items: center; padding: 48px; }
   .hero-copy { flex: 1 1 52%; padding-right: 32px; }
@@ -294,8 +122,6 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
   .rv-btn[disabled] { opacity: .35; cursor: default; }
   .rv-prev { left: 4px; }
   .rv-next { right: 4px; }
-  .ft-in { display: flex; align-items: flex-start; justify-content: space-between; }
-  .ft ul { margin-top: 0; }
 }
 
 @media (min-width: 1024px) {
@@ -304,47 +130,10 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible), .rv-track:focus:n
   .hero h1 { font-size: 3.75rem; }
 }
 
-/* Motion is decoration: with a reduced-motion preference nothing moves. */
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; animation: none !important; }
-  html { scroll-behavior: auto; }
   .rv-track { scroll-behavior: auto; }
-  .card:hover { transform: none; }
 }
 
-/* ---------- Cart: add button, header link, confirmation ---------- */
-.grid > li { position: relative; }
-.card-price { padding-right: 52px; }
-.card-add {
-  position: absolute; right: 14px; bottom: 14px; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
-  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--color-accent); color: var(--h-ink);
-  box-shadow: 0 3px 10px rgba(43, 35, 32, .22); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .15s, background .15s;
-}
-.card-add:hover { background: #ee9710; }
-.card-add:active { transform: scale(.92); }
-.card-add:focus-visible { outline: 3px solid var(--h-ink); outline-offset: 3px; }
-.card-add svg { display: block; width: 22px; height: 31px; fill: currentColor; }
-.card-add[data-added] { background: var(--h-ink); color: var(--color-accent); }
-.hd-cart {
-  position: relative; order: 2; display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; height: 44px;
-  margin-left: 4px; border-radius: 50%; color: var(--h-ink); text-decoration: none; -webkit-tap-highlight-color: transparent;
-}
-.hd-cart:hover { background: var(--h-tint); }
-.hd-cart:focus-visible { outline: 3px solid var(--h-ink); outline-offset: 2px; }
-.hd-cart svg { display: block; width: 19px; height: 30px; fill: currentColor; color: #4b4540; }
-.hd-cart-n {
-  position: absolute; top: 1px; right: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
-  background: var(--h-ink); color: #fff; font-size: .7rem; font-weight: 700; line-height: 19px; text-align: center;
-}
-.hd-cart-n[hidden] { display: none; }
-.hd-cart-n[data-bump] { animation: cart-bump .3s ease; }
-@keyframes cart-bump { 40% { transform: scale(1.35); } }
-.toast {
-  position: fixed; right: 16px; bottom: 16px; left: 16px; z-index: 60; display: flex; align-items: center; justify-content: space-between;
-  max-width: 420px; margin: 0 auto; padding: 12px 16px; border-radius: 14px; background: var(--h-ink); color: #fff; font-size: .92rem;
-  box-shadow: 0 10px 30px rgba(43, 35, 32, .35); opacity: 0; transform: translateY(16px); pointer-events: none; transition: opacity .2s, transform .2s;
-}
-.toast[data-show] { opacity: 1; transform: none; pointer-events: auto; }
-.toast a { margin-left: 16px; padding: 10px 0; color: var(--color-accent); font-weight: 700; white-space: nowrap; }
-@media (max-width: 420px) { .hd-cta { display: none; } }
-@media (min-width: 768px) { .hd-cart { order: 4; } }
+/* Blog section: the owner's hand-picked articles (a few lines of the summary, then "read all"). */
+.blog-ex { display: block; margin-top: 6px; font-size: .9rem; line-height: 1.45; color: var(--color-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.blog-all { margin-top: 18px; text-align: center; }

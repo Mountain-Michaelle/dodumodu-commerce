@@ -15,6 +15,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { renderProduct, productTemplate } from '../build/render-product.mjs'
 import { renderHome } from '../build/render-home.mjs'
 import { renderCartPages } from '../build/render-cart.mjs'
+import { buildBlogModel } from '../build/blog/model.mjs'
+import { renderBlog } from '../build/render-blog.mjs'
+import { buildHomeModel } from '../build/home/model.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -379,7 +382,24 @@ const homeFrame = read('home/frame.html')
 const homeCssFile = homeFrame.match(LINK)?.[1]
 const homeJsPath = homeFrame.match(SCRIPT)?.[1]
 if (!homeCssFile || !homeJsPath) throw new Error('home/frame.html must link its own stylesheet and script (run the site build first)')
-const home = renderHome(homeFrame, products.filter((p) => PRODUCTS[p.slug]), {
+// The blog is decided first: the homepage and the header link to it only when it has a live article. What is live is whatever the CMS froze at
+// Publish (GET /ci/blog), never anything half-edited. A publish build is strict (an unreachable Worker FAILS it: silently rendering "no blog"
+// would delete every article from the site); the application build is best effort, like the product pages.
+const bakedRows = products.filter((p) => PRODUCTS[p.slug])
+let blogLive = { posts: [], redirects: [] }
+if (process.env.BLOG_SNAPSHOTS_FILE) {
+  blogLive = JSON.parse(readFileSync(process.env.BLOG_SNAPSHOTS_FILE, 'utf8')) // local preview and tests: a file instead of the Worker
+} else if (workerUrl && ciSecret) {
+  try { blogLive = await ci('/blog') } catch (err) {
+    if (wantSnapshots) throw new Error(`the blog could not be fetched (${String(err?.message ?? err).slice(0, 160)}): refusing to publish a site without its articles`)
+    console.warn(`  blog: could not be fetched (${String(err?.message ?? err).slice(0, 120)}); building without it`)
+  }
+}
+const blogModel = buildBlogModel(blogLive.posts ?? [], { deliveryBase: parts.imageDeliveryBase, imageMode: parts.imageMode })
+const hasBlog = blogModel.listed.length > 0
+const home = renderHome(homeFrame, bakedRows, {
+  hasBlog,
+  blog: { featured: blogModel.featured },
   css: read(homeCssFile),
   sprite: parts.sprite,
   deliveryBase: parts.imageDeliveryBase,
@@ -520,10 +540,28 @@ const cartPages = renderCartPages(cartFrame, products.filter((p) => PRODUCTS[p.s
 })
 const cartJs = read(cartJsPath)
 
+// 3d) The blog (/blog/...): static pages with its own sheet and no script.
+let blog
+if (runtime && hasBlog) {
+  const blogFrame = read('blog/frame.html')
+  const blogCssFile = blogFrame.match(LINK)?.[1]
+  if (!blogCssFile) throw new Error('blog/frame.html must link its own stylesheet (run the site build first)')
+  const productItems = new Map(buildHomeModel(bakedRows, { flagshipSlug }).items.map((i) => [i.slug, i]))
+  const searchJs = readdirSync(IN).find((f) => /^blogsearch\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
+  const rendered = renderBlog(blogFrame, blogModel, {
+    searchJs, searchJsSource: searchJs ? read(searchJs) : '',
+    css: read(blogCssFile), sprite: parts.sprite, siteUrl, deliveryBase: parts.imageDeliveryBase, imageMode: parts.imageMode,
+    productItems, hasShop: bakedRows.length > 0,
+  })
+  blog = { files: rendered.files, entries: rendered.entries, redirects: blogLive.redirects ?? [] }
+  console.log(`  blog: ${rendered.counts.posts} post(s), ${rendered.counts.categories} categor${rendered.counts.categories === 1 ? 'y' : 'ies'}, ${rendered.counts.pages} index page(s)${blogModel.featured.length ? `, ${blogModel.featured.length} featured on the home page` : ''}`)
+}
+
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
   home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,
+  blog,
   cart: runtime ? { cartHtml: cartPages.cart.html, doneHtml: cartPages.done.html, csp: cartPages.cart.csp, js: cartJs, jsPath: cartJsPath } : undefined,
   thankYouHtml: read('thank-you.html'),
   js,

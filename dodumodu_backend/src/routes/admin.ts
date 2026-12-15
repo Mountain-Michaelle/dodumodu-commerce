@@ -45,6 +45,7 @@ import { categoryRoutes } from "./admin/categories";
 import { productRoutes } from "./admin/products";
 import { orderRoutes } from "./admin/orders";
 import { mediaRoutes } from "./admin/media";
+import { blogRoutes } from "./admin/blog";
 import { spamRoutes } from "./admin/spam";
 import { blockRoutes } from "./admin/blocks";
 import { reportRoutes } from "./admin/reports";
@@ -360,6 +361,7 @@ adminRoute.route("/categories", categoryRoutes());
 adminRoute.route("/products", productRoutes());
 adminRoute.route("/orders", orderRoutes());
 adminRoute.route("/media", mediaRoutes());
+adminRoute.route("/blog", blogRoutes());
 // Spam moderation is mounted here, behind the same Access gate and the same
 // permission checks as every other admin surface. It is a separate router because
 // it is a separate concern: nothing in it changes an order's status, payment state
