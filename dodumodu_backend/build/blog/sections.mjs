@@ -147,7 +147,7 @@ export function renderPostMain(post, model, ctx) {
 
   const items = post.products.map((slug) => ctx.productItems?.get(slug)).filter(Boolean)
   const shop = items.length
-    ? `<section class="after" aria-labelledby="shop-h"><div class="wrap"><h2 id="shop-h">Shop the ${items.length === 1 ? 'product' : 'products'} in this article</h2><ul class="pgrid" role="list">${items.map((i) => renderProductCard(i, ctx)).join('')}</ul></div></section>`
+    ? `<section class="after" aria-labelledby="shop-h"><div class="wrap"><h2 id="shop-h">Shop the ${items.length === 1 ? 'product' : 'products'} in this article</h2><ul class="pgrid" role="list">${items.map((i) => `<li>${renderProductCard(i, ctx, { cart: false })}</li>`).join('')}</ul></div></section>`
     : ''
   const more = model.related(post)
   const rel = more.length

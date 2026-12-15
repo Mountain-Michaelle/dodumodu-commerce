@@ -73,8 +73,9 @@ export function renderHero(model, ctx) {
 }
 
 // ---- product grid ----------------------------------------------------------------------------------------------------------
-/** One product card: the homepage grid and the product suggestions at the end of a blog post both use it, with the same shared CSS. */
-export function renderProductCard(item, ctx) {
+/** One product card: the homepage grid and the product suggestions at the end of a blog post both use it, with the same shared CSS.
+ *  The blog passes { cart: false }: its pages carry no script, so an add-to-cart button there would do nothing. */
+export function renderProductCard(item, ctx, { cart = true } = {}) {
   const img = productImg(item.image, 'card', ctx)
   const media = img || `<span class="card-ph" aria-hidden="true">${escapeHtml(item.name.charAt(0).toUpperCase())}</span>`
   const badge = item.price.maxBps > 0 ? `<span class="card-badge">Save up to ${escapeHtml(formatBps(item.price.maxBps))}%</span>` : ''
@@ -86,7 +87,7 @@ export function renderProductCard(item, ctx) {
     ? `<span class="card-was"><span class="visually-hidden">was </span>${escapeHtml(formatNaira(item.price.deal.subtotal))}</span>` : ''
   // The add button is a SIBLING of the link (a button inside a link is invalid and unreliable): the <li> positions it over the card's
   // bottom-right corner, opposite the name and price. It carries only the public slug and package id; nothing about money.
-  const add = `<button class="card-add" type="button" data-cart-add="${escapeHtmlAttr(item.slug)}" data-cart-pkg="${escapeHtmlAttr(item.price.pkg || '')}" data-cart-name="${escapeHtmlAttr(item.name)}" aria-label="Add ${escapeHtmlAttr(item.name)} to cart"><svg viewBox="0 0 292 416" aria-hidden="true" focusable="false"><use href="#home-icon-dcart-add"/></svg></button>`
+  const add = !cart ? '' : `<button class="card-add" type="button" data-cart-add="${escapeHtmlAttr(item.slug)}" data-cart-pkg="${escapeHtmlAttr(item.price.pkg || '')}" data-cart-name="${escapeHtmlAttr(item.name)}" aria-label="Add ${escapeHtmlAttr(item.name)} to cart"><svg viewBox="0 0 292 416" aria-hidden="true" focusable="false"><use href="#home-icon-dcart-add"/></svg></button>`
   return `<a class="card" href="${escapeUrl(item.href)}">${badge}<span class="card-media">${media}</span><span class="card-body">${rating}<h3 class="card-name">${escapeHtml(item.name)}</h3><span class="card-price">${escapeHtml(priceText(item.price))}${was}</span></span></a>${add}`
 }
 

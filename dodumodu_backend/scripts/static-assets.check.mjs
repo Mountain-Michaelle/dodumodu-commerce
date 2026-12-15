@@ -74,7 +74,7 @@ const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`) } catch (
 
 // 1) the publish build: everything is emitted and carries the Worker's settings
 const a = await build(['--snapshots'])
-check('publish build succeeds', () => assert.equal(a.status, 0, a.log.slice(-600)))
+check('publish build succeeds', () => assert.equal(a.status, 0, a.log.slice(-600).replace(/\n/g, ' ; ')))
 const files = ls(a.assets)
 check('pages, home, thank-you, bundle, robots, sitemap and _headers are written', () => {
   for (const f of ['_headers', 'index.html', 'glow-serum/index.html', 'night-cream/index.html', 'thank-you.html', 'robots.txt', 'sitemap.xml']) assert.ok(files.includes(f), `${f} missing from ${files.join(', ')}`)
@@ -111,6 +111,13 @@ check('nothing links away: pages carry their own CSP meta and the markers the ve
   assert.match(glow, /name="storefront-publish-id" content="pub_0123456789abcdef0123"/)
 })
 check('sitemap lists every baked product', () => assert.match(readFileSync(join(a.assets, 'sitemap.xml'), 'utf8'), /shop\.example\.com\/night-cream\//))
+check('the blog (content/blog) is written as static pages, listed in the sitemap, linked from the homepage and has its own header rules', () => {
+  for (const f of ['blog/index.html', 'blog/rss.xml', 'blog/harmattan-skin-care-tips/index.html', 'blog/category/skincare-tips/index.html']) assert.ok(readFileSync(join(a.assets, f), 'utf8').length > 200, f)
+  assert.match(readFileSync(join(a.assets, 'sitemap.xml'), 'utf8'), /shop\.example\.com\/blog\/harmattan-skin-care-tips\//)
+  assert.match(readFileSync(join(a.assets, 'index.html'), 'utf8'), /href="\/blog\/"/)
+  assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\/blog\/:slug\//)
+  assert.doesNotMatch(readFileSync(join(a.assets, 'blog/index.html'), 'utf8'), /<script(?![^>]*ld\+json)/)
+})
 
 // 1b) uploaded photos the pages use are shipped as static files at the same /media/... address, and nothing else is
 check('the images the page uses are written under /media/ with an immutable cache rule', () => {

@@ -19,23 +19,23 @@ let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks += 1; console.log(`PASS  ${msg}`); };
 
 // ---- manifests -----------------------------------------------------------------------------------------------------------
-ok(JSON.stringify(HOME_STYLES) === JSON.stringify(["tokens.css", "home.css"]), "HOME_STYLES is exactly the shared tokens plus home.css");
-ok(!SITE_STYLES.includes("home.css") && !ADMIN_STYLES.includes("home.css"), "home.css is in neither SITE_STYLES (product pages) nor ADMIN_STYLES");
+ok(JSON.stringify(HOME_STYLES) === JSON.stringify(["tokens.css", "chrome.css", "product-card.css", "home.css"]), "HOME_STYLES is exactly the shared tokens, the shared chrome, the shared product card and home.css");
+ok(!["home.css", "chrome.css", "product-card.css"].some((f) => SITE_STYLES.includes(f) || ADMIN_STYLES.includes(f)), "the homepage sheets are in neither SITE_STYLES (product pages) nor ADMIN_STYLES");
 ok(HOME_STYLES.every((f) => existsSync(join(root, "shared/styles", f))), "every HOME_STYLES file exists");
 ok(!HOME_STYLES.some((f) => SITE_STYLES.includes(f) && f !== "tokens.css"), "the homepage shares only the brand tokens with the product pages");
 
 // ---- the source CSS --------------------------------------------------------------------------------------------------------------
-const css = read("shared/styles/home.css");
+const css = HOME_STYLES.filter((f) => f !== "tokens.css").map((f) => read(`shared/styles/${f}`)).join("\n"); // the page chrome, the product card and the homepage rules: all three are the homepage's own CSS
 const code = css.replace(/\/\*[\s\S]*?\*\//g, ""); // comments may name what is banned
 for (const [re, why] of [
   [/:has\(/, ":has() (Chrome 105)"], [/[^-\w]gap\s*:/, "flex/grid gap"], [/aspect-ratio/, "aspect-ratio (Chrome 88)"],
   [/[^-\w]inset\s*:/, "inset (Chrome 87)"], [/[^-\w](min|max|clamp)\(/, "min()/max()/clamp() (Chrome 79)"],
   [/@import/, "@import"], [/url\(/, "any url() (the page loads no CSS-referenced file)"], [/@font-face/, "@font-face (no web fonts)"],
-]) ok(!re.test(code), `home.css avoids ${why}`);
-ok(/:focus\s*\{|:focus,/.test(code) && /:focus:not\(:focus-visible\)/.test(code), "home.css keeps keyboard focus visible (:focus with a :focus-visible refinement)");
-ok(/prefers-reduced-motion/.test(code), "home.css honours prefers-reduced-motion");
+]) ok(!re.test(code), `the homepage sheets avoid ${why}`);
+ok(/:focus\s*\{|:focus,/.test(code) && /:focus:not\(:focus-visible\)/.test(code), "the homepage sheets keep keyboard focus visible (:focus with a :focus-visible refinement)");
+ok(/prefers-reduced-motion/.test(code), "the homepage sheets honour prefers-reduced-motion");
 const productOnly = /\.(order|package|quantity|checkout|field|radio|cf-|carousel|gallery|stepper|review-|price-|thumbs?|sticky)[\w-]*/g;
-ok(!productOnly.test(code), `home.css names no checkout or product-page selector (${(code.match(productOnly) ?? []).join(", ") || "none"})`);
+ok(!productOnly.test(code), `the homepage sheets name no checkout or product-page selector (${(code.match(productOnly) ?? []).join(", ") || "none"})`);
 
 // ---- the source JS --------------------------------------------------------------------------------------------------------------
 const js = read("shared/scripts/home.js");
