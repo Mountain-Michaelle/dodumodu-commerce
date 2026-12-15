@@ -108,3 +108,25 @@ test('an article whose canonical points elsewhere stays reachable but is not off
   assert.ok(paths.includes('/blog/a/') && !paths.includes('/blog/b/'))
   assert.ok(r.files['blog/b/index.html'])
 })
+
+test('design: style attributes, size/position hints and the scoped <style> become classes inside the page\'s ONE hashed sheet (no inline CSS), with phone rules', () => {
+  const body = '<style>.prose .u-card{padding:10px}</style><div class="u-card" style="display:flex;width:900px"><p>x</p></div><figure data-w="40%" data-wm="100%" data-al="left"><img src="/media/a.jpg" alt="a"></figure>'
+  const html = render(model([snap({ id: 1, slug: 'd', bodyHtml: body + '<h2>a</h2><p>x</p><h2>b</h2><p>y</p><h2>c</h2><p>z</p>' })])).files['blog/d/index.html']
+  assert.doesNotMatch(html, /\sstyle="|data-w=|data-al=/)
+  const sheet = /<style>([\s\S]*?)<\/style>/.exec(html)[1]
+  assert.match(sheet, /\.prose \.u-card\{padding:10px\}/)
+  assert.match(sheet, /\.bx[0-9a-f]{6}\{[^}]*display:flex[^}]*max-width:100%[^}]*flex-wrap:wrap/)
+  assert.match(sheet, /\.bx[0-9a-f]{6}\{[^}]*width:40%/)
+  assert.match(sheet, /@media \(max-width: 640px\)\{\.bx[0-9a-f]{6}\{[^}]*width:100%/)
+  assert.match(html, /class="[^"]*\bfa-left\b/)
+  const csp = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1]
+  assert.match(csp, /style-src 'sha256-/)
+})
+
+test('share and topics: real icon links with labels, icon sprite once, no script', () => {
+  const html = render(model([snap({ id: 1, slug: 's', tags: ['harmattan'] })])).files['blog/s/index.html']
+  assert.equal((html.match(/class="share-btn /g) || []).length, 4)
+  assert.match(html, /aria-label="Share on WhatsApp"/)
+  assert.equal((html.match(/<symbol id="i-whatsapp"/g) || []).length, 1)
+  assert.match(html, /class="tags"/)
+})

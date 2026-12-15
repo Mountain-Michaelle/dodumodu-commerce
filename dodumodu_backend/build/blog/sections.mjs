@@ -1,6 +1,7 @@
 // One function per blog module; each returns an HTML string. Every dynamic value is escaped here. There is no script, no form and no
 // inline style anywhere in what these return.
 import { escapeHtml, escapeHtmlAttr, escapeUrl } from '../render-core.mjs'
+import { icon, iconSprite } from './icons.mjs'
 import { imageUrl, srcsetFor, DEFAULT_QUALITY } from '../../../dodumodu_site/shared/scripts/imageUrls.js'
 import { renderProductCard } from '../home/sections.mjs'
 
@@ -145,13 +146,14 @@ function renderShare(post, siteUrl) {
   const url = `${siteUrl}${postPath(post.slug)}`
   const u = encodeURIComponent(url)
   const t = encodeURIComponent(post.title)
-  const link = (href, label) => `<a href="${escapeHtmlAttr(href)}" rel="noopener">${label}</a>`
-  return `<div class="share" aria-label="Share this article">${[
-    link(`https://wa.me/?text=${encodeURIComponent(`${post.title} ${url}`)}`, 'Share on WhatsApp'),
-    link(`https://www.facebook.com/sharer/sharer.php?u=${u}`, 'Share on Facebook'),
-    link(`https://twitter.com/intent/tweet?text=${t}&url=${u}`, 'Share on X'),
-    link(`mailto:?subject=${t}&body=${u}`, 'Email this'),
-  ].join('')}</div>`
+  // Real links (no script): each is a round icon button with a visible-to-assistive-tech label.
+  const btn = (cls, href, label, ic) => `<li><a class="share-btn ${cls}" href="${escapeHtmlAttr(href)}" rel="noopener noreferrer" target="_blank" aria-label="${escapeHtmlAttr(label)}" title="${escapeHtmlAttr(label)}">${icon(ic)}</a></li>`
+  return `<div class="share"><p class="share-t">${icon('share')}<span>Share this article</span></p><ul class="share-list" role="list">${[
+    btn('is-wa', `https://wa.me/?text=${encodeURIComponent(`${post.title} ${url}`)}`, 'Share on WhatsApp', 'whatsapp'),
+    btn('is-fb', `https://www.facebook.com/sharer/sharer.php?u=${u}`, 'Share on Facebook', 'facebook'),
+    btn('is-x', `https://twitter.com/intent/tweet?text=${t}&url=${u}`, 'Share on X', 'x'),
+    btn('is-mail', `mailto:?subject=${t}&body=${u}`, 'Share by email', 'mail'),
+  ].join('')}</ul></div>`
 }
 
 export function renderPostMain(post, model, ctx) {
@@ -159,7 +161,7 @@ export function renderPostMain(post, model, ctx) {
   const updated = post.updated && post.updated !== post.date ? `<span>Updated <time datetime="${post.updated}">${longDate(post.updated)}</time></span>` : ''
   const head = `<header class="post-head"><p class="kicker"><a href="${categoryPath(post.categorySlug)}">${escapeHtml(post.categoryName)}</a></p><h1>${escapeHtml(post.title)}</h1><p class="post-lead">${escapeHtml(post.excerpt)}</p><p class="byline"><span><strong>${escapeHtml(post.author)}</strong>${post.authorRole ? `, ${escapeHtml(post.authorRole)}` : ''}</span><span><time datetime="${post.date}">${longDate(post.date)}</time></span>${updated}<span>${post.minutes} min read</span></p></header>`
   const cover = post.cover && coverSources(post, 'post', ctx) ? `<figure class="cover"><div class="cover-box">${coverImg(post, 'post', ctx, { eager: true })}</div></figure>` : ''
-  const tags = post.tags.length ? `<p>Topics</p><ul class="tags" role="list">${post.tags.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''
+  const tags = post.tags.length ? `<div class="topics"><p class="share-t">${icon('tag')}<span>Topics</span></p><ul class="tags" role="list">${post.tags.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul></div>` : ''
   const foot = `<footer class="post-foot">${tags}${renderShare(post, ctx.siteUrl)}</footer>`
   const body = `<article><div class="wrap">${head}${cover}<div class="post-wrap">${renderToc(post)}<div class="prose">${post.html}</div>${renderCta(post, ctx)}${foot}</div></div></article>`
 
@@ -171,5 +173,5 @@ export function renderPostMain(post, model, ctx) {
   const rel = more.length
     ? `<section class="after" aria-labelledby="rel-h"><div class="wrap"><h2 id="rel-h">Keep reading</h2><ul class="pgrid" role="list">${more.map((p) => cardItem(p, ctx, { level: 3 })).join('')}</ul></div></section>`
     : ''
-  return `${crumbs}${body}${shop}${rel}<div class="wrap back"><a class="btn btn-ghost" href="/blog/">All articles</a></div>`
+  return `${crumbs}${body}${shop}${rel}<div class="wrap back"><a class="btn btn-ghost" href="/blog/">All articles</a></div>${iconSprite()}`
 }

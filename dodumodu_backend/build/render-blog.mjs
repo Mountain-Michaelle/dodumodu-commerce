@@ -75,16 +75,17 @@ export function renderBlog(frame, model, opts) {
   if (!model.listed.length) return { files: {}, entries: [], counts: { posts: 0, pages: 0, categories: 0 } }
   const ctx = { deliveryBase, imageMode, siteUrl, productItems, copyright, hasShop, current: 'blog' }
   const abs = (path) => absoluteUrl(path, siteUrl) || path
-  const styleHash = sha256b64(css)
   const files = {}
 
-  function assemble(path, { head, main, search = false }) {
+  function assemble(path, { head, main, search = false, extraCss = '' }) {
+    const pageCss = extraCss ? `${css}\n${extraCss}` : css
+    const styleHash = sha256b64(pageCss)
     const header = renderHeader(ctx)
     const footer = renderFooter(ctx)
     const csp = `<meta http-equiv="Content-Security-Policy" content="${blogCsp({ styleHash, imageOrigins: imageOriginsOf(header + main + footer), search })}">`
     const values = { BLOG_HEAD: csp + head, SPRITE: sprite, BLOG_HEADER: header, BLOG_MAIN: main, BLOG_FOOTER: footer, BLOG_SCRIPT: search ? `<script src="/${searchJs}" defer></script>` : '' }
     // One pass over the FRAME: whatever a post says is never scanned for tokens.
-    let html = frame.replace(/<link rel="stylesheet" href="[^"]+">/, () => `<style>${css}</style>`)
+    let html = frame.replace(/<link rel="stylesheet" href="[^"]+">/, () => `<style>${pageCss}</style>`)
     html = html.replace(/\{\{([A-Z_]+)\}\}/g, (all, name) => {
       if (!(name in values)) throw new Error(`blog frame has an unknown token ${all}`)
       return values[name]
@@ -139,6 +140,7 @@ export function renderBlog(frame, model, opts) {
         jsonld: postJsonLd({ ...p, videos: (p.videos || []).map((v) => ({ ...v, thumbUrl: coverUrl({ cover: v.thumbKey }, 'post') })) }, { siteUrl, image }),
       }),
       main: renderPostMain(p, model, ctx),
+      extraCss: p.css,
     })
   }
 

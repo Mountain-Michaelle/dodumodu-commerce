@@ -2,7 +2,7 @@ import { el, mount, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminPagination, adminField, fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge,
-  toast, toastError, openModal, errorState, adminImageUploader, adminImagePicker, imageBase, resultCount, listScaffold, confirmDialog,
+  toast, toastError, openModal, errorState, adminImageUploader, adminImagePicker, imageBase, resultCount, listScaffold, confirmDialog, promptDialog,
 } from "../ui.js";
 
 // Blog. Articles are written here, stored in Neon, and published as static pages by the storefront build.
@@ -17,14 +17,66 @@ import {
 const STATUS = { draft: ["unprocessed", "Draft"], published: ["active", "Published"], archived: ["inactive", "Archived"] };
 const UNSAFE = "script,style,iframe,object,embed,link,meta,form,input,button,textarea,select,svg,math,base";
 
+// Attributes that may stay on editor content. Inline style is re-applied with the CSSOM (the admin's CSP forbids style="" markup but not
+// element.style), and the sanitiser on the server remains the real gate.
+const KEEP_ATTR = /^(href|src|alt|width|height|class|data-w|data-wm|data-al|data-blog-video|colspan|rowspan)$/;
 function inertInto(target, html) {
   const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
   for (const bad of doc.querySelectorAll(UNSAFE)) bad.remove();
-  for (const node of doc.body.querySelectorAll("*")) {
-    for (const attr of [...node.attributes]) if (/^on/i.test(attr.name) || attr.name === "style") node.removeAttribute(attr.name);
+  const frag = document.createDocumentFragment();
+  while (doc.body.firstChild) frag.append(document.adoptNode(doc.body.firstChild));
+  for (const node of frag.querySelectorAll("*")) {
+    const css = node.getAttribute("style");
+    for (const attr of [...node.attributes]) if (!KEEP_ATTR.test(attr.name)) node.removeAttribute(attr.name);
+    if (css) node.style.cssText = css;
+    if (node.hasAttribute("data-blog-video")) { node.setAttribute("contenteditable", "false"); node.textContent = `▶ Video (${node.getAttribute("data-blog-video")})`; node.classList.add("rte-video"); }
+    if (node.tagName === "FIGURE") paintFigure(node);
   }
   target.textContent = "";
-  while (doc.body.firstChild) target.append(document.adoptNode(doc.body.firstChild));
+  target.append(frag);
+}
+
+/** The editor shows size and position with the CSSOM, the same hints the published page turns into responsive CSS. */
+function paintFigure(node) {
+  const w = node.getAttribute("data-w");
+  const al = node.getAttribute("data-al");
+  node.style.width = w || "";
+  node.style.float = al === "left" || al === "right" ? al : "";
+  node.style.margin = al === "center" ? "0 auto" : al === "left" ? "0 1rem .5rem 0" : al === "right" ? "0 0 .5rem 1rem" : "";
+  node.style.maxWidth = "100%";
+}
+
+// Designed styles are shown with constructed stylesheets (CSSOM): the admin allows no <style> markup, and this keeps the article's CSS out of the app.
+let liveSheets = [];
+function showStyles(css, scope) {
+  clearStyles();
+  if (!css || !("adoptedStyleSheets" in document) || typeof CSSStyleSheet === "undefined") return;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css.replace(/\.prose\b/g, scope));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    liveSheets.push(sheet);
+  } catch { /* invalid CSS while typing: the server will tell what it kept */ }
+}
+function clearStyles() {
+  if (liveSheets.length) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => !liveSheets.includes(x));
+  liveSheets = [];
+}
+
+/** "<style>..</style><p>..</p>" -> { css, body }: the editor keeps designed styles in their own box, never inside the page. */
+function splitStyles(html) {
+  const sheets = [];
+  const body = String(html || "").replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (all, css) => { sheets.push(css.trim()); return ""; });
+  return { css: sheets.filter(Boolean).join("\n"), body };
+}
+
+/** A YouTube or Vimeo address -> "provider:id", else "". (The server validates again.) */
+function videoKey(url) {
+  const u = String(url || "").trim();
+  let m = u.match(/^https:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/) || u.match(/^https:\/\/youtu\.be\/([A-Za-z0-9_-]{11})/);
+  if (m) return `youtube:${m[1]}`;
+  m = u.match(/^https:\/\/(?:player\.)?vimeo\.com\/(?:video\/)?(\d{5,12})/);
+  return m ? `vimeo:${m[1]}` : "";
 }
 
 const csv = (value) => String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -75,10 +127,13 @@ export function blogView({ shell, identity }) {
   }
 
   async function createArticle() {
-    const title = window.prompt("Working title for the new article");
-    if (!title || !title.trim()) return;
+    const answer = await promptDialog({
+      title: "New article", body: "Give it a working title. You can change the title and the address (slug) any time before publishing.", confirmLabel: "Create draft",
+      fields: [{ name: "title", label: "Working title", required: true, placeholder: "e.g. How to layer skincare products" }],
+    });
+    if (!answer) return;
     try {
-      const data = await api.post("/blog", { title: title.trim() });
+      const data = await api.post("/blog", { title: answer.title });
       toast("Draft created", "success");
       load();
       openEditor(data.post.id);
@@ -93,13 +148,20 @@ export function blogView({ shell, identity }) {
     const intents = data.intents || [];
     const body = el("div");
     const modal = openModal({ title: post.title || "Article", render: () => body, width: "wide" });
+    const editorOverlay = body.closest(".overlay");
+    if (editorOverlay) new MutationObserver((_, obs) => { if (!document.body.contains(editorOverlay)) { clearStyles(); obs.disconnect(); } }).observe(document.body, { childList: true });
 
     let cover = post.coverR2Key ? { r2Key: post.coverR2Key, width: post.coverWidth, height: post.coverHeight, variants: post.coverVariants || [] } : null;
     let videos = (post.videos || []).map((v) => ({ ...v, url: v.url || (v.provider === "youtube" ? `https://www.youtube.com/watch?v=${v.videoId}` : `https://vimeo.com/${v.videoId}`) }));
 
     // ---- rich text ----
     const editor = el("div", { class: "rte prose", contenteditable: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Article body" });
-    inertInto(editor, post.bodyHtml);
+    const parts = splitStyles(post.bodyHtml);
+    inertInto(editor, parts.body);
+    const cssBox = el("textarea", { class: "input textarea rte-source", rows: 8, spellcheck: false, value: parts.css, "aria-label": "Custom styles", placeholder: ".card { background: #fdf2f0; padding: 16px; border-radius: 12px; }" });
+    cssBox.value = parts.css;
+    showStyles(parts.css, ".rte");
+    cssBox.addEventListener("input", () => showStyles(cssBox.value, ".rte"));
     const source = el("textarea", { class: "input textarea rte-source", rows: 14, hidden: true, "aria-label": "Article HTML" });
     let sourceMode = false;
     const run = (cmd, arg) => { editor.focus(); document.execCommand(cmd, false, arg); scheduleCheck(); };
@@ -113,7 +175,19 @@ export function blogView({ shell, identity }) {
       tool("• List", "Bulleted list", () => run("insertUnorderedList")),
       tool("1. List", "Numbered list", () => run("insertOrderedList")),
       tool("Quote", "Quote", () => run("formatBlock", "blockquote")),
-      tool("Link", "Link", () => { const u = window.prompt("Address (https://…, /page/, mailto:)"); if (u) run("createLink", u.trim()); }),
+      tool("Link", "Link", async () => {
+        const sel = window.getSelection();
+        const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+        const answer = await promptDialog({
+          title: "Add a link", confirmLabel: "Add link",
+          body: "Select the words first, then paste the address. Pages on this site can start with /.",
+          fields: [{ name: "url", label: "Address", placeholder: "https://… or /products/…", required: true, pattern: /^(https?:\/\/|\/(?!\/)|mailto:|tel:|#)/i, patternMessage: "Use https://, mailto:, tel: or a page on this site starting with /" }],
+        });
+        if (!answer) return;
+        editor.focus();
+        if (range) { sel.removeAllRanges(); sel.addRange(range); }
+        run("createLink", answer.url);
+      }),
       tool("Unlink", "Remove link", () => run("unlink")),
       tool("HTML", "Edit the HTML directly", () => {
         sourceMode = !sourceMode;
@@ -121,6 +195,11 @@ export function blogView({ shell, identity }) {
         else { inertInto(editor, source.value); source.hidden = true; editor.hidden = false; }
       }));
     const currentHtml = () => (sourceMode ? source.value : editor.innerHTML);
+    const fullHtml = () => {
+      const inBody = splitStyles(currentHtml());
+      const css = [cssBox.value.trim(), inBody.css].filter(Boolean).join("\n");
+      return (css ? `<style>${css}</style>` : "") + inBody.body;
+    };
 
     // inline image: alt text is mandatory, because an image without it cannot be published
     const imgAlt = el("input", { class: "input", type: "text", placeholder: "Image description (alt text, required)", maxlength: 300 });
@@ -144,6 +223,106 @@ export function blogView({ shell, identity }) {
       adminImageUploader({ label: "Upload & insert", onUploaded: (media, dims) => insertImage({ ...media, width: dims?.width || media.width, height: dims?.height || media.height }) }),
       adminImagePicker({ label: "Insert uploaded image", title: "Choose the image to insert", max: 1, onSelect: ([m]) => insertImage(m) }));
 
+    // ---- selected image / video: size, mobile size and position (the page turns these into responsive CSS) ----
+    let picked = null;
+    const inspector = el("div", { class: "rte-inspector", hidden: true });
+    const targetOf = (node) => (node && node.closest ? node.closest("figure, [data-blog-video], img") : null);
+    const asFigure = (node) => {
+      if (node.tagName !== "IMG") return node;
+      if (node.parentElement && node.parentElement.tagName === "FIGURE") return node.parentElement;
+      const fig = document.createElement("figure");
+      node.replaceWith(fig);
+      fig.append(node);
+      return fig;
+    };
+    function select(node) {
+      if (picked) picked.classList.remove("rte-picked");
+      picked = node ? asFigure(node) : null;
+      if (!picked) { inspector.hidden = true; return; }
+      picked.classList.add("rte-picked");
+      picked.setAttribute("draggable", "true");
+      paintInspector();
+    }
+    function paintInspector() {
+      const fig = picked;
+      const isVideo = fig.hasAttribute("data-blog-video");
+      const img = fig.querySelector("img");
+      const cur = (fig.getAttribute("data-w") || "").match(/^(\d+(?:\.\d+)?)(%|px)$/);
+      const wNum = el("input", { class: "input", type: "number", min: 1, max: 2000, step: 1, value: cur ? cur[1] : "", placeholder: "auto", "aria-label": "Width on large screens" });
+      const wUnit = el("select", { class: "select", "aria-label": "Width unit" }, el("option", { value: "%", text: "%" }), el("option", { value: "px", text: "px" }));
+      wUnit.value = cur ? cur[2] : "%";
+      const mCur = (fig.getAttribute("data-wm") || "").match(/^(\d+(?:\.\d+)?)%$/);
+      const mNum = el("input", { class: "input", type: "number", min: 10, max: 100, step: 5, value: mCur ? mCur[1] : "", placeholder: "100", "aria-label": "Width on phones (%)" });
+      const align = el("select", { class: "select", "aria-label": "Position" },
+        ...[["", "Default (own line)"], ["left", "Left, text wraps"], ["center", "Centered"], ["right", "Right, text wraps"], ["full", "Full width"]].map(([v, t]) => el("option", { value: v, text: t })));
+      align.value = fig.getAttribute("data-al") || "";
+      const alt = img ? el("input", { class: "input", type: "text", value: img.getAttribute("alt") || "", maxlength: 300, "aria-label": "Alt text", placeholder: "Describe the picture (required)" }) : null;
+      const apply = () => {
+        const n = Number(wNum.value);
+        const pct = wUnit.value === "%";
+        if (n > 0 && n <= (pct ? 100 : 2000)) fig.setAttribute("data-w", `${n}${wUnit.value}`); else fig.removeAttribute("data-w");
+        const m = Number(mNum.value);
+        if (m >= 10 && m <= 100) fig.setAttribute("data-wm", `${m}%`); else fig.removeAttribute("data-wm");
+        if (align.value) fig.setAttribute("data-al", align.value); else fig.removeAttribute("data-al");
+        if (img && alt) img.setAttribute("alt", alt.value.trim());
+        paintFigure(fig);
+        scheduleCheck();
+      };
+      const move = (dir) => {
+        const sib = dir < 0 ? fig.previousElementSibling : fig.nextElementSibling;
+        if (!sib) return;
+        if (dir < 0) sib.before(fig); else sib.after(fig);
+        fig.scrollIntoView({ block: "nearest" });
+        scheduleCheck();
+      };
+      const btn = (label, fn, cls = "button button-small") => el("button", { class: cls, type: "button", text: label, onclick: fn });
+      mount(inspector,
+        el("strong", { text: isVideo ? "Video" : "Image" }),
+        el("div", { class: "rte-inspector-row" },
+          el("label", {}, el("span", { class: "field-label", text: "Width (large screens)" }), el("span", { class: "rte-inline" }, wNum, wUnit)),
+          el("label", {}, el("span", { class: "field-label", text: "Width on phones" }), el("span", { class: "rte-inline" }, mNum, el("span", { text: "%" }))),
+          el("label", {}, el("span", { class: "field-label", text: "Position" }), align)),
+        alt ? el("label", {}, el("span", { class: "field-label", text: "Alt text" }), alt) : null,
+        el("div", { class: "rte-inspector-row" },
+          btn("Apply", apply, "button button-small button-primary"), btn("Move up", () => move(-1)), btn("Move down", () => move(1)),
+          btn("Remove", () => { fig.remove(); select(null); scheduleCheck(); }), btn("Done", () => select(null))),
+        el("p", { class: "hint", text: "Drag it to move it between paragraphs. Widths never exceed the page, and Left/Right stack on phones." }));
+      inspector.hidden = false;
+    }
+    editor.addEventListener("click", (e) => { const t = targetOf(e.target); if (t && editor.contains(t)) select(t); else select(null); });
+    // drag a picture or video to another paragraph
+    let dragging = null;
+    editor.addEventListener("dragstart", (e) => { const t = targetOf(e.target); dragging = t && t.tagName !== "IMG" ? t : (t && t.closest("figure")) || t; if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", " "); } });
+    editor.addEventListener("dragover", (e) => { if (dragging) e.preventDefault(); });
+    editor.addEventListener("drop", (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      let at = e.target;
+      while (at && at.parentElement !== editor) at = at.parentElement;
+      if (at && at !== dragging) {
+        const box = at.getBoundingClientRect();
+        if (e.clientY < box.top + box.height / 2) at.before(dragging); else at.after(dragging);
+      } else if (!at) editor.append(dragging);
+      dragging = null;
+      scheduleCheck();
+    });
+    editor.addEventListener("dragend", () => { dragging = null; });
+    // pasted HTML SOURCE (copied from a file or an AI answer) means markup: show it designed, not as code
+    editor.addEventListener("paste", (e) => {
+      const cd = e.clipboardData;
+      if (!cd || cd.getData("text/html")) return;
+      const text = cd.getData("text/plain");
+      const tags = (text.match(/<\/?(?:p|div|h[1-6]|section|article|aside|ul|ol|li|table|figure|img|style|span|a|strong|em|blockquote)\b/gi) || []).length;
+      if (tags < 2) return;
+      e.preventDefault();
+      const split = splitStyles(text);
+      if (split.css) cssBox.value = (cssBox.value ? `${cssBox.value}\n` : "") + split.css;
+      const tmp = document.createElement("div");
+      inertInto(tmp, split.body);
+      document.execCommand("insertHTML", false, tmp.innerHTML);
+      scheduleCheck();
+    });
+
     // ---- cover ----
     const coverBox = el("div", { class: "field-row" });
     const paintCover = () => mount(coverBox,
@@ -164,6 +343,19 @@ export function blogView({ shell, identity }) {
         el("div", { class: "uploader-row" },
           v.thumbKey ? el("img", { class: "picker-thumb", src: `${imageBase()}/${v.thumbKey}`, alt: "", loading: "lazy" }) : el("span", { class: "muted", text: "No thumbnail" }),
           adminImageUploader({ label: "Thumbnail", onUploaded: (m, d) => { v.thumbKey = m.r2Key; v.thumbWidth = d?.width || m.width || null; v.thumbHeight = d?.height || m.height || null; paintVideos(); } }),
+          el("button", { class: "button button-small", type: "button", text: "Insert in article", onclick: () => {
+            const key = videoKey(v.url);
+            if (!key) { toast("Use a YouTube or Vimeo address first", "error"); return; }
+            if (!v.thumbKey) { toast("Add a thumbnail first: the article shows it, linking to the video", "error"); return; }
+            const marker = document.createElement("div");
+            marker.setAttribute("data-blog-video", key);
+            marker.setAttribute("contenteditable", "false");
+            marker.className = "rte-video";
+            marker.textContent = `▶ Video (${key})`;
+            if (sourceMode) source.value += `<div data-blog-video="${key}"></div>`; else editor.append(marker);
+            toast("Video added at the end of the article. Drag it where you want it.", "success");
+            scheduleCheck();
+          } }),
           el("button", { class: "button button-small", type: "button", text: "Remove video", onclick: () => { videos.splice(i, 1); paintVideos(); } })))),
       videos.length < 10 ? el("button", { class: "button button-small", type: "button", text: "+ Add video", onclick: () => { videos.push({ url: "", title: "", thumbAlt: "" }); paintVideos(); } }) : null);
     paintVideos();
@@ -198,8 +390,10 @@ export function blogView({ shell, identity }) {
         adminField({ name: "slug", label: "Address (slug)", value: post.slug, hint: post.live ? "Changing a live article’s address keeps the old one redirecting to the new one." : "Lower-case words and hyphens." }),
         adminField({ name: "excerpt", label: "Summary (shown on cards and as the opening line)", type: "textarea", rows: 3, value: post.excerpt }),
       ] }),
-      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, editor, source, imageBar,
+      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, inspector, editor, source, imageBar,
         el("p", { class: "field-error", dataset: { errorFor: "bodyHtml" } })),
+      el("details", { class: "seo-panel" }, el("summary", { text: "Design (custom styles)" }),
+        el("p", { class: "hint", text: "Optional. Paste CSS for blocks you design in the HTML view (give them a class). Only safe layout and colour properties are kept; images from other sites, positioning and anything wider than the page are removed." }), cssBox),
       fieldset({ legend: "Cover image", columns: 1, fields: [coverBox, adminField({ name: "coverAlt", label: "Cover description (alt text)", value: post.coverAlt })] }),
       fieldset({ legend: "Videos", columns: 1, fields: [videoBox] }),
       fieldset({ legend: "Organise", columns: 2, fields: [
@@ -235,7 +429,7 @@ export function blogView({ shell, identity }) {
     function collect() {
       const v = readForm(form);
       return {
-        slug: v.slug || "", title: v.title || "", excerpt: v.excerpt || "", bodyHtml: currentHtml(),
+        slug: v.slug || "", title: v.title || "", excerpt: v.excerpt || "", bodyHtml: fullHtml(),
         categoryId: v.categoryId ? Number(v.categoryId) : null, tags: csv(v.tags),
         authorName: v.authorName || "", authorRole: v.authorRole || "", searchIntent: v.searchIntent || "", focusQuery: v.focusQuery || "", relatedTerms: csv(v.relatedTerms),
         cover: cover ? { r2Key: cover.r2Key, width: cover.width || null, height: cover.height || null, variants: cover.variants || [] } : null, coverAlt: v.coverAlt || "",
@@ -257,10 +451,14 @@ export function blogView({ shell, identity }) {
         }
         const res = await api.put(`/blog/${post.id}`, { ...payload, expectedUpdatedAt: post.updatedAt ? new Date(post.updatedAt).toISOString() : undefined });
         post = res.post;
-        inertInto(editor, post.bodyHtml); // what the server kept, not what was typed
-        if (sourceMode) source.value = post.bodyHtml;
+        const kept = splitStyles(post.bodyHtml); // what the server kept, not what was typed
+        select(null);
+        inertInto(editor, kept.body);
+        cssBox.value = kept.css;
+        showStyles(kept.css, ".rte");
+        if (sourceMode) source.value = kept.body;
         applyFieldErrors(form, {});
-        toast(res.warnings && res.warnings.length ? `Saved. ${res.warnings[0]}` : "Saved", "success");
+        toast(res.warnings && res.warnings.length ? `Saved. ${res.warnings.slice(0, 3).join(" ")}` : "Saved", "success", res.warnings && res.warnings.length ? 9000 : undefined);
         load();
         runCheck();
         return true;
@@ -296,8 +494,12 @@ export function blogView({ shell, identity }) {
         el("p", { class: "hint", text: "How the body reads. The public page uses the site’s own design and is only updated when you publish." }),
         post.coverR2Key ? el("img", { class: "blog-preview-cover", src: `${imageBase()}/${post.coverR2Key}`, alt: post.coverAlt || "" }) : null,
         el("h2", { text: post.title }), el("p", { class: "muted", text: post.excerpt }), box);
-      inertInto(box, post.bodyHtml);
-      openModal({ title: "Preview", render: () => inner, width: "wide" });
+      const kept = splitStyles(post.bodyHtml);
+      inertInto(box, kept.body);
+      const view = openModal({ title: "Preview", render: () => inner, width: "wide" });
+      showStyles(kept.css, ".blog-preview");
+      const overlay = view.body.closest(".overlay");
+      if (overlay) new MutationObserver((_, obs) => { if (!document.body.contains(overlay)) { showStyles(cssBox.value, ".rte"); obs.disconnect(); } }).observe(document.body, { childList: true });
     }
 
     const actions = el("div", { class: "blog-actions" },

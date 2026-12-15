@@ -8,8 +8,13 @@
 // Rules in one place:
 //   * tags     only the ones in ALLOWED (below). A tag outside the list is dropped but its text stays; the CONTENT of dangerous
 //              containers (script, style, iframe, object, svg, ...) is dropped with it.
-//   * attrs    a per-tag allow-list. No style, no class, no id, no on* handlers, no data-* (except the video marker, which is parsed here
-//              and re-written, never copied).
+//   * attrs    a per-tag allow-list. No id, no on* handlers, no data-* (except the video marker and the size/alignment hints, which are parsed
+//              here and re-written, never copied). "style" and "class" are kept only after src/services/blogCss.ts has re-built them from an
+//              allow-list of properties; classes are namespaced ("u-") so they cannot collide with the site's own.
+//   * design   <style> blocks are not dropped: their rules are re-built by blogCss.ts, scoped under the article and prefixed, and kept
+//              as one <style> element at the top of the body (the build moves them into a linked stylesheet: the pages allow no inline CSS).
+//   * pasted   a writer who pastes HTML SOURCE into the rich editor gets escaped text (&lt;div&gt;...). When the whole body is that, it is
+//              turned back into markup (recoverEscapedMarkup) so the article shows as designed, not as code.
 //   * links    http(s), mailto, tel, a path starting with a single "/" or a "#fragment". Everything else (javascript:, data:, vbscript:,
 //              protocol-relative //host, entity-obfuscated forms) fails the positive check and loses its href.
 //   * images   only our own media (/media/...) or an https origin the caller lists; alt text is mandatory, an image without it is removed
@@ -20,6 +25,8 @@
 //   * limits   input size, nesting depth and element count are bounded, so a hostile document cannot make this (or the build) slow.
 //
 // The same function runs on every save AND again when a post is published, so the snapshot the build renders was sanitized twice.
+
+import { cleanStyleAttribute, cleanStyleSheet, cleanWidth, cleanAlign, CLASS_PREFIX } from "./blogCss";
 
 export const MAX_BODY_CHARS = 200_000;
 const MAX_DEPTH = 24;
@@ -70,20 +77,26 @@ type Ctx = { mediaOrigins: string[]; warnings: Set<string>; counts: { images: nu
 
 const ALLOWED: Record<string, Record<string, AttrRule>> = {
   p: {}, h2: {}, h3: {}, h4: {}, strong: {}, em: {}, ul: {}, ol: {}, li: {}, blockquote: {}, br: {}, hr: {}, code: {}, pre: {},
-  sup: {}, sub: {}, figure: {}, figcaption: {}, table: {}, thead: {}, tbody: {}, tr: {}, th: {}, td: {}, div: {},
+  sup: {}, sub: {}, figcaption: {}, table: {}, thead: {}, tbody: {}, tr: {}, th: {}, td: {}, div: {},
+  section: {}, article: {}, aside: {}, header: {}, footer: {}, span: {}, small: {}, dl: {}, dt: {}, dd: {},
+  figure: { "data-w": (v) => cleanWidth(v), "data-wm": (v) => cleanWidth(v), "data-al": (v) => cleanAlign(v) },
   a: { href: (v) => safeHref(v) },
   img: {
     src: (v, ctx) => safeImageSrc(v, ctx.mediaOrigins),
     alt: (v) => clean(v, 300),
     width: (v) => dimension(v),
     height: (v) => dimension(v),
+    "data-w": (v) => cleanWidth(v),
+    "data-wm": (v) => cleanWidth(v),
+    "data-al": (v) => cleanAlign(v),
   },
 };
-const RENAME: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4", strike: "", s: "", u: "", del: "", ins: "", mark: "" };
+const CONTAINERS = ["div", "section", "article", "aside", "header", "footer", "dl"];
+const RENAME: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4", strike: "", s: "", u: "", del: "", ins: "", mark: "", main: "div", nav: "div" };
 const VOID = new Set(["br", "hr", "img"]);
 // Elements whose CONTENT is code or data, not prose: dropped completely, text included.
 const DROP_CONTENT = new Set([
-  "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "svg", "math", "template", "noscript", "head", "title",
+  "script", "iframe", "frame", "frameset", "object", "embed", "applet", "svg", "math", "template", "noscript", "head", "title",
   "form", "select", "textarea", "button", "audio", "video", "canvas", "map", "xmp", "plaintext", "noembed", "noframes", "link", "meta",
   "base", "input", "dialog", "portal", "slot",
 ]);
@@ -135,6 +148,24 @@ export function safeImageSrc(raw: string, mediaOrigins: string[]): string | null
     } catch { return null; }
   }
   return null;
+}
+
+const cleanClass = (v: string): string | null => {
+  const names = v.split(/\s+/).filter((c) => /^[A-Za-z][\w-]{0,40}$/.test(c)).slice(0, 8).map((c) => (c.startsWith(CLASS_PREFIX) ? c : `${CLASS_PREFIX}${c}`));
+  return names.length ? names.join(" ") : null;
+};
+
+/**
+ * Pasting HTML SOURCE into a rich editor stores it as visible text (&lt;section&gt;...). If the body is that and nothing else, the writer
+ * meant the markup: unwrap the editor's own line wrappers and decode the angle brackets. Mixed content (real headings/lists next to escaped
+ * tags) and code samples (<pre>/<code>) are left alone.
+ */
+export function recoverEscapedMarkup(src: string): string {
+  const escaped = (src.match(/&lt;\/?(?:p|div|h[1-6]|ul|ol|li|section|article|aside|header|footer|img|figure|table|style|span|a|blockquote|strong|em|br)\b/gi) || []).length;
+  if (escaped < 2) return src;
+  if (/<(?:h[1-6]|ul|ol|li|section|article|aside|table|figure|img|style|a|strong|em|pre|code|blockquote)\b/i.test(src)) return src;
+  const unwrapped = src.replace(/<\/?(?:p|div|br|span)\b[^>]*>/gi, "\n");
+  return unwrapped.replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#0?39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&");
 }
 
 // --- tokenizer -------------------------------------------------------------------------------------------------------------------
@@ -225,7 +256,7 @@ export type SanitizeResult = {
 
 export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): SanitizeResult {
   const ctx: Ctx = { mediaOrigins: options.mediaOrigins ?? [], warnings: new Set(), counts: { images: 0, links: 0, videos: 0 } };
-  let source = String(input ?? "");
+  let source = recoverEscapedMarkup(String(input ?? ""));
   if (source.length > MAX_BODY_CHARS) {
     source = source.slice(0, MAX_BODY_CHARS);
     ctx.warnings.add(`The article was longer than ${MAX_BODY_CHARS.toLocaleString("en")} characters; the end was cut off.`);
@@ -236,15 +267,23 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
   let dropDepth = 0;
   let dropName = "";
   let elements = 0;
+  let styleText: string | null = null; // while inside a <style> block: its raw text
+  const styles: string[] = [];
 
   const closeTo = (name: string) => {
     const at = stack.lastIndexOf(name);
     if (at === -1) return;
     while (stack.length > at) out.push(`</${stack.pop()}>`);
   };
-  const needsBlock = (tag: string) => ["p", "h2", "h3", "h4", "ul", "ol", "blockquote", "pre", "figure", "table", "hr", "div"].includes(tag);
+  const needsBlock = (tag: string) => ["p", "h2", "h3", "h4", "ul", "ol", "blockquote", "pre", "figure", "table", "hr", ...CONTAINERS].includes(tag);
 
   for (const tok of tokens) {
+    if (styleText !== null) {
+      if (tok.t === "text") styleText += tok.v;
+      else if (tok.t === "close" && tok.name === "style") { styles.push(styleText); styleText = null; }
+      else if (tok.t === "open") styleText += "<";
+      continue;
+    }
     if (dropDepth > 0) {
       if (tok.t === "open" && tok.name === dropName && !tok.selfClose) dropDepth++;
       else if (tok.t === "close" && tok.name === dropName) dropDepth--;
@@ -264,6 +303,7 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     }
     // open tag
     let name = tok.name;
+    if (name === "style" && !tok.selfClose) { styleText = ""; continue; }
     if (DROP_CONTENT.has(name)) {
       ctx.warnings.add(`Removed a <${name}> element: that kind of content is not allowed in an article.`);
       if (!tok.selfClose && !VOID.has(name)) { dropDepth = 1; dropName = name; }
@@ -273,18 +313,17 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     if (!name || !ALLOWED[name]) continue; // unknown tag: its text stays, the tag goes
     if (++elements > MAX_ELEMENTS) { ctx.warnings.add("The article has too many elements; the rest was cut off."); break; }
 
-    if (name === "div") {
-      // The only <div> that survives is the video marker; any other div is a plain wrapper and disappears (its children stay).
-      const marker = tok.attrs["data-blog-video"];
-      const video = marker ? parseVideoUrl(marker) : null;
+    if (name === "div" && tok.attrs["data-blog-video"] !== undefined) {
+      // A video marker: validated provider + id, rewritten from scratch. Its own content is ignored.
+      const video = parseVideoUrl(tok.attrs["data-blog-video"]);
       if (video) {
         while (stack.length) out.push(`</${stack.pop()}>`);
-        out.push(`<div data-blog-video="${video.provider}:${video.videoId}"></div>`);
+        let extra = "";
+        for (const k of ["data-w", "data-wm", "data-al"] as const) { const v = tok.attrs[k] !== undefined ? (k === "data-al" ? cleanAlign(tok.attrs[k]) : cleanWidth(tok.attrs[k])) : null; if (v) extra += ` ${k}="${escAttr(v)}"`; }
+        out.push(`<div data-blog-video="${video.provider}:${video.videoId}"${extra}></div>`);
         ctx.counts.videos += 1;
-      }
-      // a wrapper div (or a bad video marker) is dropped but its children are kept; the closing tag is ignored the same way
-      if (!video && marker) ctx.warnings.add("A video link was not from an approved provider (YouTube or Vimeo) and was removed.");
-      if (video && !tok.selfClose) { dropDepth = 1; dropName = "div"; }
+      } else ctx.warnings.add("A video link was not from an approved provider (YouTube or Vimeo) and was removed.");
+      if (!tok.selfClose) { dropDepth = 1; dropName = "div"; }
       continue;
     }
 
@@ -297,7 +336,12 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
       const w = tok.attrs.width !== undefined ? rules.width(tok.attrs.width, ctx) : null;
       const h = tok.attrs.height !== undefined ? rules.height(tok.attrs.height, ctx) : null;
       if (stack.length === 0) { out.push("<p>"); stack.push("p"); }
-      out.push(`<img src="${escAttr(src)}" alt="${escAttr(alt)}"${w && h ? ` width="${w}" height="${h}"` : ""}>`);
+      let extra = "";
+      for (const k of ["data-w", "data-wm", "data-al"] as const) { const v = tok.attrs[k] !== undefined ? rules[k](tok.attrs[k], ctx) : null; if (v) extra += ` ${k}="${escAttr(v)}"`; }
+      const istyle = tok.attrs.style ?? tok.attrs["data-st"];
+      const sv = istyle !== undefined ? cleanStyleAttribute(decodeEntities(istyle), ctx.warnings) : null;
+      const ic = tok.attrs.class !== undefined ? cleanClass(tok.attrs.class) : null;
+      out.push(`<img src="${escAttr(src)}" alt="${escAttr(alt)}"${w && h ? ` width="${w}" height="${h}"` : ""}${extra}${ic ? ` class="${escAttr(ic)}"` : ""}${sv ? ` style="${escAttr(sv)}"` : ""}>`);
       ctx.counts.images += 1;
       continue;
     }
@@ -308,13 +352,13 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     if (stack.length >= MAX_DEPTH) { ctx.warnings.add("The article is nested too deeply; part of it was flattened."); continue; }
 
     // Structure repair, small and conservative: a block cannot sit inside a paragraph or a heading; a li closes the previous li.
-    if (needsBlock(name)) { while (stack.length && ["p", "h2", "h3", "h4", "strong", "em", "a", "code", "sup", "sub"].includes(stack[stack.length - 1])) out.push(`</${stack.pop()}>`); }
+    if (needsBlock(name)) { while (stack.length && ["p", "h2", "h3", "h4", "strong", "em", "a", "code", "sup", "sub", "span", "small"].includes(stack[stack.length - 1])) out.push(`</${stack.pop()}>`); }
     if (name === "li") closeTo("li");
     if (name === "tr") closeTo("tr");
     if (name === "td" || name === "th") { closeTo("td"); closeTo("th"); }
     if (name === "p") closeTo("p");
     if (["p", "h2", "h3", "h4"].includes(name) && stack.some((s) => ["h2", "h3", "h4"].includes(s))) closeTo("h2"), closeTo("h3"), closeTo("h4");
-    if (stack.length === 0 && ["strong", "em", "a", "code", "sup", "sub"].includes(name)) { out.push("<p>"); stack.push("p"); }
+    if (stack.length === 0 && ["strong", "em", "a", "code", "sup", "sub", "span", "small"].includes(name)) { out.push("<p>"); stack.push("p"); }
     if (["td", "th"].includes(name) && !stack.includes("tr")) continue;
     if (name === "li" && stack[stack.length - 1] !== "ul" && stack[stack.length - 1] !== "ol") continue;
 
@@ -325,6 +369,13 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
       const v = rule(tok.attrs[attr], ctx);
       if (v !== null) attrs += ` ${attr}="${escAttr(v)}"`;
       else if (name === "a" && attr === "href") ctx.warnings.add("A link was not an allowed address (https, mailto, tel or a page on this site) and lost its target.");
+    }
+    {
+      const styleRaw = tok.attrs.style ?? tok.attrs["data-st"];
+      const style = styleRaw !== undefined ? cleanStyleAttribute(decodeEntities(styleRaw), ctx.warnings) : null;
+      const cls = tok.attrs.class !== undefined ? cleanClass(tok.attrs.class) : null;
+      if (cls) attrs += ` class="${escAttr(cls)}"`;
+      if (style) attrs += ` style="${escAttr(style)}"`;
     }
     if (name === "a") {
       if (!attrs) { continue; } // a link with no safe target is just its text
@@ -343,7 +394,10 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     .replace(/<(strong|em|code|sup|sub)>\s*<\/\1>/g, "")
     .replace(/<(h[234])>\s*<\/\1>/g, "")
     .replace(/<figure>\s*<\/figure>/g, "");
-  html = html.replace(/\s*(<\/?(?:p|h2|h3|h4|ul|ol|li|blockquote|pre|figure|figcaption|table|thead|tbody|tr|th|td|hr)\b[^>]*>)\s*/g, "$1").trim();
+  html = html.replace(/\s*(<\/?(?:p|h2|h3|h4|ul|ol|li|blockquote|pre|figure|figcaption|table|thead|tbody|tr|th|td|hr|div|section|article|aside|header|footer|dl|dt|dd)\b[^>]*>)\s*/g, "$1").trim();
+  if (styleText !== null) styles.push(styleText);
+  const css = styles.length ? cleanStyleSheet(styles.join("\n"), ctx.warnings) : "";
+  if (css) html = `<style>${css}</style>${html}`;
   return { html, warnings: [...ctx.warnings], images: ctx.counts.images, links: ctx.counts.links, videos: ctx.counts.videos };
 }
 

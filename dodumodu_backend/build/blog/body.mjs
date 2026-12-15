@@ -5,6 +5,7 @@
 // responsive image attributes, and the video blocks (an approved provider's address + OUR OWN thumbnail; no iframe, no third-party
 // request, no script: a reader taps through to the video on the provider's site).
 import { imageUrl, srcsetFor, DEFAULT_QUALITY } from '../../../dodumodu_site/shared/scripts/imageUrls.js'
+import { createHash } from 'node:crypto'
 import { escapeHtmlAttr, escapeHtml, escapeUrl } from '../render-core.mjs'
 
 const WORDS_PER_MINUTE = 220
@@ -50,6 +51,61 @@ function videoBlock(v, ctx) {
   return `<figure class="video"><a class="video-link" href="${escapeUrl(watchUrl(v))}" rel="noopener noreferrer"><img src="${escapeUrl(url)}" srcset="${escapeHtmlAttr(srcsetFor(opts))}" sizes="${SIZES}" alt="${escapeHtmlAttr(v.thumbAlt)}"${size} loading="lazy" decoding="async"><span class="video-play" aria-hidden="true"></span><span class="video-cap">Watch: ${escapeHtml(v.title)} <span class="video-on">(opens ${escapeHtml(provider)})</span></span></a>${v.description ? `<figcaption>${escapeHtml(v.description)}</figcaption>` : ''}</figure>`
 }
 
+// ---- design layer -------------------------------------------------------------------------------------------------------------------
+// The CMS keeps a writer's design as style="" attributes, size/alignment hints (data-w / data-wm / data-al) and one scoped <style> block.
+// The pages allow NO inline CSS (their CSP admits one hashed sheet), so here every one of those becomes a class + a rule in that sheet.
+// Responsive safety is added here, not left to the writer: nothing is wider than its container, rows wrap, columns stack, floats stop on phones.
+const MOBILE = '(max-width: 640px)'
+const attr = (tag, name) => {
+  const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag)
+  return m ? m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&') : null
+}
+
+function ruleFor(tag) {
+  const style = attr(tag, 'style')
+  const w = attr(tag, 'data-w')
+  const wm = attr(tag, 'data-wm')
+  const al = attr(tag, 'data-al')
+  if (!style && !w && !wm && !al) return null
+  const decl = new Map((style ?? '').split(';').map((d) => d.split(/:(.*)/s).slice(0, 2).map((x) => x.trim())).filter(([p, v]) => p && v))
+  if (w) decl.set('width', w)
+  decl.set('max-width', decl.get('max-width') ?? '100%')
+  decl.set('box-sizing', 'border-box')
+  if (decl.get('display') === 'flex' || decl.get('display') === 'inline-flex') decl.set('flex-wrap', decl.get('flex-wrap') ?? 'wrap')
+  const phone = new Map()
+  if (decl.has('grid-template-columns')) phone.set('grid-template-columns', 'minmax(0,1fr)')
+  if (decl.has('float')) { phone.set('float', 'none'); phone.set('margin-left', '0'); phone.set('margin-right', '0') }
+  if (decl.has('width') && /px$/.test(decl.get('width')) && parseFloat(decl.get('width')) > 320) phone.set('width', '100%')
+  if (wm) phone.set('width', wm)
+  else if ((al === 'left' || al === 'right') && !decl.has('float')) phone.set('width', '100%')
+  const text = (m) => [...m].map(([k, v]) => `${k}:${v}`).join(';')
+  return { desktop: text(decl), phone: phone.size ? text(phone) : '', align: al }
+}
+
+export function designBody(html) {
+  const sheets = []
+  html = html.replace(/<style>([\s\S]*?)<\/style>/g, (all, css) => { sheets.push(css); return '' })
+  const rules = new Map() // rule text -> class
+  const lines = []
+  html = html.replace(/<([a-z][a-z0-9]*)\b([^>]*)>/g, (all, name, rest) => {
+    if (!/\s(?:style|data-w|data-wm|data-al)="/.test(rest)) return all
+    const r = ruleFor(rest)
+    const key = `${r.desktop}|${r.phone}`
+    let cls = rules.get(key)
+    if (!cls) {
+      cls = `bx${createHash('sha1').update(key).digest('hex').slice(0, 6)}`
+      rules.set(key, cls)
+      lines.push(`.${cls}{${r.desktop}}`)
+      if (r.phone) lines.push(`@media ${MOBILE}{.${cls}{${r.phone}}}`)
+    }
+    const classes = [cls, r.align ? `fa-${r.align}` : '']
+    let out = rest.replace(/\s(?:style|data-w|data-wm|data-al)="[^"]*"/g, '')
+    out = /\sclass="/.test(out) ? out.replace(/\sclass="([^"]*)"/, (m, c) => ` class="${c} ${classes.filter(Boolean).join(' ')}"`) : `${out} class="${classes.filter(Boolean).join(' ')}"`
+    return `<${name}${out}>`
+  })
+  return { html, css: [...sheets, ...lines].join('\n') }
+}
+
 /**
  * @param snapshot  the published snapshot (bodyHtml, videos, words)
  * @param ctx       { deliveryBase, imageMode }
@@ -57,7 +113,8 @@ function videoBlock(v, ctx) {
 export function transformBody(snapshot, ctx) {
   const headings = []
   const used = new Set()
-  let html = snapshot.bodyHtml
+  const designed = designBody(snapshot.bodyHtml)
+  let html = designed.html
 
   html = html.replace(/<(h[234])>([\s\S]*?)<\/\1>/g, (all, tag, inner) => {
     const text = plain(inner)
@@ -71,5 +128,5 @@ export function transformBody(snapshot, ctx) {
   html = html.replace(/<div data-blog-video="([a-z]+:[^"]+)"><\/div>/g, (all, key) => videoBlock(videos.get(key), ctx))
 
   const words = snapshot.words ?? plain(html).split(' ').filter(Boolean).length
-  return { html, headings, words, minutes: readingMinutes(words) }
+  return { html, css: designed.css, headings, words, minutes: readingMinutes(words) }
 }

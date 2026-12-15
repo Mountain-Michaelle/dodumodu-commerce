@@ -206,6 +206,64 @@ export function openModal({ title, render, width = "wide" }) {
   return { close, body };
 }
 
+/**
+ * Asks for one or more short values in the app's own dialog (never window.prompt: that is a browser box that looks foreign and cannot
+ * be styled, translated or tested). Resolves to { name: value } or null when cancelled.
+ *   promptDialog({ title: "New article", fields: [{ name: "title", label: "Working title", required: true }] })
+ * field: { name, label, value, placeholder, type = "text", hint, required, pattern (RegExp), multiline, autocomplete, inputmode }
+ */
+export function promptDialog({ title, body = null, fields, confirmLabel = "OK", cancelLabel = "Cancel", danger = false }) {
+  return new Promise((resolve) => {
+    const previous = document.activeElement;
+    const done = (value) => {
+      overlay.remove();
+      document.removeEventListener("keydown", onKey, true);
+      if (previous && previous.focus) previous.focus();
+      resolve(value);
+    };
+    const inputs = fields.map((f) => {
+      const input = el(f.multiline ? "textarea" : "input", {
+        class: f.multiline ? "input textarea" : "input", name: f.name, value: f.value ?? "", placeholder: f.placeholder || "",
+        autocomplete: f.autocomplete || "off", ...(f.multiline ? { rows: 4 } : { type: f.type || "text" }),
+        ...(f.inputmode ? { inputmode: f.inputmode } : {}),
+      });
+      if (f.multiline) input.value = f.value ?? "";
+      const error = el("p", { class: "field-error", role: "alert" });
+      return { f, input, error, wrap: el("label", { class: "dialog-confirm" }, el("span", { class: "field-label", text: f.label }), input, f.hint ? el("span", { class: "hint", text: f.hint }) : null, error) };
+    });
+    const submit = () => {
+      const result = {};
+      let bad = null;
+      for (const { f, input, error } of inputs) {
+        const v = input.value.trim();
+        let msg = "";
+        if (f.required && !v) msg = "This is required.";
+        else if (v && f.pattern && !f.pattern.test(v)) msg = f.patternMessage || "That does not look right.";
+        error.textContent = msg;
+        if (msg && !bad) bad = input;
+        result[f.name] = v;
+      }
+      if (bad) { bad.focus(); return; }
+      done(result);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); done(null); }
+      else if (e.key === "Enter" && !e.shiftKey && e.target && e.target.tagName !== "TEXTAREA" && e.target.tagName !== "BUTTON") { e.preventDefault(); submit(); }
+    };
+    const overlay = el("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) done(null); } },
+      el("form", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title, novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } },
+        el("h2", { class: "dialog-title", text: title }),
+        body ? el("div", { class: "dialog-body" }, typeof body === "string" ? el("p", { text: body }) : body) : null,
+        ...inputs.map((i) => i.wrap),
+        el("div", { class: "dialog-actions" },
+          el("button", { class: "button", type: "button", text: cancelLabel, onclick: () => done(null) }),
+          el("button", { class: danger ? "button button-danger" : "button button-primary", type: "submit", text: confirmLabel }))));
+    document.body.append(overlay);
+    document.addEventListener("keydown", onKey, true);
+    inputs[0]?.input.focus();
+  });
+}
+
 /* --------------------------------------------------------- status badge */
 
 /**
