@@ -20,9 +20,9 @@ test("script, style, iframe, svg and their content are removed completely", () =
   }
 });
 
-test("event handlers, style, class, id and unknown attributes never survive", () => {
+test("event handlers, id and unknown attributes never survive; style and class only in their cleaned, namespaced form", () => {
   const out = clean('<p onclick="x()" style="color:red" class="a" id="b" data-x="1" onmouseover=alert(1)>hi</p>');
-  assert.equal(out, "<p>hi</p>");
+  assert.equal(out, '<p class="u-a" style="color:red">hi</p>');
 });
 
 test("javascript:, data:, vbscript: and entity-disguised links lose their target", () => {
@@ -62,8 +62,8 @@ test("alt and text are escaped again, so quotes and angle brackets cannot reopen
 test("video markers: approved providers and valid ids only", () => {
   assert.equal(clean('<div data-blog-video="youtube:dQw4w9WgXcQ"></div>'), '<div data-blog-video="youtube:dQw4w9WgXcQ"></div>');
   assert.equal(clean('<div data-blog-video="vimeo:123456789"><script>x</script></div>'), '<div data-blog-video="vimeo:123456789"></div>');
-  assert.equal(clean('<div data-blog-video="evil:abc">text</div>'), "<p>text</p>");
-  assert.equal(clean('<div data-blog-video="youtube:short">text</div>'), "<p>text</p>");
+  assert.equal(clean('<p>a</p><div data-blog-video="evil:abc">text</div>'), "<p>a</p>");
+  assert.equal(clean('<p>a</p><div data-blog-video="youtube:short">text</div>'), "<p>a</p>");
   assert.deepEqual(parseVideoUrl("https://youtu.be/dQw4w9WgXcQ"), { provider: "youtube", videoId: "dQw4w9WgXcQ" });
   assert.deepEqual(parseVideoUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3"), { provider: "youtube", videoId: "dQw4w9WgXcQ" });
   assert.deepEqual(parseVideoUrl("https://vimeo.com/123456789"), { provider: "vimeo", videoId: "123456789" });
@@ -97,4 +97,43 @@ test("idempotent: sanitizing the output again changes nothing", () => {
 
 test("htmlToText reads our own output", () => {
   assert.equal(htmlToText("<h2>A</h2><p>b &amp; c</p><ul><li>d</li></ul>"), "A b & c d");
+});
+
+// ---- design layer ----
+import { cleanStyleAttribute, cleanStyleSheet, cleanWidth } from "./blogCss";
+
+test("pasted HTML source (escaped text) becomes real markup; real code samples and mixed content are left alone", () => {
+  const pasted = sanitizeBlogHtml("<br><p>&lt;article&gt; &lt;h2&gt;Title&lt;/h2&gt;<br>&lt;p&gt;Hi &amp;amp; bye&lt;/p&gt; &lt;/article&gt;</p>").html;
+  assert.match(pasted, /<h2>Title<\/h2>/);
+  assert.doesNotMatch(pasted, /&lt;h2/);
+  const code = sanitizeBlogHtml("<p>Use</p><pre><code>&lt;div&gt;&lt;p&gt;x&lt;/p&gt;&lt;/div&gt;</code></pre>").html;
+  assert.match(code, /&lt;div&gt;/);
+});
+
+test("styles are rebuilt from an allow-list: layout kept, url()/position/negative margins/widths over 100% refused", () => {
+  const s = cleanStyleAttribute("display:flex; color:#333; position:fixed; background:url(//evil/x.png); margin:-20px; width:150%; width:40%; behavior:x; padding:12px 16px");
+  assert.equal(s, "display:flex;color:#333;width:40%;padding:12px 16px");
+  assert.equal(cleanStyleAttribute("background-image:linear-gradient(135deg,#fde,#fed)"), "background-image:linear-gradient(135deg,#fde,#fed)");
+  assert.equal(cleanStyleAttribute("width:expression(alert(1))"), null);
+  assert.equal(cleanWidth("120%"), null);
+  assert.equal(cleanWidth("320px"), "320px");
+});
+
+test("a <style> block is scoped under the article, classes are namespaced, unsafe rules and selectors are dropped, and re-sanitizing is stable", () => {
+  const first = sanitizeBlogHtml('<style>body{color:#222} .card{padding:10px} #x{color:red} @import url(//evil.css); .card>p{margin:0}</style><div class="card"><p>x</p></div>').html;
+  assert.match(first, /^<style>\.prose\{color:#222\}\n\.prose \.u-card\{padding:10px\}\n\.prose \.u-card > p\{margin:0\}<\/style>/);
+  assert.doesNotMatch(first, /#x|import|evil/);
+  assert.match(first, /<div class="u-card"><p>x<\/p><\/div>/);
+  assert.equal(sanitizeBlogHtml(first).html, first);
+  assert.equal(cleanStyleSheet("@media (max-width:600px){.a{color:red}}"), "@media (max-width:600px){.prose .u-a{color:red}}");
+});
+
+test("size and alignment hints survive on figures, images and video markers; junk values do not", () => {
+  const h = sanitizeBlogHtml('<figure data-w="40%" data-wm="100%" data-al="left" onclick="x"><img src="/media/a.jpg" alt="a" data-w="999%"></figure><div data-blog-video="youtube:abcdefghijk" data-w="60%" data-al="center"></div>').html;
+  assert.equal(h, '<figure data-w="40%" data-wm="100%" data-al="left"><img src="/media/a.jpg" alt="a"></figure><div data-blog-video="youtube:abcdefghijk" data-w="60%" data-al="center"></div>');
+});
+
+test("nothing script-like survives the design layer", () => {
+  const h = sanitizeBlogHtml('<div style="x:y" class="a b" id="i" onmouseover="e()"><span style="color:red;background:url(javascript:1)">t</span><script>1</script></div>').html;
+  assert.doesNotMatch(h, /onmouseover|javascript|<script|id=/);
 });

@@ -2,7 +2,7 @@ import { el } from "./dom.js";
 import { api, v2api } from "./api.js";
 import {
   adminTable, adminField, fieldset, saveBar, readForm, applyFieldErrors,
-  statusBadge, toast, toastError, openModal, confirmDialog, definitionList,
+  statusBadge, toast, toastError, openModal, confirmDialog, promptDialog, definitionList,
 } from "./ui.js";
 
 // Access helpers shared by users.js: create/edit forms, the registry-driven
@@ -123,7 +123,11 @@ export async function withStepUpRetry(run) {
     return await run();
   } catch (err) {
     if (err?.status !== 403) throw err;
-    const code = window.prompt("Re-enter your authenticator code to confirm this sensitive action:");
+    const answer = await promptDialog({
+      title: "Confirm this action", body: "Re-enter your authenticator code to confirm this sensitive action.", confirmLabel: "Confirm",
+      fields: [{ name: "code", label: "Authenticator code", required: true, inputmode: "numeric", autocomplete: "one-time-code", placeholder: "123456" }],
+    });
+    const code = answer && answer.code;
     if (!code) throw err;
     // Step-up lives on /auth (authRoute), NOT under /admin-v2 (v2api).
     // api.post builds ${ADMIN_BASE}${path} -> ${ADMIN_BASE}/auth/stepup,

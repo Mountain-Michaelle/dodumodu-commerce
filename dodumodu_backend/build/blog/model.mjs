@@ -45,6 +45,7 @@ export function postFromSnapshot(s, ctx) {
     featured: Boolean(s.featured),
     featuredOrder: s.featuredOrder ?? 0,
     html: body.html,
+    css: body.css,
     headings: body.headings,
     words: body.words,
     minutes: body.minutes,
