@@ -145,3 +145,11 @@ test("a snapshot saved while pasted HTML was escaped text is repaired by sanitiz
   assert.doesNotMatch(fixed, /&lt;|&gt;/);
   assert.equal(sanitizeBlogHtml(fixed).html, fixed);
 });
+
+test("fuller HTML a writer would expect is accepted: mark, kbd, details/summary, del/ins, abbr; styles and classes on them are cleaned", () => {
+  const h = clean('<details><summary>More</summary><p>Use <kbd>Ctrl</kbd> <mark style="background:#ff0">now</mark> <del>old</del><ins>new</ins> <abbr title="Sun protection factor" onclick="x">SPF</abbr></p></details><address>Lagos</address>');
+  assert.match(h, /<details><summary>More<\/summary><p>Use <kbd>Ctrl<\/kbd> <mark style="background:#ff0">now<\/mark>/);
+  assert.match(h, /<del>old<\/del><ins>new<\/ins> <abbr title="Sun protection factor">SPF<\/abbr>/);
+  assert.doesNotMatch(h, /onclick/);
+  assert.match(h, /<address>Lagos<\/address>/);
+});

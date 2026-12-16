@@ -79,6 +79,7 @@ const ALLOWED: Record<string, Record<string, AttrRule>> = {
   p: {}, h2: {}, h3: {}, h4: {}, strong: {}, em: {}, ul: {}, ol: {}, li: {}, blockquote: {}, br: {}, hr: {}, code: {}, pre: {},
   sup: {}, sub: {}, figcaption: {}, table: {}, thead: {}, tbody: {}, tr: {}, th: {}, td: {}, div: {},
   section: {}, article: {}, aside: {}, header: {}, footer: {}, span: {}, small: {}, dl: {}, dt: {}, dd: {},
+  mark: {}, u: {}, s: {}, del: {}, ins: {}, kbd: {}, cite: {}, q: {}, abbr: { title: (v) => clean(v, 200) }, time: {}, details: {}, summary: {}, address: {},
   figure: { "data-w": (v) => cleanWidth(v), "data-wm": (v) => cleanWidth(v), "data-al": (v) => cleanAlign(v) },
   a: { href: (v) => safeHref(v) },
   img: {
@@ -92,7 +93,7 @@ const ALLOWED: Record<string, Record<string, AttrRule>> = {
   },
 };
 const CONTAINERS = ["div", "section", "article", "aside", "header", "footer", "dl"];
-const RENAME: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4", strike: "", s: "", u: "", del: "", ins: "", mark: "", main: "div", nav: "div" };
+const RENAME: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4", strike: "s", main: "div", nav: "div" };
 const VOID = new Set(["br", "hr", "img"]);
 // Elements whose CONTENT is code or data, not prose: dropped completely, text included.
 const DROP_CONTENT = new Set([
@@ -275,7 +276,7 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     if (at === -1) return;
     while (stack.length > at) out.push(`</${stack.pop()}>`);
   };
-  const needsBlock = (tag: string) => ["p", "h2", "h3", "h4", "ul", "ol", "blockquote", "pre", "figure", "table", "hr", ...CONTAINERS].includes(tag);
+  const needsBlock = (tag: string) => ["p", "h2", "h3", "h4", "ul", "ol", "blockquote", "pre", "figure", "table", "hr", "details", "address", ...CONTAINERS].includes(tag);
 
   for (const tok of tokens) {
     if (styleText !== null) {

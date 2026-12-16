@@ -120,15 +120,27 @@
 .prose hr { border: 0; border-top: 1px solid var(--color-border); margin: 2.2em 0; }
 .prose img { border-radius: 14px; }
 .prose figure { margin-left: 0; margin-right: 0; }
-.prose figure img { display: block; width: 100%; }
-/* Size and position set in the editor. Desktop width/mobile width come from the per-article sheet; these are the positions. */
-.fa-left, .fa-right { width: 100%; }
+.prose figure img { display: block; }
+/* Size and position set in the editor. Desktop width/mobile width come from the per-article sheet; these are the positions.
+   A picture or video keeps the place it was given on every screen: floated ones wrap text beside them (wide screens), and on phones they
+   become full-width blocks in the same reading order. The picture always fills its own box, so text can never run over it. */
+.prose { display: flow-root; }
+.prose figure { position: relative; margin-top: 1.2em; margin-bottom: 1.2em; }
+.prose figure img { width: 100%; height: auto; }
+.fa-left, .fa-right, .fa-center { width: 100%; }
 @media (min-width: 641px) {
-  .fa-left { float: left; width: 50%; margin: .35em 1.5em 1em 0; }
-  .fa-right { float: right; width: 50%; margin: .35em 0 1em 1.5em; }
+  .prose figure.fa-left { float: left; margin: .35em 1.5em 1em 0; }
+  .prose figure.fa-right { float: right; margin: .35em 0 1em 1.5em; }
+  .prose figure.fa-left:not([class*="bx"]), .prose figure.fa-right:not([class*="bx"]) { width: 50%; }
+  .prose h2, .prose h3, .prose hr, .prose table, .prose pre, .prose blockquote, .prose .table-wrap { clear: both; }
 }
-.fa-center { margin-left: auto; margin-right: auto; }
-.fa-full { width: 100%; clear: both; }
+.prose figure.fa-center { margin-left: auto; margin-right: auto; }
+.prose figure.fa-full { width: 100%; clear: both; float: none; }
+.prose details { padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 12px; }
+.prose summary { cursor: pointer; font-weight: 600; color: var(--h-ink); }
+.prose mark { background: #fff3c4; color: inherit; padding: 0 .15em; border-radius: 3px; }
+.prose kbd { padding: 1px 6px; border: 1px solid var(--color-border); border-bottom-width: 2px; border-radius: 6px; font: .85em ui-monospace, Menlo, Consolas, monospace; }
+.prose address { font-style: normal; }
 .prose figure.video { max-width: 100%; }
 .prose figcaption { margin-top: 8px; font-size: .875rem; text-align: center; color: var(--color-text-muted); }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }

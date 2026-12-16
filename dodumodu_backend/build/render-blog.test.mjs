@@ -102,6 +102,15 @@ test('video blocks are plain links to the provider (no iframe, no script) and th
   assert.doesNotMatch(t.html, /<iframe|<script/)
 })
 
+test('a positioned video keeps its position and size classes on the published block (it used to lose them and never render)', () => {
+  const s = snap({ id: 1, slug: 'v', bodyHtml: '<p>a</p><div data-blog-video="youtube:abcdefghijk" data-w="40%" data-wm="100%" data-al="right"></div><p>b</p>', videos: [{ provider: 'youtube', videoId: 'abcdefghijk', title: 'Demo', description: '', thumbKey: 'uploads/2026/t.webp', thumbAlt: 'thumb', thumbWidth: 640, thumbHeight: 360 }] })
+  const t = transformBody(s, CTX)
+  assert.match(t.html, /<figure class="video bx[0-9a-f]{6} fa-right">/)
+  assert.doesNotMatch(t.html, /data-blog-video/)
+  assert.match(t.css, /width:40%/)
+  assert.match(t.css, /@media \(max-width: 640px\)\{\.bx[0-9a-f]{6}\{width:100%\}\}/)
+})
+
 test('an article whose canonical points elsewhere stays reachable but is not offered in the sitemap', () => {
   const r = render(model([snap({ id: 1, slug: 'a' }), snap({ id: 2, slug: 'b', canonicalUrl: 'https://elsewhere.example/original/' })]))
   const paths = r.entries.map((e) => e.path)

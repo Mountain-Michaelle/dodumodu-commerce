@@ -41,14 +41,14 @@ function responsiveImg(attrs, ctx) {
 const PROVIDER = { youtube: 'YouTube', vimeo: 'Vimeo' }
 const watchUrl = (v) => (v.provider === 'youtube' ? `https://www.youtube.com/watch?v=${v.videoId}` : `https://vimeo.com/${v.videoId}`)
 
-function videoBlock(v, ctx) {
+function videoBlock(v, ctx, cls = '') {
   if (!v?.thumbKey) return ''
   const opts = { key: v.thumbKey, slot: 'gallery', mode: ctx.imageMode, deliveryBase: ctx.deliveryBase }
   const url = imageUrl({ ...opts, width: 720, quality: DEFAULT_QUALITY.gallery })
   if (!url) return ''
   const size = v.thumbWidth && v.thumbHeight ? ` width="${v.thumbWidth}" height="${v.thumbHeight}"` : ''
   const provider = PROVIDER[v.provider] ?? 'the video site'
-  return `<figure class="video"><a class="video-link" href="${escapeUrl(watchUrl(v))}" rel="noopener noreferrer"><img src="${escapeUrl(url)}" srcset="${escapeHtmlAttr(srcsetFor(opts))}" sizes="${SIZES}" alt="${escapeHtmlAttr(v.thumbAlt)}"${size} loading="lazy" decoding="async"><span class="video-play" aria-hidden="true"></span><span class="video-cap">Watch: ${escapeHtml(v.title)} <span class="video-on">(opens ${escapeHtml(provider)})</span></span></a>${v.description ? `<figcaption>${escapeHtml(v.description)}</figcaption>` : ''}</figure>`
+  return `<figure class="video${cls ? ` ${cls}` : ''}"><a class="video-link" href="${escapeUrl(watchUrl(v))}" rel="noopener noreferrer"><img src="${escapeUrl(url)}" srcset="${escapeHtmlAttr(srcsetFor(opts))}" sizes="${SIZES}" alt="${escapeHtmlAttr(v.thumbAlt)}"${size} loading="lazy" decoding="async"><span class="video-play" aria-hidden="true"></span><span class="video-cap">Watch: ${escapeHtml(v.title)} <span class="video-on">(opens ${escapeHtml(provider)})</span></span></a>${v.description ? `<figcaption>${escapeHtml(v.description)}</figcaption>` : ''}</figure>`
 }
 
 // ---- design layer -------------------------------------------------------------------------------------------------------------------
@@ -125,7 +125,8 @@ export function transformBody(snapshot, ctx) {
   })
   html = html.replace(/<img\b([^>]*)>/g, (all, attrs) => responsiveImg(attrs, ctx))
   const videos = new Map((snapshot.videos ?? []).map((v) => [`${v.provider}:${v.videoId}`, v]))
-  html = html.replace(/<div data-blog-video="([a-z]+:[^"]+)"><\/div>/g, (all, key) => videoBlock(videos.get(key), ctx))
+  // The marker may already carry the position/size classes designBody gave it: they move onto the video block so it stays where it was put.
+  html = html.replace(/<div data-blog-video="([a-z]+:[^"]+)"([^>]*)><\/div>/g, (all, key, rest) => videoBlock(videos.get(key), ctx, /\sclass="([^"]*)"/.exec(rest)?.[1] ?? ''))
 
   const words = snapshot.words ?? plain(html).split(' ').filter(Boolean).length
   return { html, css: designed.css, headings, words, minutes: readingMinutes(words) }
