@@ -4,6 +4,8 @@ import type { Env } from "../env";
 import { createDb } from "../db";
 import { publishesRepo } from "../data/publishesRepo";
 import { blogRepo } from "../data/blogRepo";
+import { sanitizeBlogHtml } from "../services/blogSanitizer";
+import { mediaOriginsOf } from "../services/blogService";
 import { siteBuildsRepo, IN_FLIGHT, type IntendedPublication } from "../data/siteBuildsRepo";
 import { isUsableSecret, secureEqual } from "../shared/secureEqual";
 import { readBuildId, readPublishVersion } from "../services/storefrontStatus";
@@ -58,16 +60,26 @@ ciRoute.get("/snapshots", async (c) => {
   });
 });
 
+// Every body is run through the sanitiser ONE MORE TIME on its way to the build. It is idempotent for clean snapshots; for older ones it
+// repairs what the current rules would have changed (e.g. HTML pasted as visible text becomes real markup), so the rendered page never depends
+// on when the article was last saved, and the build never receives markup this version of the rules would not have produced.
+function cleanSnapshot(snapshot: unknown, mediaOrigins: string[]) {
+  const snap = snapshot as { bodyHtml?: string } | null;
+  if (!snap || typeof snap.bodyHtml !== "string") return snapshot;
+  return { ...snap, bodyHtml: sanitizeBlogHtml(snap.bodyHtml, { mediaOrigins }).html };
+}
+
 // The LIVE blog: every published article's frozen snapshot, and the old-address redirects. Read once per build; the public site never
 // asks for it again. `?summary=1` leaves the bodies out (the verifier only needs to know what should be live).
 ciRoute.get("/blog", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const [live, redirects] = await Promise.all([blogRepo.listLive(db), blogRepo.liveRedirects(db)]);
   const summary = c.req.query("summary") === "1";
+  const mediaOrigins = mediaOriginsOf(c.env);
   return c.json({
     posts: live.map((r) => (summary
       ? { slug: r.slug, hash: r.hash, indexable: (r.snapshot as { indexable?: boolean } | null)?.indexable !== false }
-      : r.snapshot)),
+      : cleanSnapshot(r.snapshot, mediaOrigins))),
     redirects,
   });
 });

@@ -1,3 +1,4 @@
+import { recoverEscapedMarkup } from "../../services/blogSanitizer";
 import { Hono } from "hono";
 import type { Env } from "../../env";
 import { z } from "zod";
@@ -166,7 +167,8 @@ export function blogRoutes() {
     requirePermissionOf(c, PERMISSIONS.blogRead);
     const post = await blogRepo.findById(createDb(c.env.DATABASE_URL), Number(c.req.param("id")));
     if (!post) throw new NotFoundError("Blog post", Number(c.req.param("id")));
-    return c.json(await detail(c, post));
+    // An article saved before pasted HTML source was understood opens in the editor as the markup it was meant to be.
+    return c.json(await detail(c, { ...post, bodyHtml: recoverEscapedMarkup(post.bodyHtml) }));
   });
 
   route.post("/", async (c) => {

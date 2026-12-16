@@ -137,3 +137,11 @@ test("nothing script-like survives the design layer", () => {
   const h = sanitizeBlogHtml('<div style="x:y" class="a b" id="i" onmouseover="e()"><span style="color:red;background:url(javascript:1)">t</span><script>1</script></div>').html;
   assert.doesNotMatch(h, /onmouseover|javascript|<script|id=/);
 });
+
+test("a snapshot saved while pasted HTML was escaped text is repaired by sanitizing it again (what /ci/blog does)", () => {
+  const old = "<br><p>&lt;article&gt;  &lt;p&gt;Walk into a skincare store.&lt;/p&gt;<br>  &lt;h2&gt;Understanding skin&lt;/h2&gt;<br>  &lt;p&gt;Skin types.&lt;/p&gt;&lt;/article&gt;</p>";
+  const fixed = sanitizeBlogHtml(old).html;
+  assert.match(fixed, /<h2>Understanding skin<\/h2>/);
+  assert.doesNotMatch(fixed, /&lt;|&gt;/);
+  assert.equal(sanitizeBlogHtml(fixed).html, fixed);
+});

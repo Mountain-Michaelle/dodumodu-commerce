@@ -1,6 +1,6 @@
 import { el, formatDateTime } from "../dom.js";
 import { api } from "../api.js";
-import { toast, toastError, openModal, definitionList } from "../ui.js";
+import { toast, toastError, openModal, definitionList, promptDialog } from "../ui.js";
 
 // The spam-flagging pieces of the orders console.
 //
@@ -42,58 +42,17 @@ function reasonProblem(value) {
  * Escape and outside-click close without saving; Enter does NOT submit, because a
  * stray newline in the text should never create a permanent record.
  */
-function askForReason({ title, description, confirmLabel, danger }) {
-  return new Promise((resolve) => {
-    let textarea;
-    let error;
-    let confirmButton;
-
-    const done = (value) => {
-      overlay.remove();
-      document.removeEventListener("keydown", onKey);
-      resolve(value);
-    };
-    // Enter is captured only to stop the textarea submitting anything. There is no
-    // form here, so this is belt-and-braces against a browser default.
-    const onKey = (e) => {
-      if (e.key === "Escape") done(null);
-    };
-
-    const validate = () => {
-      const problem = reasonProblem(textarea.value);
-      confirmButton.disabled = Boolean(problem);
-      error.textContent = problem || "";
-      return !problem;
-    };
-
-    textarea = el("textarea", {
-      class: "input",
-      rows: "4",
+/** Ask for a reason in the shared dialog. Returns it (whitespace collapsed) or null. Enter inserts a line, it never submits. */
+async function askForReason({ title, description, confirmLabel, danger }) {
+  const answer = await promptDialog({
+    title, body: description, confirmLabel, danger,
+    fields: [{
+      name: "reason", label: "Reason (required)", multiline: true, required: true,
       placeholder: "For example: repeated fake orders using different phone numbers",
-      oninput: validate,
-    });
-    error = el("p", { class: "field-error" });
-    confirmButton = el("button", {
-      class: danger ? "button button-danger" : "button button-primary",
-      type: "button", text: confirmLabel, disabled: true,
-      onclick: () => { if (validate()) done(textarea.value.trim().replace(/\s+/g, " ")); },
-    });
-
-    const overlay = el("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) done(null); } },
-      el("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
-        el("h2", { class: "dialog-title", text: title }),
-        el("div", { class: "dialog-body" },
-          el("p", { text: description }),
-          el("label", { class: "stack" }, el("span", { class: "muted", text: "Reason (required)" }), textarea),
-          error),
-        el("div", { class: "dialog-actions" },
-          el("button", { class: "button", type: "button", text: "Cancel", onclick: () => done(null) }),
-          confirmButton)));
-
-    document.body.append(overlay);
-    document.addEventListener("keydown", onKey);
-    textarea.focus();
+      validate: (v) => reasonProblem(v) || "",
+    }],
   });
+  return answer ? answer.reason.trim().replace(/\s+/g, " ") : null;
 }
 
 /**

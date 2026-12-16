@@ -1,6 +1,6 @@
 import { el, mount, formatDateTime, clipped } from "../dom.js";
 import { api } from "../api.js";
-import { toast, toastError, errorState, adminTable } from "../ui.js";
+import { toast, toastError, errorState, adminTable, promptDialog } from "../ui.js";
 
 // The Blocked screen: who and what is currently being turned away, and why.
 //
@@ -27,54 +27,17 @@ const DURATIONS = [
   { value: null, label: "Until released (permanent)" },
 ];
 
-function askForReason({ title, description, confirmLabel, danger, placeholder }) {
-  return new Promise((resolve) => {
-    let textarea, error, confirmButton;
-    const done = (value) => {
-      overlay.remove();
-      document.removeEventListener("keydown", onKey);
-      resolve(value);
-    };
-    const onKey = (event) => {
-      if (event.key === "Escape") { event.preventDefault(); done(null); }
-    };
-    const validate = () => {
-      const reason = (textarea.value || "").trim().replace(/\s+/g, " ");
-      // The server owns the real rule. This only stops an obviously-empty reason
-      // from costing a round trip.
-      const problem = reason.length < 12
-        ? "At least 12 characters, so this can be reviewed later."
-        : null;
-      confirmButton.disabled = Boolean(problem);
-      error.textContent = problem || "";
-      return !problem;
-    };
-
-    textarea = el("textarea", {
-      class: "input", rows: "4", placeholder, oninput: validate,
-    });
-    error = el("p", { class: "field-error" });
-    confirmButton = el("button", {
-      class: danger ? "button button-danger" : "button button-primary",
-      type: "button", text: confirmLabel, disabled: true,
-      onclick: () => { if (validate()) done(textarea.value.trim().replace(/\s+/g, " ")); },
-    });
-    const overlay = el("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) done(null); } },
-      el("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
-        el("h2", { class: "dialog-title", text: title }),
-        el("div", { class: "dialog-body" },
-          el("p", { text: description }),
-          el("label", { class: "stack" },
-            el("span", { class: "muted", text: "Reason (required)" }), textarea),
-          error),
-        el("div", { class: "dialog-actions" },
-          el("button", { class: "button", type: "button", text: "Cancel", onclick: () => done(null) }),
-          confirmButton)));
-
-    document.body.append(overlay);
-    document.addEventListener("keydown", onKey);
-    textarea.focus();
+/** A required, reviewable reason, asked in the shared dialog. Resolves to the reason (whitespace collapsed) or null. */
+async function askForReason({ title, description, confirmLabel, danger, placeholder }) {
+  const answer = await promptDialog({
+    title, body: description, confirmLabel, danger,
+    fields: [{
+      name: "reason", label: "Reason (required)", multiline: true, placeholder, required: true,
+      // The server owns the real rule; this only stops an obviously-empty reason from costing a round trip.
+      validate: (v) => (v.trim().replace(/\s+/g, " ").length < 12 ? "At least 12 characters, so this can be reviewed later." : ""),
+    }],
   });
+  return answer ? answer.reason.replace(/\s+/g, " ") : null;
 }
 /** Release a block. One click is not enough; a release is also a decision. */
 export async function releaseBlock(block, onDone) {
