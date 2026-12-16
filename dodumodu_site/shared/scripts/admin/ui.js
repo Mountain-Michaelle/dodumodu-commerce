@@ -210,7 +210,7 @@ export function openModal({ title, render, width = "wide" }) {
  * Asks for one or more short values in the app's own dialog (never window.prompt: that is a browser box that looks foreign and cannot
  * be styled, translated or tested). Resolves to { name: value } or null when cancelled.
  *   promptDialog({ title: "New article", fields: [{ name: "title", label: "Working title", required: true }] })
- * field: { name, label, value, placeholder, type = "text", hint, required, pattern (RegExp), multiline, autocomplete, inputmode }
+ * field: { name, label, value, placeholder, type = "text", hint, required, pattern (RegExp), validate (v) => message|"", multiline, autocomplete, inputmode }
  */
 export function promptDialog({ title, body = null, fields, confirmLabel = "OK", cancelLabel = "Cancel", danger = false }) {
   return new Promise((resolve) => {
@@ -239,6 +239,7 @@ export function promptDialog({ title, body = null, fields, confirmLabel = "OK", 
         let msg = "";
         if (f.required && !v) msg = "This is required.";
         else if (v && f.pattern && !f.pattern.test(v)) msg = f.patternMessage || "That does not look right.";
+        else if (f.validate) msg = f.validate(v) || "";
         error.textContent = msg;
         if (msg && !bad) bad = input;
         result[f.name] = v;

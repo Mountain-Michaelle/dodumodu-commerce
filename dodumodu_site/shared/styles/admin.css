@@ -924,8 +924,10 @@ p:last-child { margin-bottom: 0; }
   background: rgba(16, 24, 40, .45);
   overflow-y: auto;
 }
+/* Centered in the window, never stuck to the top. `margin: auto` centers a short box and, unlike align-items:center, lets a tall one start
+   at the top and scroll instead of being cut off. Every confirm, prompt, 2FA and reason dialog uses these two classes. */
 .modal, .dialog {
-  width: 100%; background: var(--surface);
+  margin: auto; width: 100%; background: var(--surface);
   border-radius: var(--radius); box-shadow: var(--shadow-lg);
   animation: rise .12s ease-out;
 }
@@ -1353,7 +1355,7 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 
 /* Blog editor */
 .rte-bar { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .375rem; }
-.rte { min-height: 16rem; max-height: 32rem; overflow: auto; padding: .75rem; border: 1px solid var(--color-border, #ccc); border-radius: .5rem; background: #fff; }
+.rte { min-height: 16rem; overflow: visible; padding: .75rem; border: 1px solid var(--color-border, #ccc); border-radius: .5rem; background: #fff; }
 .rte:focus { outline: 2px solid var(--color-accent, #1f2a44); outline-offset: 1px; }
 .rte img { max-width: 100%; height: auto; }
 .rte-source { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .8125rem; }
@@ -1370,7 +1372,8 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .blog-preview-cover { max-width: 100%; height: auto; border-radius: .5rem; }
 .rte figure { margin: .5rem 0; }
 .rte figure img { display: block; width: 100%; height: auto; }
-.rte-picked { outline: 2px solid var(--color-accent, #1f2a44); outline-offset: 2px; cursor: move; }
+.rte-picked { cursor: move; touch-action: pan-y; }
+.rte-moving, .rte-moving * { user-select: none; cursor: grabbing; }
 .rte-video { padding: 1.25rem; border: 1px dashed var(--color-border, #bbb); border-radius: .5rem; background: #f4f1ee; text-align: center; color: #555; cursor: move; }
 .rte-inspector { display: grid; gap: .5rem; margin-bottom: .5rem; padding: .75rem; border: 1px solid var(--color-border, #ccc); border-radius: .5rem; background: #faf8f6; }
 .rte-inspector-row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; }
@@ -1378,3 +1381,19 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-inspector input[type="number"] { width: 5.5rem; }
 .rte-inline { display: flex; align-items: center; gap: .375rem; }
 .rte::after { content: ""; display: block; clear: both; }
+
+/* Picture frame: handles at corners and edges (resize), grip (move), tip (live size), drop line (where it will land). */
+.rte-stage { position: relative; }
+.rte-frame { position: absolute; z-index: 5; border: 2px solid var(--color-accent, #1f2a44); pointer-events: none; box-sizing: border-box; }
+.rte-h { position: absolute; width: 14px; height: 14px; margin: -8px 0 0 -8px; background: #fff; border: 2px solid var(--color-accent, #1f2a44); border-radius: 4px; box-sizing: border-box; pointer-events: auto; touch-action: none; }
+.rte-h-nw { left: 0; top: 0; cursor: nwse-resize; } .rte-h-n { left: 50%; top: 0; cursor: ns-resize; } .rte-h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.rte-h-e { left: 100%; top: 50%; cursor: ew-resize; } .rte-h-se { left: 100%; top: 100%; cursor: nwse-resize; } .rte-h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.rte-h-sw { left: 0; top: 100%; cursor: nesw-resize; } .rte-h-w { left: 0; top: 50%; cursor: ew-resize; }
+.rte-grip { position: absolute; left: 50%; top: -38px; width: 34px; height: 28px; margin-left: -17px; display: flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--color-accent, #1f2a44); color: #fff; cursor: grab; pointer-events: auto; touch-action: none; user-select: none; }
+.rte-tip { position: absolute; left: 50%; bottom: -34px; transform: translateX(-50%); padding: 3px 9px; border-radius: 6px; background: #111; color: #fff; font-size: .75rem; white-space: nowrap; pointer-events: none; }
+.rte-drop { position: absolute; z-index: 4; height: 3px; border-radius: 2px; background: var(--color-accent, #1f2a44); pointer-events: none; }
+.rte-on { background: var(--color-accent, #1f2a44); color: #fff; }
+@media (pointer: coarse) { .rte-h { width: 22px; height: 22px; margin: -12px 0 0 -12px; } }
+
+.rte-grow { flex: 1 1 14rem; min-width: 0; }
+.rte-inspector .hint { margin: 0; font-size: .75rem; }
