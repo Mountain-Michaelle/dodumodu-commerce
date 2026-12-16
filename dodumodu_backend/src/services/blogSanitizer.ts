@@ -77,7 +77,7 @@ type Ctx = { mediaOrigins: string[]; warnings: Set<string>; counts: { images: nu
 
 const ALLOWED: Record<string, Record<string, AttrRule>> = {
   p: {}, h2: {}, h3: {}, h4: {}, strong: {}, em: {}, ul: {}, ol: {}, li: {}, blockquote: {}, br: {}, hr: {}, code: {}, pre: {},
-  sup: {}, sub: {}, figcaption: {}, table: {}, thead: {}, tbody: {}, tr: {}, th: {}, td: {}, div: {},
+  sup: {}, sub: {}, figcaption: {}, table: {}, thead: {}, tbody: {}, tr: {}, th: {}, td: {}, div: { "data-row": (v) => (v.trim() === "1" ? "1" : null) },
   section: {}, article: {}, aside: {}, header: {}, footer: {}, span: {}, small: {}, dl: {}, dt: {}, dd: {},
   mark: {}, u: {}, s: {}, del: {}, ins: {}, kbd: {}, cite: {}, q: {}, abbr: { title: (v) => clean(v, 200) }, time: {}, details: {}, summary: {}, address: {},
   figure: { "data-w": (v) => cleanWidth(v), "data-wm": (v) => cleanWidth(v), "data-al": (v) => cleanAlign(v) },
@@ -271,10 +271,12 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
   let styleText: string | null = null; // while inside a <style> block: its raw text
   const styles: string[] = [];
 
+  let rows: number[] = []; // stack depths (after opening) of the open side-by-side rows
   const closeTo = (name: string) => {
     const at = stack.lastIndexOf(name);
     if (at === -1) return;
     while (stack.length > at) out.push(`</${stack.pop()}>`);
+    rows = rows.filter((d) => d <= stack.length);
   };
   const needsBlock = (tag: string) => ["p", "h2", "h3", "h4", "ul", "ol", "blockquote", "pre", "figure", "table", "hr", "details", "address", ...CONTAINERS].includes(tag);
 
@@ -318,7 +320,8 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
       // A video marker: validated provider + id, rewritten from scratch. Its own content is ignored.
       const video = parseVideoUrl(tok.attrs["data-blog-video"]);
       if (video) {
-        while (stack.length) out.push(`</${stack.pop()}>`);
+        const floor = rows.length ? rows[rows.length - 1] : 0; // inside a row the video stays in it
+        while (stack.length > floor) out.push(`</${stack.pop()}>`);
         let extra = "";
         for (const k of ["data-w", "data-wm", "data-al"] as const) { const v = tok.attrs[k] !== undefined ? (k === "data-al" ? cleanAlign(tok.attrs[k]) : cleanWidth(tok.attrs[k])) : null; if (v) extra += ` ${k}="${escAttr(v)}"`; }
         out.push(`<div data-blog-video="${video.provider}:${video.videoId}"${extra}></div>`);
@@ -387,6 +390,7 @@ export function sanitizeBlogHtml(input: string, options: SanitizeOptions = {}): 
     if (VOID.has(name)) { out.push(`<${name}${attrs}>`); continue; }
     out.push(`<${name}${attrs}>`);
     stack.push(name);
+    if (name === "div" && attrs.includes(' data-row="1"')) rows.push(stack.length);
   }
   while (stack.length) out.push(`</${stack.pop()}>`);
 
