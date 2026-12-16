@@ -105,7 +105,7 @@ test('video blocks are plain links to the provider (no iframe, no script) and th
 test('a positioned video keeps its position and size classes on the published block (it used to lose them and never render)', () => {
   const s = snap({ id: 1, slug: 'v', bodyHtml: '<p>a</p><div data-blog-video="youtube:abcdefghijk" data-w="40%" data-wm="100%" data-al="right"></div><p>b</p>', videos: [{ provider: 'youtube', videoId: 'abcdefghijk', title: 'Demo', description: '', thumbKey: 'uploads/2026/t.webp', thumbAlt: 'thumb', thumbWidth: 640, thumbHeight: 360 }] })
   const t = transformBody(s, CTX)
-  assert.match(t.html, /<figure class="video bx[0-9a-f]{6} fa-right">/)
+  assert.match(t.html, /<figure class="video bx[0-9a-f]{6} fa-right" data-video="youtube:abcdefghijk"/)
   assert.doesNotMatch(t.html, /data-blog-video/)
   assert.match(t.css, /width:40%/)
   assert.match(t.css, /@media \(max-width: 640px\)\{\.bx[0-9a-f]{6}\{width:100%\}\}/)
@@ -146,4 +146,30 @@ test('a row of pictures becomes one wrapping flex row with the pictures inside i
   assert.match(t.html, /<div class="fr-row"><figure>/)
   assert.equal((t.html.match(/<figure/g) || []).length, 2)
   assert.doesNotMatch(t.html, /data-row/)
+})
+
+const VID = { provider: 'youtube', videoId: 'abcdefghijk', title: 'Demo', description: '', thumbKey: 'uploads/2026/t.webp', thumbAlt: 'thumb', thumbWidth: 640, thumbHeight: 360 }
+const renderVideo = (posts) => renderBlog(FRAME, model(posts), { css: 'body{margin:0}', sprite: '', siteUrl: 'https://shop.example', searchJs: 'blogsearch.abcd1234.min.js', videoJs: 'blogvideo.abcd1234.min.js', videoJsSource: '/*v*/' })
+
+test('a video is a 16:9 frame holding the thumbnail link (the no-script player) and what the player script needs', () => {
+  const t = transformBody(snap({ id: 1, slug: 'v', bodyHtml: '<div data-blog-video="youtube:abcdefghijk"></div>', videos: [VID] }), CTX)
+  assert.match(t.html, /<div class="video-frame"><a class="video-link" href="https:\/\/www\.youtube\.com\/watch\?v=abcdefghijk"[^>]*aria-label="Play video: Demo"><img [^>]*loading="lazy"/)
+  assert.match(t.html, /data-video-title="Demo"/)
+  assert.match(t.html, /<figcaption class="video-caption"><a class="video-cap"/)
+})
+
+test('only an article with a video loads the player script, and it may frame only that video site', () => {
+  const posts = fixtureSet().posts
+  const withVideo = posts.map((p, i) => (i === 0 ? { ...p, bodyHtml: `${p.bodyHtml}<div data-blog-video="youtube:abcdefghijk"></div>`, videos: [VID] } : p))
+  const r = renderVideo(withVideo)
+  const page = r.files[`blog/${withVideo[0].slug}/index.html`]
+  assert.match(page, /<script src="\/blogvideo\.abcd1234\.min\.js" defer>/)
+  assert.match(page, /frame-src https:\/\/www\.youtube-nocookie\.com(;|")/)
+  assert.doesNotMatch(page, /player\.vimeo\.com/)
+  assert.match(page, /script-src 'self'/)
+  assert.equal(r.files['blogvideo.abcd1234.min.js'], '/*v*/')
+  const other = r.files[`blog/${withVideo[1].slug}/index.html`]
+  assert.doesNotMatch(other, /blogvideo|frame-src|script-src/)
+  assert.throws(() => assertBlogStructure('<p>x</p><script src="/blogvideo.abcd1234.min.js" defer></script>', 'p'), /no script/)
+  assert.throws(() => assertBlogStructure('<script src="/evil.js"></script>', 'p', { video: true }), /no script/)
 })

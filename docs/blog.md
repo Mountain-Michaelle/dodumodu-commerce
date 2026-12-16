@@ -22,6 +22,10 @@ Nothing about a visitor's request touches the database.
 | `/blog/rss.xml`, `/blog/search.json` | Feed and the lazy search index (fetched only when someone searches) |
 | `/#blog` | Homepage section: the 3–5 manually featured articles (`featured` + `featured_order`, max 5) and a link to `/blog/` |
 
+Video: a video marker becomes a 16:9 box holding the thumbnail link (the no-script player). An article that has one also loads `blogvideo.<hash>.min.js` (about 1.6 KB gzipped, source in `dodumodu_site/shared/scripts/blog/`: `videoProviders.js` is the per-site table, `inView.js` the scroll watcher, `videoFrame.js` one player, `videoPlayer.js` the entry). The real player is created only when the box is half on screen, starts muted, pauses when it scrolls away or the tab is hidden, stays paused if the reader paused it, and is never created for readers who prefer reduced motion or save data (they tap). The page CSP then adds `frame-src` for only the providers used on that page. To support another site, add one entry to `videoProviders.js` and its frame origin to `VIDEO_FRAME_ORIGINS` in `build/render-blog.mjs`.
+
+Speed: article pages ship inline CSS, no web fonts, no script (except the video player when there is a video), lazy responsive images with sizes, and an eager high-priority cover image. (No `content-visibility`: it blanks sections while scrolling on low-memory Android; the site's tests forbid it.)
+
 Search: the archive form works without JavaScript (`/blog/?q=`); the one small script (`blogsearch.<hash>.min.js`, ES2015) loads `search.json` on demand.
 
 ## SEO rules enforced at publish
