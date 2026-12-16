@@ -88,6 +88,12 @@ export function designBody(html) {
   const rules = new Map() // rule text -> class
   const lines = []
   html = html.replace(/<([a-z][a-z0-9]*)\b([^>]*)>/g, (all, name, rest) => {
+    // A row of pictures/videos placed side by side: a flex row that wraps (blog.css .fr-row)
+    if (name === 'div' && /\sdata-row="1"/.test(rest)) {
+      rest = rest.replace(/\sdata-row="1"/, '')
+      rest = /\sclass="/.test(rest) ? rest.replace(/\sclass="([^"]*)"/, (m, c) => ` class="${c} fr-row"`) : `${rest} class="fr-row"`
+      all = `<${name}${rest}>`
+    }
     if (!/\s(?:style|data-w|data-wm|data-al)="/.test(rest)) return all
     const r = ruleFor(rest)
     const key = `${r.desktop}|${r.phone}`

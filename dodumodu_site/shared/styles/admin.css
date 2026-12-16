@@ -1417,3 +1417,10 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-grow { flex: 1 1 14rem; min-width: 0; }
 .rte-inspector .hint { margin: 0; font-size: .75rem; }
 .rte-split[hidden], .rte-live[hidden], .rte-stage[hidden] { display: none !important; }
+
+.rte [data-row], .blog-preview [data-row], .rte-live [data-row] { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem; margin: .75rem 0; }
+.rte [data-row] > figure, .blog-preview [data-row] > figure, .rte-live [data-row] > figure { flex: 1 1 14rem; min-width: 0; width: auto !important; float: none !important; margin: 0 !important; }
+.rte [data-row] { outline: 1px dashed var(--color-border, #bbb); outline-offset: 3px; }
+.rte-moving .rte-picked { pointer-events: none; }
+/* The picture controls sit under the text and stay in view, so picking a picture never shifts the page it is about to be dragged on. */
+.rte-inspector { position: sticky; bottom: 0; z-index: 6; margin: .5rem 0; box-shadow: 0 -6px 16px rgba(0,0,0,.08); max-height: 45vh; overflow: auto; }

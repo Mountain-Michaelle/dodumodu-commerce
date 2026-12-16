@@ -153,3 +153,8 @@ test("fuller HTML a writer would expect is accepted: mark, kbd, details/summary,
   assert.doesNotMatch(h, /onclick/);
   assert.match(h, /<address>Lagos<\/address>/);
 });
+
+test("a side-by-side row keeps its pictures and videos together; other divs do not get the flag", () => {
+  const h = clean('<div data-row="1"><figure><img src="/media/a.jpg" alt="a"></figure><div data-blog-video="youtube:abcdefghijk"></div><figure><img src="/media/b.jpg" alt="b"></figure></div><div data-row="yes" onclick="x"><p>t</p></div>');
+  assert.match(h, /^<div data-row="1"><figure><img src="\/media\/a\.jpg" alt="a"><\/figure><div data-blog-video="youtube:abcdefghijk"><\/div><figure><img src="\/media\/b\.jpg" alt="b"><\/figure><\/div><div><p>t<\/p><\/div>$/);
+});

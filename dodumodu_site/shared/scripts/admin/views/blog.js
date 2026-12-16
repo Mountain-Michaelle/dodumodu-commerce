@@ -19,7 +19,7 @@ const UNSAFE = "script,style,iframe,object,embed,link,meta,form,input,button,tex
 
 // Attributes that may stay on editor content. Inline style is re-applied with the CSSOM (the admin's CSP forbids style="" markup but not
 // element.style), and the sanitiser on the server remains the real gate.
-const KEEP_ATTR = /^(href|src|alt|width|height|class|data-w|data-wm|data-al|data-blog-video|colspan|rowspan)$/;
+const KEEP_ATTR = /^(href|src|alt|width|height|class|data-w|data-wm|data-al|data-blog-video|data-row|colspan|rowspan)$/;
 function inertInto(target, html) {
   const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
   for (const bad of doc.querySelectorAll(UNSAFE)) bad.remove();
@@ -39,6 +39,10 @@ function inertInto(target, html) {
 
 /** The editor shows size and position with the CSSOM, the same hints the published page turns into responsive CSS. */
 function paintFigure(node) {
+  if (node.parentElement && node.parentElement.hasAttribute("data-row")) { // in a row the page shares the line equally; the sheet lays it out
+    for (const k of ["width", "float", "margin"]) node.style[k] = "";
+    return;
+  }
   const w = node.getAttribute("data-w");
   const al = node.getAttribute("data-al");
   node.style.width = w || "";
@@ -346,8 +350,19 @@ export function blogView({ shell, identity }) {
     // -- resize: drag any handle. Width is kept as a percentage of the column (so it scales with the page) and snaps to common fractions;
     //    hold Alt for free sizing. The picture's proportions never change.
     const SNAPS = [25, 33.3, 50, 66.7, 75, 100];
+    /** A row needs two or more members: a lone picture goes back to being an ordinary block, an empty row disappears. */
+    const tidyRows = () => {
+      for (const row of editor.querySelectorAll("[data-row]")) {
+        const members = [...row.children].filter((c) => c.matches("figure, [data-blog-video]"));
+        if (members.length >= 2) continue;
+        row.replaceWith(...row.childNodes);
+        members.forEach(paintFigure);
+      }
+    };
+
     function startResize(e, handle) {
       e.preventDefault();
+      if (picked.parentElement && picked.parentElement.hasAttribute("data-row")) return; // row members share the line equally
       const grab = e.target;
       grab.setPointerCapture(e.pointerId);
       const cs = window.getComputedStyle(editor);
@@ -404,6 +419,25 @@ export function blogView({ shell, identity }) {
         picked.style.opacity = "0.75";
         const er = editor.getBoundingClientRect();
         const s = stage.getBoundingClientRect();
+        // Over another picture: put them side by side (left half = before it, right half = after it).
+        const under = document.elementFromPoint(last.clientX, last.clientY);
+        const mate = under && under !== picked && editor.contains(under) ? targetOf(under) : null;
+        const side = mate && mate !== picked && !picked.contains(mate) ? asFigure(mate) : null;
+        if (side) {
+          const sr = side.getBoundingClientRect();
+          const after = last.clientX > sr.left + sr.width / 2;
+          drop = { side, after };
+          dropLine.hidden = false;
+          dropLine.style.left = `${(after ? sr.right : sr.left) - s.left - 2}px`;
+          dropLine.style.width = "4px";
+          dropLine.style.top = `${sr.top - s.top}px`;
+          dropLine.style.height = `${sr.height}px`;
+          tip.hidden = false;
+          tip.textContent = "Side by side";
+          place();
+          return;
+        }
+        dropLine.style.height = "";
         let ref = null; let before = true;
         const list = blocks();
         for (const b of list) {
@@ -427,7 +461,7 @@ export function blogView({ shell, identity }) {
       };
       const move = (ev) => {
         last = ev;
-        if (!active && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 5) { active = true; editor.classList.add("rte-moving"); }
+        if (!active && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 5) { active = true; editor.classList.add("rte-moving"); frame.style.pointerEvents = "none"; }
         if (!raf) raf = requestAnimationFrame(apply);
       };
       const up = () => {
@@ -436,14 +470,31 @@ export function blogView({ shell, identity }) {
         grab.removeEventListener("pointercancel", up);
         if (raf) cancelAnimationFrame(raf);
         editor.classList.remove("rte-moving");
+        frame.style.pointerEvents = "";
         dropLine.hidden = true;
         tip.hidden = true;
         picked.style.transform = "";
         picked.style.opacity = "";
-        if (active && drop && drop.ref) {
+        dropLine.style.height = "";
+        if (active && drop && drop.side) {
+          const mate = drop.side;
+          let row = mate.parentElement;
+          if (!row.hasAttribute("data-row")) {
+            row = document.createElement("div");
+            row.setAttribute("data-row", "1");
+            mate.before(row);
+            row.append(mate);
+          }
+          if (drop.after) mate.after(picked); else mate.before(picked);
+          for (const f of [picked, mate]) { f.removeAttribute("data-al"); f.removeAttribute("data-wm"); }
+          tidyRows();
+          [picked, mate].forEach(paintFigure);
+          scheduleCheck();
+        } else if (active && drop && drop.ref) {
           if (drop.before) drop.ref.before(picked); else drop.ref.after(picked);
           if (drop.zone === "left" || drop.zone === "right") picked.setAttribute("data-al", drop.zone);
           else if (["left", "right"].includes(picked.getAttribute("data-al"))) picked.removeAttribute("data-al");
+          tidyRows();
           paintFigure(picked);
           scheduleCheck();
         }
@@ -548,7 +599,7 @@ export function blogView({ shell, identity }) {
           el("label", {}, el("span", { class: "field-label", text: "Width on phones" }), el("span", { class: "rte-inline" }, mNum, el("span", { text: "%" }))),
           btn("Apply values", apply, "button button-small button-primary"), btn("Move up", () => move(-1)), btn("Move down", () => move(1)),
           btn("Remove", () => { fig.remove(); select(null); scheduleCheck(); }), btn("Done", () => select(null))),
-        el("p", { class: "hint", text: "Drag the square handles to resize (snaps to ¼, ⅓, ½, ⅔, ¾; hold Alt for free). Drag the picture to move it; drop it near the left or right edge to wrap text around it. Widths never exceed the page." }));
+        el("p", { class: "hint", text: "Drag the square handles to resize (snaps to ¼, ⅓, ½, ⅔, ¾; hold Alt for free). Drag the picture to move it; drop it near the left or right edge to wrap text around it, or onto another picture to put them side by side (rows wrap on small screens). Widths never exceed the page." }));
       inspector.hidden = false;
     }
 
@@ -619,7 +670,7 @@ export function blogView({ shell, identity }) {
         adminField({ name: "slug", label: "Address (slug)", value: post.slug, hint: post.live ? "Changing a live article’s address keeps the old one redirecting to the new one." : "Lower-case words and hyphens." }),
         adminField({ name: "excerpt", label: "Summary (shown on cards and as the opening line)", type: "textarea", rows: 3, value: post.excerpt }),
       ] }),
-      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, inspector, stage, splitBox, imageBar,
+      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, stage, splitBox, inspector, imageBar,
         el("p", { class: "field-error", dataset: { errorFor: "bodyHtml" } })),
       el("details", { class: "seo-panel" }, el("summary", { text: "Design (custom styles)" }),
         el("p", { class: "hint", text: "Optional. Paste CSS for blocks you design in the HTML view (give them a class). Only safe layout and colour properties are kept; images from other sites, positioning and anything wider than the page are removed." }), cssBox),

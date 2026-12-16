@@ -134,6 +134,8 @@
   .prose figure.fa-left:not([class*="bx"]), .prose figure.fa-right:not([class*="bx"]) { width: 50%; }
   .prose h2, .prose h3, .prose hr, .prose table, .prose pre, .prose blockquote, .prose .table-wrap { clear: both; }
 }
+.prose .fr-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; margin: 1.4em 0; clear: both; }
+.prose .fr-row > figure { flex: 1 1 200px; min-width: 0; width: auto !important; float: none !important; margin: 0 !important; }
 .prose figure.fa-center { margin-left: auto; margin-right: auto; }
 .prose figure.fa-full { width: 100%; clear: both; float: none; }
 .prose details { padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 12px; }

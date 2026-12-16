@@ -139,3 +139,11 @@ test('share and topics: real icon links with labels, icon sprite once, no script
   assert.equal((html.match(/<symbol id="i-whatsapp"/g) || []).length, 1)
   assert.match(html, /class="tags"/)
 })
+
+test('a row of pictures becomes one wrapping flex row with the pictures inside it', () => {
+  const s = snap({ id: 1, slug: 'r', bodyHtml: '<div data-row="1"><figure><img src="/media/a.jpg" alt="a" width="800" height="600"></figure><figure><img src="/media/b.jpg" alt="b" width="800" height="600"></figure></div>' })
+  const t = transformBody(s, CTX)
+  assert.match(t.html, /<div class="fr-row"><figure>/)
+  assert.equal((t.html.match(/<figure/g) || []).length, 2)
+  assert.doesNotMatch(t.html, /data-row/)
+})
