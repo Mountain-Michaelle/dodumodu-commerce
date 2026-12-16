@@ -125,6 +125,9 @@
    A picture or video keeps the place it was given on every screen: floated ones wrap text beside them (wide screens), and on phones they
    become full-width blocks in the same reading order. The picture always fills its own box, so text can never run over it. */
 .prose { display: flow-root; }
+/* Text beside a picture starts flush left on a straight edge, never centred, justified or broken mid-word. */
+.prose p:not([class*="bx"]), .prose li:not([class*="bx"]), .prose blockquote:not([class*="bx"]), .prose dd:not([class*="bx"]) { text-align: left; hyphens: manual; -webkit-hyphens: manual; word-break: normal; overflow-wrap: break-word; text-wrap: pretty; }
+/* (elements the author styled themselves keep their own alignment) */
 .prose figure { position: relative; margin-top: 1.2em; margin-bottom: 1.2em; }
 .prose figure img { width: 100%; height: auto; }
 .fa-left, .fa-right, .fa-center { width: 100%; }

@@ -1370,7 +1370,8 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .seo-fail strong { color: #a11d1d; }
 /* Pictures and videos hold their place: the picture always fills its own box (so text can never run over it), floats are contained, and the
    preview's Phone width (or a real phone) shows the stacked layout the public page uses. */
-.rte, .blog-preview { display: flow-root; line-height: 1.7; overflow-wrap: anywhere; }
+.rte, .blog-preview { display: flow-root; line-height: 1.7; overflow-wrap: break-word; }
+.rte p:not([style*="text-align"]), .blog-preview p:not([class*="bx"]), .rte li:not([style*="text-align"]), .blog-preview li:not([class*="bx"]), .rte-live p:not([style*="text-align"]), .rte-live li:not([style*="text-align"]) { text-align: left; hyphens: manual; word-break: normal; }
 .rte *, .blog-preview * { max-width: 100%; box-sizing: border-box; }
 .rte h2, .rte h3, .blog-preview h2, .blog-preview h3, .rte table, .blog-preview table, .rte pre, .blog-preview pre { clear: both; }
 .rte figure, .blog-preview figure { position: relative; margin: .75rem 0; }
