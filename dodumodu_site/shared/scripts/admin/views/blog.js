@@ -45,6 +45,8 @@ function paintFigure(node) {
   node.style.float = al === "left" || al === "right" ? al : "";
   node.style.margin = al === "center" ? "0 auto" : al === "left" ? "0 1rem .5rem 0" : al === "right" ? "0 0 .5rem 1rem" : "";
   node.style.maxWidth = "100%";
+  const wm = node.getAttribute("data-wm");
+  if (wm) node.style.setProperty("--wm", wm); else node.style.removeProperty("--wm");
 }
 
 // Designed styles are shown with constructed stylesheets (CSSOM): the admin allows no <style> markup, and this keeps the article's CSS out of the app.
@@ -164,11 +166,17 @@ export function blogView({ shell, identity }) {
     cssBox.value = parts.css;
     showStyles(parts.css, ".rte");
     cssBox.addEventListener("input", () => showStyles(cssBox.value, ".rte"));
-    const source = el("textarea", { class: "input textarea rte-source", rows: 14, hidden: true, "aria-label": "Article HTML" });
+    const source = el("textarea", { class: "input textarea rte-source", rows: 18, spellcheck: false, "aria-label": "Article HTML", placeholder: "<section class=\"card\">\n  <h2>Your own HTML</h2>\n  <p style=\"color:#b4443a\">Write or paste HTML and CSS here. Switch to Design or Split to see it.</p>\n</section>" });
+    const live = el("div", { class: "rte-live prose blog-preview", "aria-label": "Designed result" });
+    const splitBox = el("div", { class: "rte-split", hidden: true }, source, live);
+    let mode = "design"; // design | html | split. In html and split the textarea is the single source of truth.
     let sourceMode = false;
     const run = (cmd, arg) => { editor.focus(); document.execCommand(cmd, false, arg); scheduleCheck(); };
     const tool = (label, title, fn) => el("button", { class: "button button-small", type: "button", text: label, title, onclick: fn });
-    const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" },
+    const modeButtons = {};
+    const modes = el("div", { class: "rte-modes", role: "group", "aria-label": "View" },
+      ...[["design", "Design"], ["html", "HTML"], ["split", "Split"]].map(([key, label]) => (modeButtons[key] = el("button", { type: "button", text: label, "aria-pressed": key === "design" ? "true" : "false", onclick: () => setMode(key) }))));
+    const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" }, modes,
       tool("H2", "Section heading", () => run("formatBlock", "h2")),
       tool("H3", "Sub-heading", () => run("formatBlock", "h3")),
       tool("P", "Paragraph", () => run("formatBlock", "p")),
@@ -191,12 +199,7 @@ export function blogView({ shell, identity }) {
         run("createLink", answer.url);
       }),
       tool("Unlink", "Remove link", () => run("unlink")),
-      tool("HTML", "Edit the HTML directly", () => {
-        select(null);
-        sourceMode = !sourceMode;
-        if (sourceMode) { source.value = serialize(); source.hidden = false; stage.hidden = true; }
-        else { inertInto(editor, source.value); source.hidden = true; stage.hidden = false; }
-      }));
+      el("span", { class: "rte-hint muted", text: "Design: write visually. HTML: write real HTML and CSS. Split: both side by side." }));
     // What leaves the editor is the writer's content only: none of the editor's own helpers (selection class, drag flags, video placeholder text,
     // preview sizing) is saved. The size and position are stored as data-w / data-wm / data-al hints and become responsive CSS at publish.
     const serialize = () => {
@@ -211,12 +214,54 @@ export function blogView({ shell, identity }) {
       }
       return clone.innerHTML;
     };
-    const currentHtml = () => (sourceMode ? source.value : serialize());
+    const withStyles = (css, body) => (css ? `<style>\n${css}\n</style>\n` : "") + body;
     const fullHtml = () => {
-      const inBody = splitStyles(currentHtml());
-      const css = [cssBox.value.trim(), inBody.css].filter(Boolean).join("\n");
-      return (css ? `<style>${css}</style>` : "") + inBody.body;
+      if (sourceMode) return source.value; // the textarea holds the whole article, <style> included
+      return withStyles(cssBox.value.trim(), serialize());
     };
+
+    // ---- Design / HTML / Split ----
+    let liveTimer = 0;
+    const renderLive = () => {
+      const parts = splitStyles(source.value);
+      inertInto(live, parts.body);
+      cssBox.value = parts.css;
+      showStyles(parts.css, ".rte-live");
+    };
+    function setMode(next) {
+      if (next === mode) return;
+      select(null);
+      const wasSource = sourceMode;
+      if (!wasSource && next !== "design") source.value = withStyles(cssBox.value.trim(), serialize());
+      if (wasSource && next === "design") {
+        const parts = splitStyles(source.value);
+        inertInto(editor, parts.body);
+        cssBox.value = parts.css;
+        showStyles(parts.css, ".rte");
+      }
+      mode = next;
+      sourceMode = next !== "design";
+      for (const [key, b] of Object.entries(modeButtons)) b.setAttribute("aria-pressed", String(key === next));
+      stage.hidden = sourceMode;
+      splitBox.hidden = !sourceMode;
+      splitBox.classList.toggle("is-split", next === "split");
+      live.hidden = next !== "split";
+      if (next === "split") renderLive();
+      else if (next === "html") clearStyles();
+    }
+    source.addEventListener("input", () => {
+      if (mode !== "split") return;
+      clearTimeout(liveTimer);
+      liveTimer = setTimeout(renderLive, 250);
+    });
+    source.addEventListener("keydown", (e) => { // Tab indents instead of leaving the box
+      if (e.key !== "Tab" || e.shiftKey) return;
+      e.preventDefault();
+      const { selectionStart: a, selectionEnd: b } = source;
+      source.setRangeText("  ", a, b, "end");
+      source.dispatchEvent(new Event("input"));
+    });
+    live.hidden = true;
 
     // ---- pictures and videos: inserted at the cursor, then handled like layers (select, drag the edges to resize, drag to move, align) ----
     let caret = null; // the last cursor position inside the article, so "insert image" lands where the writer was working
@@ -574,7 +619,7 @@ export function blogView({ shell, identity }) {
         adminField({ name: "slug", label: "Address (slug)", value: post.slug, hint: post.live ? "Changing a live article’s address keeps the old one redirecting to the new one." : "Lower-case words and hyphens." }),
         adminField({ name: "excerpt", label: "Summary (shown on cards and as the opening line)", type: "textarea", rows: 3, value: post.excerpt }),
       ] }),
-      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, inspector, stage, source, imageBar,
+      el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, inspector, stage, splitBox, imageBar,
         el("p", { class: "field-error", dataset: { errorFor: "bodyHtml" } })),
       el("details", { class: "seo-panel" }, el("summary", { text: "Design (custom styles)" }),
         el("p", { class: "hint", text: "Optional. Paste CSS for blocks you design in the HTML view (give them a class). Only safe layout and colour properties are kept; images from other sites, positioning and anything wider than the page are removed." }), cssBox),
@@ -639,8 +684,8 @@ export function blogView({ shell, identity }) {
         select(null);
         inertInto(editor, kept.body);
         cssBox.value = kept.css;
-        showStyles(kept.css, ".rte");
-        if (sourceMode) source.value = kept.body;
+        showStyles(kept.css, sourceMode ? ".rte-live" : ".rte");
+        if (sourceMode) { source.value = withStyles(kept.css, kept.body); if (mode === "split") renderLive(); }
         applyFieldErrors(form, {});
         toast(res.warnings && res.warnings.length ? `Saved. ${res.warnings.slice(0, 3).join(" ")}` : "Saved", "success", res.warnings && res.warnings.length ? 9000 : undefined);
         load();
@@ -676,6 +721,11 @@ export function blogView({ shell, identity }) {
       const box = el("article", { class: "prose blog-preview" });
       const inner = el("div", {},
         el("p", { class: "hint", text: "How the body reads. The public page uses the site’s own design and is only updated when you publish." }),
+        el("div", { class: "rte-modes", role: "group", "aria-label": "Screen size" },
+          ...[["Desktop", false], ["Phone", true]].map(([label, phone]) => el("button", { type: "button", text: label, "aria-pressed": String(!phone), onclick: (e) => {
+            box.classList.toggle("is-phone", phone);
+            for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+          } }))),
         post.coverR2Key ? el("img", { class: "blog-preview-cover", src: `${imageBase()}/${post.coverR2Key}`, alt: post.coverAlt || "" }) : null,
         el("h2", { text: post.title }), el("p", { class: "muted", text: post.excerpt }), box);
       const kept = splitStyles(post.bodyHtml);

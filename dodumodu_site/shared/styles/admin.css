@@ -1368,7 +1368,26 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .seo-pass strong { color: #1d6b3a; }
 .seo-warn strong { color: #8a5a00; }
 .seo-fail strong { color: #a11d1d; }
-.blog-preview { max-width: 42rem; margin: 0 auto; }
+/* Pictures and videos hold their place: the picture always fills its own box (so text can never run over it), floats are contained, and the
+   preview's Phone width (or a real phone) shows the stacked layout the public page uses. */
+.rte, .blog-preview { display: flow-root; line-height: 1.7; overflow-wrap: anywhere; }
+.rte *, .blog-preview * { max-width: 100%; box-sizing: border-box; }
+.rte h2, .rte h3, .blog-preview h2, .blog-preview h3, .rte table, .blog-preview table, .rte pre, .blog-preview pre { clear: both; }
+.rte figure, .blog-preview figure { position: relative; margin: .75rem 0; }
+.blog-preview img { display: block; width: 100%; height: auto; border-radius: .5rem; }
+.blog-preview figure.video, .blog-preview [data-blog-video] { min-height: 3rem; }
+.blog-preview { max-width: 42rem; margin: 0 auto; overflow-x: hidden; transition: max-width .15s; }
+.blog-preview.is-phone { max-width: 23.5rem; border: 1px solid var(--color-border, #ccc); border-radius: 1.25rem; padding: .75rem; }
+.blog-preview.is-phone figure[data-al], .blog-preview.is-phone figure[style*="float"] { float: none !important; margin-left: 0 !important; margin-right: 0 !important; width: var(--wm, 100%) !important; }
+@media (max-width: 640px) { .blog-preview figure[data-al] { float: none !important; margin-left: 0 !important; margin-right: 0 !important; width: var(--wm, 100%) !important; } }
+.rte-modes { display: inline-flex; border: 1px solid var(--color-border, #ccc); border-radius: .5rem; overflow: hidden; margin: 0 .5rem .375rem 0; }
+.rte-modes button { border: 0; border-radius: 0; background: #fff; padding: .375rem .75rem; font: inherit; cursor: pointer; }
+.rte-modes button + button { border-left: 1px solid var(--color-border, #ccc); }
+.rte-modes button[aria-pressed="true"] { background: var(--color-accent, #1f2a44); color: #fff; }
+.rte-split { display: grid; grid-template-columns: 1fr; gap: .75rem; }
+@media (min-width: 900px) { .rte-split.is-split { grid-template-columns: 1fr 1fr; } }
+.rte-split .rte-live { min-height: 16rem; max-height: 36rem; overflow: auto; padding: .75rem; border: 1px solid var(--color-border, #ccc); border-radius: .5rem; background: #fff; }
+.rte-split textarea { min-height: 16rem; width: 100%; }
 .blog-preview-cover { max-width: 100%; height: auto; border-radius: .5rem; }
 .rte figure { margin: .5rem 0; }
 .rte figure img { display: block; width: 100%; height: auto; }
@@ -1397,3 +1416,4 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 
 .rte-grow { flex: 1 1 14rem; min-width: 0; }
 .rte-inspector .hint { margin: 0; font-size: .75rem; }
+.rte-split[hidden], .rte-live[hidden], .rte-stage[hidden] { display: none !important; }

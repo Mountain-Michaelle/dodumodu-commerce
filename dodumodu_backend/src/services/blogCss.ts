@@ -98,7 +98,7 @@ export function cleanStyleAttribute(text: string, warnings?: Set<string>): strin
 }
 
 // --- <style> blocks --------------------------------------------------------------------------------------------------------------------
-const SELECTOR_TAGS = new Set(["p", "h2", "h3", "h4", "ul", "ol", "li", "a", "img", "figure", "figcaption", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "div", "section", "article", "aside", "header", "footer", "span", "strong", "em", "small", "hr", "code", "pre", "h1", "h5", "h6", "dl", "dt", "dd"]);
+const SELECTOR_TAGS = new Set(["p", "h2", "h3", "h4", "ul", "ol", "li", "a", "img", "figure", "figcaption", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "div", "section", "article", "aside", "header", "footer", "span", "strong", "em", "small", "hr", "code", "pre", "h1", "h5", "h6", "dl", "dt", "dd", "mark", "u", "s", "del", "ins", "kbd", "cite", "q", "abbr", "time", "details", "summary", "address"]);
 const TAG_ALIAS: Record<string, string> = { h1: "h2", h5: "h4", h6: "h4", body: "", html: "", ":root": "" };
 export const CLASS_PREFIX = "u-";
 
