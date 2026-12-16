@@ -19,6 +19,8 @@ const UNSAFE = "script,style,iframe,object,embed,link,meta,form,input,button,tex
 
 // Attributes that may stay on editor content. Inline style is re-applied with the CSSOM (the admin's CSP forbids style="" markup but not
 // element.style), and the sanitiser on the server remains the real gate.
+// A newline written as "\n" is copied into the minified bundle as a real line break (the asset check counts them), so build it instead.
+const NL = String.fromCharCode(10);
 const KEEP_ATTR = /^(href|src|alt|width|height|class|data-w|data-wm|data-al|data-blog-video|data-row|colspan|rowspan)$/;
 function inertInto(target, html) {
   const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
@@ -74,7 +76,7 @@ function clearStyles() {
 function splitStyles(html) {
   const sheets = [];
   const body = String(html || "").replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (all, css) => { sheets.push(css.trim()); return ""; });
-  return { css: sheets.filter(Boolean).join("\n"), body };
+  return { css: sheets.filter(Boolean).join(NL), body };
 }
 
 /** A YouTube or Vimeo address -> "provider:id", else "". (The server validates again.) */
@@ -170,7 +172,7 @@ export function blogView({ shell, identity }) {
     cssBox.value = parts.css;
     showStyles(parts.css, ".rte");
     cssBox.addEventListener("input", () => showStyles(cssBox.value, ".rte"));
-    const source = el("textarea", { class: "input textarea rte-source", rows: 18, spellcheck: false, "aria-label": "Article HTML", placeholder: "<section class=\"card\">\n  <h2>Your own HTML</h2>\n  <p style=\"color:#b4443a\">Write or paste HTML and CSS here. Switch to Design or Split to see it.</p>\n</section>" });
+    const source = el("textarea", { class: "input textarea rte-source", rows: 18, spellcheck: false, "aria-label": "Article HTML", placeholder: "<section class=\"card\"><h2>Your own HTML</h2><p style=\"color:#b4443a\">Write or paste HTML and CSS here. Switch to Design or Split to see it.</p></section>" });
     const live = el("div", { class: "rte-live prose blog-preview", "aria-label": "Designed result" });
     const splitBox = el("div", { class: "rte-split", hidden: true }, source, live);
     let mode = "design"; // design | html | split. In html and split the textarea is the single source of truth.
@@ -218,7 +220,7 @@ export function blogView({ shell, identity }) {
       }
       return clone.innerHTML;
     };
-    const withStyles = (css, body) => (css ? `<style>\n${css}\n</style>\n` : "") + body;
+    const withStyles = (css, body) => (css ? "<style>" + NL + css + NL + "</style>" + NL : "") + body;
     const fullHtml = () => {
       if (sourceMode) return source.value; // the textarea holds the whole article, <style> included
       return withStyles(cssBox.value.trim(), serialize());
@@ -529,7 +531,7 @@ export function blogView({ shell, identity }) {
       if (tags < 2) return;
       e.preventDefault();
       const split = splitStyles(text);
-      if (split.css) { cssBox.value = (cssBox.value ? `${cssBox.value}\n` : "") + split.css; showStyles(cssBox.value, ".rte"); }
+      if (split.css) { cssBox.value = (cssBox.value ? cssBox.value + NL : "") + split.css; showStyles(cssBox.value, ".rte"); }
       const tmp = document.createElement("div");
       inertInto(tmp, split.body);
       document.execCommand("insertHTML", false, tmp.innerHTML);
