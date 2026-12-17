@@ -1478,3 +1478,15 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 
 .rte-size { width: 3.5rem; height: 2rem; padding: 0 .375rem; text-align: center; }
 .rte-grow, .rte-shrink { font-size: .8125rem; font-weight: 600; }
+
+/* Editor tools stick flush: the formatting bar to the very top and the picture tools to the very bottom of the editor window, no gap.
+   The editor window itself scrolls (inside the dimmed overlay), so "top: 0 / bottom: 0" are the window's own edges. */
+.overlay.is-editor { overflow: hidden; align-items: center; }
+.modal.is-editor { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; margin: 0 auto; }
+.modal.is-editor .rte-bar { top: 0; margin-top: 0; border-radius: 0 0 .625rem .625rem; }
+.modal.is-editor .rte-inspector { bottom: 0; margin: .5rem 0 0; border-radius: .5rem .5rem 0 0; }
+.modal.is-editor.is-full { max-height: none; margin: 0; }
+.modal.is-full .modal-head { position: static; }
+.modal.is-full .rte-bar { top: 0; }
+.rte [data-blog-video], .blog-preview [data-blog-video], .rte-live [data-blog-video] { margin: 1.25rem 0; }
+@media (max-width: 640px) { .modal.is-editor .rte-bar { position: sticky; } }
