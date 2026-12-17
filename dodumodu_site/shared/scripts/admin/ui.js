@@ -190,7 +190,7 @@ export function reasonDialog({
  */
 export function openModal({ title, render, width = "wide" }) {
   const body = el("div", { class: "modal-body" });
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onKey = (e) => { if (e.key === "Escape" && overlay === [...document.querySelectorAll(".overlay")].pop()) close(); }; // only the top-most window closes
   const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
 
   const overlay = el("div", { class: "overlay" },

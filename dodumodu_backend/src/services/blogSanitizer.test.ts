@@ -158,3 +158,10 @@ test("a side-by-side row keeps its pictures and videos together; other divs do n
   const h = clean('<div data-row="1"><figure><img src="/media/a.jpg" alt="a"></figure><div data-blog-video="youtube:abcdefghijk"></div><figure><img src="/media/b.jpg" alt="b"></figure></div><div data-row="yes" onclick="x"><p>t</p></div>');
   assert.match(h, /^<div data-row="1"><figure><img src="\/media\/a\.jpg" alt="a"><\/figure><div data-blog-video="youtube:abcdefghijk"><\/div><figure><img src="\/media\/b\.jpg" alt="b"><\/figure><\/div><div><p>t<\/p><\/div>$/);
 });
+
+test("what the editor's text tools write survives the server: double strike, wavy underline, colours, sizes, alignment, sup/sub, hr", () => {
+  const h = clean('<p style="text-align: center;"><span style="text-decoration:line-through double">a</span> <span style="text-decoration:underline wavy">b</span> <span style="color: rgb(180, 68, 58);">c</span> <span style="background-color: rgb(255, 243, 196);">d</span> <span style="font-size:1.25rem">e</span> <span style="text-transform:uppercase">f</span> x<sup>2</sup> x<sub>2</sub></p><hr>');
+  for (const part of ["text-decoration:line-through double", "text-decoration:underline wavy", "color:rgb(180, 68, 58)", "background-color:rgb(255, 243, 196)", "font-size:1.25rem", "text-transform:uppercase", "text-align:center", "<sup>2</sup>", "<sub>2</sub>", "<hr>"]) {
+    assert.ok(h.replace(/:\s+/g, ":").includes(part), `${part} kept in ${h}`);
+  }
+});
