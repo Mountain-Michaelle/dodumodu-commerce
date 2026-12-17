@@ -1475,3 +1475,6 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-ib[aria-pressed="true"]:hover, .rte-ib.rte-on:hover, .rte-ib[aria-pressed="true"]:focus-visible, .rte-ib.rte-on:focus-visible { background: #11182b; color: #fff; border-color: transparent; }
 .overlay.is-full { overflow: hidden; }
 .modal.is-full { overflow-y: auto; overscroll-behavior: contain; background: var(--color-surface, #fff); }
+
+.rte-size { width: 3.5rem; height: 2rem; padding: 0 .375rem; text-align: center; }
+.rte-grow, .rte-shrink { font-size: .8125rem; font-weight: 600; }
