@@ -478,6 +478,8 @@ async function main() {
   const blogCss = await bundleCss(BLOG_STYLES, "blog");
   // The archive's search box (index pages only; article pages ship no script at all).
   const blogSearchJs = await bundleJs("blogSearch.js", "blogsearch", { squeeze: true });
+  // The video player (articles that contain a video only): scripts/blog/*.
+  const blogVideoJs = await bundleJs("blog/videoPlayer.js", "blogvideo", { squeeze: true });
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
@@ -549,6 +551,7 @@ async function main() {
   console.log(`  ${homeJs}`);
   console.log(`  ${blogCss.filename}`);
   console.log(`  ${blogSearchJs}`);
+  console.log(`  ${blogVideoJs}`);
   if (blogPage) console.log(`  ${blogPage.rel}: ${blogPage.before} -> ${blogPage.after} bytes (own sheet, no script)`);
   if (homePage) console.log(`  ${homePage.rel}: ${homePage.before} -> ${homePage.after} bytes (own sheet + script, no checkout runtime)`);
   console.log(`  ${cartCss.filename}`);

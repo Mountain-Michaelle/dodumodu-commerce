@@ -10,12 +10,15 @@ import { pageHead, postJsonLd, listJsonLd, rssXml, sitemapEntries, searchIndexJs
 const sha256b64 = (s) => createHash('sha256').update(s).digest('base64')
 
 /** The blog's Content-Security-Policy (as a <meta>: the header adds only frame-ancestors, like the product pages). No script at all. */
-export function blogCsp({ styleHash, imageOrigins = [], search = false }) {
+export function blogCsp({ styleHash, imageOrigins = [], search = false, video = [] }) {
   return [
     "default-src 'none'",
     `style-src 'sha256-${styleHash}'`,
     // The search box: its own script and its own index file, nothing else, and a form that can only go back to this site.
-    ...(search ? ["script-src 'self'", "connect-src 'self'"] : []),
+    ...(search || video.length ? ["script-src 'self'"] : []),
+    ...(search ? ["connect-src 'self'"] : []),
+    // Video: the player script is ours; the player itself is the provider's own frame, and only the providers this page uses.
+    ...(video.length ? [`frame-src ${video.map((p) => VIDEO_FRAME_ORIGINS[p]).join(' ')}`] : []),
     `img-src 'self' data:${imageOrigins.length ? ' ' + imageOrigins.join(' ') : ''}`,
     "base-uri 'none'",
     `form-action ${search ? "'self'" : "'none'"}`,
@@ -23,22 +26,29 @@ export function blogCsp({ styleHash, imageOrigins = [], search = false }) {
   ].join('; ')
 }
 
+// Where each video provider's player lives (what a page may frame). Keep in step with scripts/blog/videoProviders.js.
+const VIDEO_FRAME_ORIGINS = { youtube: 'https://www.youtube-nocookie.com', vimeo: 'https://player.vimeo.com' }
+const videoProvidersIn = (html) => [...new Set([...html.matchAll(/\sdata-video="(youtube|vimeo):/g)].map((m) => m[1]))]
+
 const FORBIDDEN_ELEMENTS = /^(form|input|select|textarea|iframe|object|embed|dialog|button)$/i
 const SEARCH_ELEMENTS = /^(form|input|button)$/i
 const SEARCH_SCRIPT = /^\/blogsearch\.[a-f0-9]{8}\.min\.js$/
+const VIDEO_SCRIPT = /^\/blogvideo\.[a-f0-9]{8}\.min\.js$/
 
 /**
  * The finished page is checked as a whole. STRUCTURE only: element names and attribute names, never ids, classes or text, because
  * all of those can legitimately come from a post (a heading "Order of application" gets the id "order-of-application").
  */
-export function assertBlogStructure(html, where, { search = false } = {}) {
-  let ownScripts = 0
+export function assertBlogStructure(html, where, { search = false, video = false } = {}) {
+  let searchScripts = 0
+  let videoScripts = 0
   for (const s of html.matchAll(/<script\b([^>]*)>/gi)) {
     if (/\stype="application\/ld\+json"/.test(s[1]) && !/\ssrc=/.test(s[1])) continue
     // The archive's search script: exactly one, deferred, and only the hashed file this build produced.
     const src = /\ssrc="([^"]*)"/.exec(s[1])?.[1] ?? ''
-    if (search && SEARCH_SCRIPT.test(src) && ++ownScripts === 1) continue
-    throw new Error(`${where}: a blog page may carry no script (only JSON-LD data${search ? ' and the search script' : ''})`)
+    if (search && SEARCH_SCRIPT.test(src) && ++searchScripts === 1) continue
+    if (video && VIDEO_SCRIPT.test(src) && ++videoScripts === 1) continue
+    throw new Error(`${where}: a blog page may carry no script (only JSON-LD data${search ? ', the search script' : ''}${video ? ', the video script' : ''})`)
   }
   for (const tag of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
     const [, name, attrs] = tag
@@ -71,7 +81,7 @@ function imageOriginsOf(html) {
  * @returns { files: Record<string, string>, entries: {path, lastmod}[], counts }
  */
 export function renderBlog(frame, model, opts) {
-  const { searchJs = '', css, sprite, siteUrl = '', deliveryBase = '/media', imageMode = 'transform', productItems = new Map(), copyright = '', hasShop = false } = opts
+  const { searchJs = '', videoJs = '', css, sprite, siteUrl = '', deliveryBase = '/media', imageMode = 'transform', productItems = new Map(), copyright = '', hasShop = false } = opts
   if (!model.listed.length) return { files: {}, entries: [], counts: { posts: 0, pages: 0, categories: 0 } }
   const ctx = { deliveryBase, imageMode, siteUrl, productItems, copyright, hasShop, current: 'blog' }
   const abs = (path) => absoluteUrl(path, siteUrl) || path
@@ -82,15 +92,17 @@ export function renderBlog(frame, model, opts) {
     const styleHash = sha256b64(pageCss)
     const header = renderHeader(ctx)
     const footer = renderFooter(ctx)
-    const csp = `<meta http-equiv="Content-Security-Policy" content="${blogCsp({ styleHash, imageOrigins: imageOriginsOf(header + main + footer), search })}">`
-    const values = { BLOG_HEAD: csp + head, SPRITE: sprite, BLOG_HEADER: header, BLOG_MAIN: main, BLOG_FOOTER: footer, BLOG_SCRIPT: search ? `<script src="/${searchJs}" defer></script>` : '' }
+    const videoProviders = videoJs ? videoProvidersIn(main) : [] // only an article that has a video loads the player script
+    const csp = `<meta http-equiv="Content-Security-Policy" content="${blogCsp({ styleHash, imageOrigins: imageOriginsOf(header + main + footer), search, video: videoProviders })}">`
+    const scripts = (search ? `<script src="/${searchJs}" defer></script>` : '') + (videoProviders.length ? `<script src="/${videoJs}" defer></script>` : '')
+    const values = { BLOG_HEAD: csp + head, SPRITE: sprite, BLOG_HEADER: header, BLOG_MAIN: main, BLOG_FOOTER: footer, BLOG_SCRIPT: scripts }
     // One pass over the FRAME: whatever a post says is never scanned for tokens.
     let html = frame.replace(/<link rel="stylesheet" href="[^"]+">/, () => `<style>${pageCss}</style>`)
     html = html.replace(/\{\{([A-Z_]+)\}\}/g, (all, name) => {
       if (!(name in values)) throw new Error(`blog frame has an unknown token ${all}`)
       return values[name]
     })
-    assertBlogStructure(html, path, { search })
+    assertBlogStructure(html, path, { search, video: videoProviders.length > 0 })
     const file = `${path.replace(/^\//, '')}index.html`
     if (files[file] !== undefined) throw new Error(`blog: two pages want ${file}`)
     files[file] = html
@@ -153,6 +165,7 @@ export function renderBlog(frame, model, opts) {
   files['blog/rss.xml'] = rssXml(model.listed, siteUrl)
   files['blog/search.json'] = searchIndexJson(model.listed)
   if (searchJs) files[searchJs] = opts.searchJsSource ?? ''
+  if (videoJs) files[videoJs] = opts.videoJsSource ?? ''
   return {
     files,
     entries: sitemapEntries(model),

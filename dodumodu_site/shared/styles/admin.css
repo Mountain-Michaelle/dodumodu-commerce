@@ -1425,3 +1425,47 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-moving .rte-picked { pointer-events: none; }
 /* The picture controls sit under the text and stay in view, so picking a picture never shifts the page it is about to be dragged on. */
 .rte-inspector { position: sticky; bottom: 0; z-index: 6; margin: .5rem 0; box-shadow: 0 -6px 16px rgba(0,0,0,.08); max-height: 45vh; overflow: auto; }
+
+/* ---- editor chrome: grouped toolbar, icon buttons, full screen, drag feedback ---- */
+.rte-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .75rem; padding: .375rem; margin-bottom: .5rem; border: 1px solid var(--color-border, #ddd); border-radius: .625rem; background: var(--color-surface, #fff); position: sticky; top: 0; z-index: 7; }
+.rte-group { display: inline-flex; align-items: center; gap: .125rem; padding-right: .75rem; border-right: 1px solid var(--color-border, #e3e3e3); }
+.rte-group:last-child { border-right: 0; padding-right: 0; }
+.rte-ib { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; height: 2rem; padding: 0 .375rem; line-height: 1; }
+.rte-ib .icon { display: inline-flex; }
+.rte-ib[aria-pressed="true"], .rte-ib.rte-on { background: var(--color-accent, #1f2a44); color: #fff; border-color: transparent; }
+.rte-modes { display: inline-flex; gap: .125rem; margin: 0; border: 0; border-radius: 0; overflow: visible; }
+.rte-modes button, .rte-modes button + button { border-left: 1px solid var(--color-border, #ccc); }
+.rte-pick { height: 2rem; padding: 0 .375rem; max-width: 8.5rem; }
+.rte-double { text-decoration: line-through double; }
+.rte-wavy { text-decoration: underline wavy; }
+.rte-small-caps { font-size: .8em; font-variant: small-caps; text-transform: none; letter-spacing: .03em; }
+.rte-colour-wrap { position: relative; cursor: pointer; gap: .125rem; }
+.rte-colour { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; padding: 0; border: 0; }
+.rte-a { font-weight: 700; border-bottom: 3px solid #b4443a; line-height: 1; }
+.rte-hl { font-weight: 700; background: #fff3c4; padding: 0 .2em; line-height: 1.1; }
+.rte-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.rte-inspector-actions { display: inline-flex; gap: .25rem; }
+.rte-inspector-row[aria-label="Position"] { display: flex; gap: .25rem; flex-wrap: wrap; }
+.rte-lifted { opacity: .3; outline: 2px dashed var(--color-accent, #1f2a44); outline-offset: 2px; }
+.rte-ghost { position: fixed !important; z-index: 100000; margin: 0 !important; float: none !important; pointer-events: none !important; opacity: .85; box-shadow: 0 10px 28px rgba(0,0,0,.28); border-radius: .5rem; overflow: hidden; background: #fff; transform: rotate(-1.5deg); }
+.rte-ghost img { width: 100% !important; height: 100% !important; object-fit: cover; }
+.rte-frame.is-dragging { border-color: transparent !important; background: none !important; }
+.rte-frame.is-dragging .rte-h, .rte-frame.is-dragging .rte-grip { opacity: 0; }
+.rte-drop.is-caret, .rte-drop.is-bar { width: 3px; height: auto; background: var(--color-accent, #1f2a44); border-radius: 2px; animation: rte-blink 1s steps(2, start) infinite; }
+.rte-drop.is-bar { width: 4px; background: #2f7ae5; animation: none; }
+@keyframes rte-blink { to { visibility: hidden; } }
+.rte-drag-tip { position: absolute; z-index: 9; padding: .125rem .5rem; border-radius: .375rem; background: #1b1b1b; color: #fff; font-size: .75rem; white-space: nowrap; pointer-events: none; }
+.rte-drag-tip[hidden] { display: none; }
+.rte-video { display: flex; align-items: center; justify-content: center; min-height: 6rem; aspect-ratio: 16 / 9; }
+/* full screen editor */
+.overlay.is-full { padding: 0; align-items: stretch; justify-content: stretch; }
+.modal.is-full { width: 100vw; max-width: none; height: 100vh; max-height: none; margin: 0; border-radius: 0; }
+.modal.is-full .rte { min-height: 60vh; }
+.modal.is-full .modal-body { max-width: 62rem; margin: 0 auto; width: 100%; }
+@media (max-width: 640px) { .rte-group { border-right: 0; padding-right: 0; } .rte-bar { position: static; } }
+.rte-inspector.is-away { opacity: .25; pointer-events: none; }
+.rte-inspector { padding: .5rem .75rem; gap: .375rem; max-height: 38vh; }
+.rte-inspector .hint { margin: 0; font-size: .75rem; }
+.rte-inspector .field-label { font-size: .75rem; }
+.modal.is-full .modal-head { position: sticky; top: 0; z-index: 8; background: var(--color-surface, #fff); }
+.modal.is-full .rte-bar { top: 3.5rem; }

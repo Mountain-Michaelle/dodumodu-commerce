@@ -215,7 +215,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     blocks.push(rule("/blog/search.json", { "Content-Security-Policy": LOCKED, "Cache-Control": ONE_HOUR }));
     // The archive's search script: hashed, so immutable. Only the index pages load it.
     for (const file of Object.keys(input.blog.files)) {
-      if (/^blogsearch\.[a-f0-9]{8}\.min\.js$/.test(file)) blocks.push(rule(`/${file}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE }));
+      if (/^blog(?:search|video)\.[a-f0-9]{8}\.min\.js$/.test(file)) blocks.push(rule(`/${file}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE }));
     }
   }
   if (input.siteUrl) {

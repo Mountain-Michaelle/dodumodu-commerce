@@ -1,4 +1,5 @@
 import { el, mount, clipped } from "../dom.js";
+import { icon, iconButton } from "../icons.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminPagination, adminField, fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge,
@@ -159,6 +160,19 @@ export function blogView({ shell, identity }) {
     const cleanups = [];
     const modal = openModal({ title: post.title || "Article", render: () => body, width: "wide" });
     const editorOverlay = body.closest(".overlay");
+    // Full screen editing: the editor window takes the whole screen (Esc leaves it, then Esc again closes the window as before).
+    let full = false;
+    const setFull = (on) => {
+      full = on;
+      const box = body.closest(".modal");
+      if (box) box.classList.toggle("is-full", on);
+      if (editorOverlay) editorOverlay.classList.toggle("is-full", on);
+      fullButton.replaceChildren(icon(on ? "compress" : "expand"));
+      fullButton.setAttribute("aria-pressed", String(on));
+      fullButton.title = on ? "Leave full screen (Esc)" : "Full screen editor";
+      fullButton.setAttribute("aria-label", fullButton.title);
+      placeSoon();
+    };
     if (editorOverlay) new MutationObserver((_, obs) => { if (!document.body.contains(editorOverlay)) { clearStyles(); cleanups.forEach((f) => f()); obs.disconnect(); } }).observe(document.body, { childList: true });
 
     let cover = post.coverR2Key ? { r2Key: post.coverR2Key, width: post.coverWidth, height: post.coverHeight, variants: post.coverVariants || [] } : null;
@@ -177,35 +191,117 @@ export function blogView({ shell, identity }) {
     const splitBox = el("div", { class: "rte-split", hidden: true }, source, live);
     let mode = "design"; // design | html | split. In html and split the textarea is the single source of truth.
     let sourceMode = false;
-    const run = (cmd, arg) => { editor.focus(); document.execCommand(cmd, false, arg); scheduleCheck(); };
-    const tool = (label, title, fn) => el("button", { class: "button button-small", type: "button", text: label, title, onclick: fn });
+    const run = (cmd, arg) => { editor.focus(); document.execCommand(cmd, false, arg); scheduleCheck(); refreshTools(); };
+    const restoreCaret = () => { // colour pickers and menus take focus: put the cursor back where the writer was
+      editor.focus();
+      const sel = window.getSelection();
+      if (caret && editor.contains(caret.startContainer)) { sel.removeAllRanges(); sel.addRange(caret); }
+    };
+    /** Wraps the selection in <span style="…">. The browser's own fontSize command marks the exact range (even across paragraphs);
+     *  its <font> markers are then swapped for the span. Only styles the server's allow-list keeps are used. */
+    const styleSelection = (css) => {
+      restoreCaret();
+      document.execCommand("fontSize", false, "7");
+      for (const f of editor.querySelectorAll('font[size="7"]')) {
+        const span = document.createElement("span");
+        span.setAttribute("style", css);
+        span.append(...f.childNodes);
+        f.replaceWith(span);
+      }
+      scheduleCheck();
+    };
+    /** Toggle a styled span: if the cursor is already inside one with this style, take it off, otherwise put it on. */
+    const toggleStyle = (css, probe) => {
+      restoreCaret();
+      const sel = window.getSelection();
+      const here = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      const existing = here && here.closest(`span[style*="${probe}"]`);
+      if (existing && editor.contains(existing)) { existing.replaceWith(...existing.childNodes); scheduleCheck(); return; }
+      styleSelection(css);
+    };
+    const useCss = () => document.execCommand("styleWithCSS", false, true);
+    const toolStates = []; // [button, command]: pressed while the cursor is in text that has it
+    const refreshTools = () => {
+      for (const [b, cmd] of toolStates) { let on = false; try { on = document.queryCommandState(cmd); } catch (e) { /* not supported */ } b.setAttribute("aria-pressed", String(on)); }
+    };
+    const glyph = (content, title, fn, state) => {
+      const b = el("button", { class: "button button-small rte-ib", type: "button", title, "aria-label": title, onmousedown: (e) => e.preventDefault(), onclick: fn }, content);
+      if (state) { b.setAttribute("aria-pressed", "false"); toolStates.push([b, state]); }
+      return b;
+    };
+    const ib = (name, title, fn, state) => {
+      const b = iconButton(name, title, fn);
+      b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the text selection while the button is used
+      if (state) { b.setAttribute("aria-pressed", "false"); toolStates.push([b, state]); }
+      return b;
+    };
+    const group = (label, ...items) => el("span", { class: "rte-group", role: "group", "aria-label": label }, ...items);
+    const colourTool = (title, glyphNode, apply, initial) => {
+      const input = el("input", { type: "color", class: "rte-colour", value: initial, title, "aria-label": title });
+      input.addEventListener("input", () => { restoreCaret(); useCss(); apply(input.value); scheduleCheck(); });
+      return el("label", { class: "button button-small rte-ib rte-colour-wrap", title }, glyphNode, input);
+    };
+    const picker = (title, options, onPick) => {
+      const sel = el("select", { class: "select rte-pick", title, "aria-label": title }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
+      sel.addEventListener("change", () => { if (sel.value) onPick(sel.value); sel.value = ""; });
+      return sel;
+    };
     const modeButtons = {};
-    const modes = el("div", { class: "rte-modes", role: "group", "aria-label": "View" },
-      ...[["design", "Design"], ["html", "HTML"], ["split", "Split"]].map(([key, label]) => (modeButtons[key] = el("button", { type: "button", text: label, "aria-pressed": key === "design" ? "true" : "false", onclick: () => setMode(key) }))));
-    const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" }, modes,
-      tool("H2", "Section heading", () => run("formatBlock", "h2")),
-      tool("H3", "Sub-heading", () => run("formatBlock", "h3")),
-      tool("P", "Paragraph", () => run("formatBlock", "p")),
-      tool("B", "Bold", () => run("bold")),
-      tool("I", "Italic", () => run("italic")),
-      tool("• List", "Bulleted list", () => run("insertUnorderedList")),
-      tool("1. List", "Numbered list", () => run("insertOrderedList")),
-      tool("Quote", "Quote", () => run("formatBlock", "blockquote")),
-      tool("Link", "Link", async () => {
-        const sel = window.getSelection();
-        const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-        const answer = await promptDialog({
-          title: "Add a link", confirmLabel: "Add link",
-          body: "Select the words first, then paste the address. Pages on this site can start with /.",
-          fields: [{ name: "url", label: "Address", placeholder: "https://… or /products/…", required: true, pattern: /^(https?:\/\/|\/(?!\/)|mailto:|tel:|#)/i, patternMessage: "Use https://, mailto:, tel: or a page on this site starting with /" }],
-        });
-        if (!answer) return;
-        editor.focus();
-        if (range) { sel.removeAllRanges(); sel.addRange(range); }
-        run("createLink", answer.url);
-      }),
-      tool("Unlink", "Remove link", () => run("unlink")),
-      el("span", { class: "rte-hint muted", text: "Design: write visually. HTML: write real HTML and CSS. Split: both side by side." }));
+    const modes = el("span", { class: "rte-modes", role: "group", "aria-label": "View" },
+      ...[["design", "design", "Design view (write visually)"], ["html", "code", "HTML view (write real HTML and CSS)"], ["split", "split", "Split view (HTML and the designed result side by side)"]]
+        .map(([key, ic, label]) => (modeButtons[key] = iconButton(ic, label, () => setMode(key), { pressed: key === "design", cls: "rte-mode" }))));
+    const fullButton = iconButton("expand", "Full screen editor", () => setFull(!full), { pressed: false });
+    const BLOCKS = [["", "Style"], ["p", "Paragraph"], ["h2", "Heading 2"], ["h3", "Heading 3"], ["h4", "Heading 4"], ["blockquote", "Quote"]];
+    const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" },
+      group("View", modes, fullButton),
+      group("Paragraph style", picker("Paragraph style", BLOCKS, (v) => run("formatBlock", v)),
+        picker("Text size", [["", "Size"], ["0.875rem", "Small"], ["1rem", "Normal"], ["1.25rem", "Large"], ["1.5rem", "Extra large"], ["2rem", "Huge"]], (v) => styleSelection(`font-size:${v}`))),
+      group("Text style",
+        glyph(el("b", { text: "B" }), "Bold (Ctrl+B)", () => run("bold"), "bold"),
+        glyph(el("i", { text: "I" }), "Italic (Ctrl+I)", () => run("italic"), "italic"),
+        glyph(el("u", { text: "U" }), "Underline (Ctrl+U)", () => run("underline"), "underline"),
+        glyph(el("s", { text: "S" }), "Strikethrough", () => run("strikeThrough"), "strikeThrough"),
+        glyph(el("span", { class: "rte-double", text: "S" }), "Double strikethrough", () => toggleStyle("text-decoration:line-through double", "line-through double")),
+        glyph(el("span", { class: "rte-wavy", text: "U" }), "Wavy underline", () => toggleStyle("text-decoration:underline wavy", "underline wavy")),
+        glyph(el("span", {}, "x", el("sup", { text: "2" })), "Superscript", () => run("superscript"), "superscript"),
+        glyph(el("span", {}, "x", el("sub", { text: "2" })), "Subscript", () => run("subscript"), "subscript"),
+        glyph(el("code", { text: "</>" }), "Inline code", () => toggleCode()),
+        glyph(el("span", { class: "rte-small-caps", text: "Aa" }), "UPPERCASE", () => toggleStyle("text-transform:uppercase", "text-transform:uppercase"))),
+      group("Colour",
+        colourTool("Text colour", el("span", { class: "rte-a", text: "A" }), (v) => document.execCommand("foreColor", false, v), "#b4443a"),
+        colourTool("Highlight colour", el("span", { class: "rte-hl", text: "H" }), (v) => document.execCommand("hiliteColor", false, v), "#fff3c4")),
+      group("Alignment",
+        ib("align-left", "Align left", () => run("justifyLeft"), "justifyLeft"), ib("align-center", "Centre", () => run("justifyCenter"), "justifyCenter"),
+        ib("align-right", "Align right", () => run("justifyRight"), "justifyRight"), ib("align-justify", "Justify", () => run("justifyFull"), "justifyFull")),
+      group("Lists and blocks",
+        ib("list-ul", "Bulleted list", () => run("insertUnorderedList"), "insertUnorderedList"), ib("list-ol", "Numbered list", () => run("insertOrderedList"), "insertOrderedList"),
+        ib("quote", "Quote", () => run("formatBlock", "blockquote")), ib("rule", "Horizontal line", () => run("insertHorizontalRule"))),
+      group("Links",
+        ib("link", "Add link", async () => {
+          const sel = window.getSelection();
+          const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+          const answer = await promptDialog({
+            title: "Add a link", confirmLabel: "Add link",
+            body: "Select the words first, then paste the address. Pages on this site can start with /.",
+            fields: [{ name: "url", label: "Address", placeholder: "https://… or /products/…", required: true, pattern: /^(https?:\/\/|\/(?!\/)|mailto:|tel:|#)/i, patternMessage: "Use https://, mailto:, tel: or a page on this site starting with /" }],
+          });
+          if (!answer) return;
+          editor.focus();
+          if (range) { sel.removeAllRanges(); sel.addRange(range); }
+          run("createLink", answer.url);
+        }),
+        ib("unlink", "Remove link", () => run("unlink"))),
+      group("Clean up",
+        ib("eraser", "Clear formatting", () => { run("removeFormat"); for (const sp of editor.querySelectorAll("span[style]")) if (window.getSelection().containsNode(sp, true)) sp.replaceWith(...sp.childNodes); }),
+        ib("undo", "Undo", () => run("undo")), ib("redo", "Redo", () => run("redo"))));
+    function toggleCode() {
+      restoreCaret();
+      const sel = window.getSelection();
+      const here = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      const existing = here && here.closest("code");
+      if (existing && editor.contains(existing)) { existing.replaceWith(...existing.childNodes); scheduleCheck(); return; }
+      if (sel && sel.rangeCount && !sel.isCollapsed) { const c = document.createElement("code"); c.append(sel.getRangeAt(0).extractContents()); sel.getRangeAt(0).insertNode(c); scheduleCheck(); }
+    }
     // What leaves the editor is the writer's content only: none of the editor's own helpers (selection class, drag flags, video placeholder text,
     // preview sizing) is saved. The size and position are stored as data-w / data-wm / data-al hints and become responsive CSS at publish.
     const serialize = () => {
@@ -273,7 +369,7 @@ export function blogView({ shell, identity }) {
     let caret = null; // the last cursor position inside the article, so "insert image" lands where the writer was working
     const onSelectionChange = () => {
       const sel = window.getSelection();
-      if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) caret = sel.getRangeAt(0).cloneRange();
+      if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) { caret = sel.getRangeAt(0).cloneRange(); refreshTools(); }
     };
     document.addEventListener("selectionchange", onSelectionChange);
     cleanups.push(() => document.removeEventListener("selectionchange", onSelectionChange));
@@ -307,10 +403,11 @@ export function blogView({ shell, identity }) {
     const inspector = el("div", { class: "rte-inspector", hidden: true });
     const tip = el("span", { class: "rte-tip", hidden: true });
     const dropLine = el("span", { class: "rte-drop", hidden: true });
+    const dragTip = el("span", { class: "rte-drag-tip", hidden: true });
     const frame = el("div", { class: "rte-frame", hidden: true },
       ...["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((h) => el("span", { class: `rte-h rte-h-${h}`, dataset: { h } })),
       el("span", { class: "rte-grip", title: "Drag to move", "aria-label": "Move", text: "✥" }), tip);
-    const stage = el("div", { class: "rte-stage" }, editor, dropLine, frame);
+    const stage = el("div", { class: "rte-stage" }, editor, dropLine, dragTip, frame);
 
     const targetOf = (node) => (node && node.closest ? node.closest("figure, [data-blog-video], img") : null);
     const asFigure = (node) => {
@@ -405,107 +502,183 @@ export function blogView({ shell, identity }) {
       grab.addEventListener("pointercancel", up);
     }
 
-    // -- move: drag the picture (mouse: anywhere on it; touch: the ✥ grip). It follows the pointer smoothly (a transform, no re-layout);
-    //    a line shows where it will land between paragraphs. Dropping in the left or right edge of the column makes text wrap around it.
+    // -- move: drag the picture (mouse: anywhere on it; touch: the ✥ grip). A small copy of it follows the pointer; the original stays
+    //    where it was, faded, until you let go. Where it will land is shown the way a word processor does it:
+    //      * a blinking caret between two letters of a paragraph (the paragraph is split there)
+    //      * a bar beside another picture (they become a row, side by side)
+    //      * a line between blocks when you are not over any text
+    //    Near the left or right edge of the column the text wraps around it. The window scrolls by itself near its top and bottom edge.
+    const caretAt = (x, y) => {
+      if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); return p ? { node: p.offsetNode, offset: p.offset } : null; }
+      if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); return r ? { node: r.startContainer, offset: r.startOffset } : null; }
+      return null;
+    };
+    const TEXT_BLOCK = "p, h2, h3, h4, blockquote";
+    const scrollParentOf = (node) => {
+      for (let n = node.parentElement; n && n !== document.body; n = n.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight) return n;
+      }
+      return document.scrollingElement || document.documentElement;
+    };
+    /** Splits a text block at the caret and puts the picture in between (at the very start or end it just goes before / after). */
+    const insertAtCaret = (block, node, offset, fig) => {
+      const before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(node, offset);
+      const at = before.toString().length;
+      if (at <= 0) { block.before(fig); return; }
+      if (at >= block.textContent.length) { block.after(fig); return; }
+      const tail = document.createRange();
+      tail.setStart(node, offset);
+      tail.setEnd(block, block.childNodes.length);
+      const rest = block.cloneNode(false);
+      rest.removeAttribute("id");
+      rest.append(tail.extractContents());
+      block.after(rest);
+      block.after(fig);
+    };
+
     function startMove(e, viaBody) {
       e.preventDefault();
       const grab = viaBody ? picked : e.target;
       grab.setPointerCapture(e.pointerId);
       const sx = e.clientX; const sy = e.clientY;
-      let last = e; let raf = 0; let active = !viaBody; let drop = null;
-      const blocks = () => [...editor.children].filter((b) => b !== picked);
-      const apply = () => {
+      const source = picked.getBoundingClientRect();
+      const scroller = scrollParentOf(editor);
+      let last = e; let raf = 0; let active = !viaBody; let drop = null; let ghost = null;
+      const lift = () => {
+        active = true;
+        editor.classList.add("rte-moving");
+        picked.classList.add("rte-lifted");
+        inspector.classList.add("is-away"); // the tools fade and let the pointer through, so text underneath can be targeted
+        frame.classList.add("is-dragging"); // handles hidden, but the grip still holds the pointer when the drag began on it
+        // a small copy that follows the pointer, anchored where it was grabbed (large pictures are shown reduced so they never cover the target)
+        const scale = Math.min(1, 260 / Math.max(1, source.width));
+        ghost = picked.cloneNode(true);
+        ghost.classList.remove("rte-picked", "rte-lifted");
+        ghost.removeAttribute("data-row");
+        ghost.className += " rte-ghost";
+        ghost.style.cssText = `width:${source.width * scale}px;height:${source.height * scale}px`;
+        ghost.dataset.ox = String((sx - source.left) * scale);
+        ghost.dataset.oy = String((sy - source.top) * scale);
+        document.body.append(ghost);
+      };
+      const find = (x, y) => {
+        const er = editor.getBoundingClientRect();
+        const rel = (x - er.left) / Math.max(1, er.width);
+        const zone = rel < 0.28 ? "left" : rel > 0.72 ? "right" : "keep";
+        // 1. over another picture: side by side
+        const stack = document.elementsFromPoint(x, y).filter((n) => editor.contains(n) && n !== editor && !picked.contains(n));
+        const mate = stack.length ? targetOf(stack[0]) : null;
+        if (mate && !picked.contains(mate) && mate !== picked) return { kind: "side", mate: asFigure(mate), after: x > mate.getBoundingClientRect().left + mate.getBoundingClientRect().width / 2 };
+        // 2. over text: a caret position inside a paragraph
+        const c = caretAt(x, y);
+        if (c && c.node && editor.contains(c.node) && c.node !== editor && !picked.contains(c.node)) {
+          const host = c.node.nodeType === 1 ? c.node : c.node.parentElement;
+          const block = host && host.closest(TEXT_BLOCK);
+          const inner = host && host.closest("li, td, th, figure, pre, [data-blog-video]");
+          const nested = inner && editor.contains(inner) && block && (inner.contains(block) || block.contains(inner)); // inside a list item, cell or caption: not split
+          if (block && editor.contains(block) && !nested) return { kind: "caret", block, node: c.node, offset: c.offset, zone };
+        }
+        // 3. otherwise between top-level blocks, nearest by height
+        const list = [...editor.children].filter((b) => b !== picked);
+        let ref = null; let beforeRef = true;
+        for (const b of list) { const br = b.getBoundingClientRect(); if (y < br.top + br.height / 2) { ref = b; break; } }
+        if (!ref && list.length) { ref = list[list.length - 1]; beforeRef = false; }
+        return ref ? { kind: "block", ref, before: beforeRef, zone } : null;
+      };
+      const show = () => {
+        const s = stage.getBoundingClientRect();
+        dropLine.classList.remove("is-caret", "is-bar");
+        dropLine.style.cssText = "";
+        if (!drop) { dropLine.hidden = true; dragTip.hidden = true; return; }
+        dropLine.hidden = false;
+        dragTip.hidden = false;
+        if (drop.kind === "side") {
+          const r = drop.mate.getBoundingClientRect();
+          dropLine.classList.add("is-bar");
+          Object.assign(dropLine.style, { left: `${(drop.after ? r.right : r.left) - s.left - 2}px`, top: `${r.top - s.top}px`, height: `${r.height}px` });
+          dragTip.textContent = "Side by side";
+        } else if (drop.kind === "caret") {
+          const range = document.createRange();
+          range.setStart(drop.node, drop.offset);
+          range.collapse(true);
+          let r = range.getClientRects()[0];
+          if (!r || !r.height) { const b = drop.block.getBoundingClientRect(); r = { left: b.left, top: b.top, height: 20 }; }
+          dropLine.classList.add("is-caret");
+          Object.assign(dropLine.style, { left: `${r.left - s.left - 1}px`, top: `${r.top - s.top}px`, height: `${r.height}px` });
+          dragTip.textContent = drop.zone === "left" ? "Text wraps on the right" : drop.zone === "right" ? "Text wraps on the left" : "Drop here";
+        } else {
+          const er = editor.getBoundingClientRect();
+          const rr = drop.ref.getBoundingClientRect();
+          Object.assign(dropLine.style, { left: `${er.left - s.left}px`, width: `${er.width}px`, top: `${(drop.before ? rr.top : rr.bottom) - s.top - 1}px` });
+          dragTip.textContent = drop.zone === "left" ? "Text wraps on the right" : drop.zone === "right" ? "Text wraps on the left" : "Between paragraphs";
+        }
+        // the label rides next to the pointer, inside the stage
+        dragTip.style.cssText = `left:${last.clientX - s.left + 16}px;top:${last.clientY - s.top + 16}px`;
+      };
+      const tick = () => {
         raf = 0;
         if (!active) return;
-        picked.style.transform = `translate(${last.clientX - sx}px, ${last.clientY - sy}px)`;
-        picked.style.opacity = "0.75";
-        const er = editor.getBoundingClientRect();
-        const s = stage.getBoundingClientRect();
-        // Over another picture: put them side by side (left half = before it, right half = after it).
-        const under = document.elementFromPoint(last.clientX, last.clientY);
-        const mate = under && under !== picked && editor.contains(under) ? targetOf(under) : null;
-        const side = mate && mate !== picked && !picked.contains(mate) ? asFigure(mate) : null;
-        if (side) {
-          const sr = side.getBoundingClientRect();
-          const after = last.clientX > sr.left + sr.width / 2;
-          drop = { side, after };
-          dropLine.hidden = false;
-          dropLine.style.left = `${(after ? sr.right : sr.left) - s.left - 2}px`;
-          dropLine.style.width = "4px";
-          dropLine.style.top = `${sr.top - s.top}px`;
-          dropLine.style.height = `${sr.height}px`;
-          tip.hidden = false;
-          tip.textContent = "Side by side";
-          place();
-          return;
-        }
-        dropLine.style.height = "";
-        let ref = null; let before = true;
-        const list = blocks();
-        for (const b of list) {
-          const br = b.getBoundingClientRect();
-          if (last.clientY < br.top + br.height / 2) { ref = b; break; }
-        }
-        if (!ref && list.length) { ref = list[list.length - 1]; before = false; }
-        const rel = (last.clientX - er.left) / Math.max(1, er.width);
-        const zone = rel < 0.28 ? "left" : rel > 0.72 ? "right" : "keep";
-        drop = { ref, before, zone };
-        if (ref) {
-          const rr = ref.getBoundingClientRect();
-          dropLine.hidden = false;
-          dropLine.style.left = `${er.left - s.left}px`;
-          dropLine.style.width = `${er.width}px`;
-          dropLine.style.top = `${(before ? rr.top : rr.bottom) - s.top - 1}px`;
-        }
-        tip.hidden = false;
-        tip.textContent = zone === "left" ? "Text wraps on the right" : zone === "right" ? "Text wraps on the left" : "Between paragraphs";
-        place();
+        if (ghost) { ghost.style.left = `${last.clientX - Number(ghost.dataset.ox)}px`; ghost.style.top = `${last.clientY - Number(ghost.dataset.oy)}px`; }
+        // the window scrolls while the pointer is near its top or bottom edge, so a long article can be crossed in one drag
+        const box = scroller === document.scrollingElement || scroller === document.documentElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+        const edge = 70;
+        const dy = last.clientY < box.top + edge ? -Math.ceil((box.top + edge - last.clientY) / 4) : last.clientY > box.bottom - edge ? Math.ceil((last.clientY - (box.bottom - edge)) / 4) : 0;
+        if (dy) scroller.scrollTop += dy;
+        drop = find(last.clientX, last.clientY);
+        show();
+        raf = requestAnimationFrame(tick); // keeps going while held still near an edge
       };
       const move = (ev) => {
         last = ev;
-        if (!active && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 5) { active = true; editor.classList.add("rte-moving"); frame.style.pointerEvents = "none"; }
-        if (!raf) raf = requestAnimationFrame(apply);
+        if (!active && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 5) { lift(); }
+        if (active && !raf) raf = requestAnimationFrame(tick);
       };
-      const up = () => {
+      const finish = (commit) => {
         grab.removeEventListener("pointermove", move);
         grab.removeEventListener("pointerup", up);
-        grab.removeEventListener("pointercancel", up);
+        grab.removeEventListener("pointercancel", cancel);
         if (raf) cancelAnimationFrame(raf);
+        if (ghost) ghost.remove();
         editor.classList.remove("rte-moving");
-        frame.style.pointerEvents = "";
+        picked.classList.remove("rte-lifted");
+        frame.classList.remove("is-dragging");
+        inspector.classList.remove("is-away");
         dropLine.hidden = true;
-        tip.hidden = true;
-        picked.style.transform = "";
-        picked.style.opacity = "";
-        dropLine.style.height = "";
-        if (active && drop && drop.side) {
-          const mate = drop.side;
-          let row = mate.parentElement;
-          if (!row.hasAttribute("data-row")) {
-            row = document.createElement("div");
-            row.setAttribute("data-row", "1");
-            mate.before(row);
-            row.append(mate);
+        dropLine.className = "rte-drop";
+        dropLine.style.cssText = "";
+        dragTip.hidden = true;
+        dragTip.style.cssText = "";
+        if (commit && active && drop) {
+          const hint = (zone) => { if (zone === "left" || zone === "right") picked.setAttribute("data-al", zone); else if (["left", "right"].includes(picked.getAttribute("data-al"))) picked.removeAttribute("data-al"); };
+          if (drop.kind === "side") {
+            const mate = drop.mate;
+            let row = mate.parentElement;
+            if (!row.hasAttribute("data-row")) { row = document.createElement("div"); row.setAttribute("data-row", "1"); mate.before(row); row.append(mate); }
+            if (drop.after) mate.after(picked); else mate.before(picked);
+            for (const f of [picked, mate]) { f.removeAttribute("data-al"); f.removeAttribute("data-wm"); }
+            tidyRows();
+            [picked, mate].forEach(paintFigure);
+          } else {
+            if (drop.kind === "caret") insertAtCaret(drop.block, drop.node, drop.offset, picked);
+            else if (drop.before) drop.ref.before(picked); else drop.ref.after(picked);
+            hint(drop.zone);
+            for (const empty of editor.querySelectorAll(TEXT_BLOCK)) if (!empty.textContent.trim() && !empty.querySelector("img, br, figure, [data-blog-video]") ) empty.remove();
+            tidyRows();
+            paintFigure(picked);
           }
-          if (drop.after) mate.after(picked); else mate.before(picked);
-          for (const f of [picked, mate]) { f.removeAttribute("data-al"); f.removeAttribute("data-wm"); }
-          tidyRows();
-          [picked, mate].forEach(paintFigure);
-          scheduleCheck();
-        } else if (active && drop && drop.ref) {
-          if (drop.before) drop.ref.before(picked); else drop.ref.after(picked);
-          if (drop.zone === "left" || drop.zone === "right") picked.setAttribute("data-al", drop.zone);
-          else if (["left", "right"].includes(picked.getAttribute("data-al"))) picked.removeAttribute("data-al");
-          tidyRows();
-          paintFigure(picked);
           scheduleCheck();
         }
         place();
         paintInspector();
       };
+      const up = () => finish(true);
+      const cancel = () => finish(false);
       grab.addEventListener("pointermove", move);
       grab.addEventListener("pointerup", up);
-      grab.addEventListener("pointercancel", up);
+      grab.addEventListener("pointercancel", cancel);
+      if (!viaBody) lift();
     }
 
     frame.addEventListener("pointerdown", (e) => {
@@ -521,7 +694,23 @@ export function blogView({ shell, identity }) {
       if (e.pointerType === "mouse" && e.button === 0) startMove(e, true);
     });
     editor.addEventListener("dragstart", (e) => { if (targetOf(e.target)) e.preventDefault(); }); // our own drag replaces the browser's
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked && !document.querySelector(".dialog")) select(null); });
+    // Leaving the picture: Esc, a click anywhere that is not the picture, its handles or its tools, or the × on the tools. Esc goes
+    // picture first, then full screen, then (as always) the window itself.
+    const onEscape = (e) => {
+      if (e.key !== "Escape" || document.querySelector(".dialog")) return;
+      if (editorOverlay && editorOverlay !== [...document.querySelectorAll(".overlay")].pop()) return;
+      if (picked) { select(null); e.stopImmediatePropagation(); e.preventDefault(); }
+      else if (full) { setFull(false); e.stopImmediatePropagation(); e.preventDefault(); }
+    };
+    const onOutsidePress = (e) => {
+      if (!picked || !(e.target instanceof Element)) return;
+      if (editorOverlay && !editorOverlay.contains(e.target)) return; // another window (image library, dialogs) is not "outside"
+      if (e.target.closest(".rte-frame, .rte-inspector, figure, [data-blog-video]")) return;
+      select(null);
+    };
+    document.addEventListener("keydown", onEscape, true);
+    document.addEventListener("pointerdown", onOutsidePress, true);
+    cleanups.push(() => { document.removeEventListener("keydown", onEscape, true); document.removeEventListener("pointerdown", onOutsidePress, true); });
     // pasted HTML SOURCE (copied from a file or an AI answer) means markup: show it designed, not as code
     editor.addEventListener("paste", (e) => {
       const cd = e.clipboardData;
@@ -585,23 +774,28 @@ export function blogView({ shell, identity }) {
         place();
         scheduleCheck();
       };
-      const btn = (label, fn, cls = "button button-small", title = "") => el("button", { class: cls, type: "button", text: label, title, onclick: fn });
       const al = fig.getAttribute("data-al") || "";
-      const aligns = [["", "Inline", "Own line, natural width"], ["left", "Left", "Left, text wraps on the right"], ["center", "Center", "Centered"], ["right", "Right", "Right, text wraps on the left"], ["full", "Full", "Full column width"]];
+      const aligns = [["", "pos-inline", "In line: its own line, natural width"], ["left", "pos-left", "Left: text wraps on the right"], ["center", "pos-center", "Centred"], ["right", "pos-right", "Right: text wraps on the left"], ["full", "pos-full", "Full column width"]];
+      const inRow = !!(fig.parentElement && fig.parentElement.hasAttribute("data-row"));
       mount(inspector,
-        el("strong", { text: isVideo ? "Video" : "Image" }),
-        el("div", { class: "rte-inspector-row", role: "group", "aria-label": "Position" },
-          ...aligns.map(([v, t, title]) => btn(t, () => setAlign(v), `button button-small${al === v ? " rte-on" : ""}`, title)),
-          btn("Reset size", () => { fig.removeAttribute("data-w"); fig.removeAttribute("data-wm"); paintFigure(fig); place(); paintInspector(); scheduleCheck(); }, "button button-small", "Back to natural size")),
+        el("div", { class: "rte-inspector-head" },
+          el("strong", { text: isVideo ? "Video" : "Image" }),
+          el("span", { class: "rte-inspector-actions" },
+            iconButton("up", "Move up one block", () => move(-1)), iconButton("down", "Move down one block", () => move(1)),
+            iconButton("trash", `Remove this ${isVideo ? "video" : "image"} from the article`, () => { fig.remove(); select(null); scheduleCheck(); }, { cls: "button-danger" }),
+            iconButton("close", "Close these tools (Esc)", () => select(null)))),
+        inRow ? el("p", { class: "hint", text: "In a row: the pictures share the line and wrap on small screens. Drag it out of the row to position it on its own." }) :
+          el("div", { class: "rte-inspector-row", role: "group", "aria-label": "Position" },
+            ...aligns.map(([v, ic, title]) => iconButton(ic, title, () => setAlign(v), { pressed: al === v, cls: al === v ? "rte-on" : "" })),
+            iconButton("reset", "Back to natural size", () => { fig.removeAttribute("data-w"); fig.removeAttribute("data-wm"); paintFigure(fig); place(); paintInspector(); scheduleCheck(); })),
         el("div", { class: "rte-inspector-row" },
           alt ? el("label", { class: "rte-grow" }, el("span", { class: "field-label", text: "Alt text" }), alt) : null,
           cap ? el("label", { class: "rte-grow" }, el("span", { class: "field-label", text: "Caption" }), cap) : null),
-        el("div", { class: "rte-inspector-row" },
+        inRow ? null : el("div", { class: "rte-inspector-row" },
           el("label", {}, el("span", { class: "field-label", text: "Width (large screens)" }), el("span", { class: "rte-inline" }, wNum, wUnit)),
           el("label", {}, el("span", { class: "field-label", text: "Width on phones" }), el("span", { class: "rte-inline" }, mNum, el("span", { text: "%" }))),
-          btn("Apply values", apply, "button button-small button-primary"), btn("Move up", () => move(-1)), btn("Move down", () => move(1)),
-          btn("Remove", () => { fig.remove(); select(null); scheduleCheck(); }), btn("Done", () => select(null))),
-        el("p", { class: "hint", text: "Drag the square handles to resize (snaps to ¼, ⅓, ½, ⅔, ¾; hold Alt for free). Drag the picture to move it; drop it near the left or right edge to wrap text around it, or onto another picture to put them side by side (rows wrap on small screens). Widths never exceed the page." }));
+          el("button", { class: "button button-small button-primary", type: "button", text: "Apply", onclick: apply })),
+        el("p", { class: "hint", text: "Drag the corners to resize · drag the picture anywhere in the text (a caret shows where it lands) · edges wrap text · drop on another picture for a row · Esc closes." }));
       inspector.hidden = false;
     }
 
@@ -774,11 +968,11 @@ export function blogView({ shell, identity }) {
       const box = el("article", { class: "prose blog-preview" });
       const inner = el("div", {},
         el("p", { class: "hint", text: "How the body reads. The public page uses the site’s own design and is only updated when you publish." }),
-        el("div", { class: "rte-modes", role: "group", "aria-label": "Screen size" },
-          ...[["Desktop", false], ["Phone", true]].map(([label, phone]) => el("button", { type: "button", text: label, "aria-pressed": String(!phone), onclick: (e) => {
+        el("span", { class: "rte-modes", role: "group", "aria-label": "Screen size" },
+          ...[["desktop", "Desktop width", false], ["phone", "Phone width", true]].map(([ic, label, phone]) => iconButton(ic, label, (e) => {
             box.classList.toggle("is-phone", phone);
             for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
-          } }))),
+          }, { pressed: !phone, cls: "rte-mode" }))),
         post.coverR2Key ? el("img", { class: "blog-preview-cover", src: `${imageBase()}/${post.coverR2Key}`, alt: post.coverAlt || "" }) : null,
         el("h2", { text: post.title }), el("p", { class: "muted", text: post.excerpt }), box);
       const kept = splitStyles(post.bodyHtml);

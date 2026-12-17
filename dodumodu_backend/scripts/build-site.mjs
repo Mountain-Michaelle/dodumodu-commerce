@@ -548,8 +548,9 @@ if (runtime && hasBlog) {
   if (!blogCssFile) throw new Error('blog/frame.html must link its own stylesheet (run the site build first)')
   const productItems = new Map(buildHomeModel(bakedRows, { flagshipSlug }).items.map((i) => [i.slug, i]))
   const searchJs = readdirSync(IN).find((f) => /^blogsearch\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
+  const videoJs = readdirSync(IN).find((f) => /^blogvideo\.[a-f0-9]{8}\.min\.js$/.test(f)) ?? ''
   const rendered = renderBlog(blogFrame, blogModel, {
-    searchJs, searchJsSource: searchJs ? read(searchJs) : '',
+    videoJs, videoJsSource: videoJs ? read(videoJs) : '', searchJs, searchJsSource: searchJs ? read(searchJs) : '',
     css: read(blogCssFile), sprite: parts.sprite, siteUrl, deliveryBase: parts.imageDeliveryBase, imageMode: parts.imageMode,
     productItems, hasShop: bakedRows.length > 0,
   })
