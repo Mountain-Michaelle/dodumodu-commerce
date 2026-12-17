@@ -1469,3 +1469,9 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-inspector .field-label { font-size: .75rem; }
 .modal.is-full .modal-head { position: sticky; top: 0; z-index: 8; background: var(--color-surface, #fff); }
 .modal.is-full .rte-bar { top: 3.5rem; }
+
+/* Editor guards: hidden means hidden (display rules below would otherwise win), pressed tools stay readable on hover, full screen scrolls inside its box */
+.rte-inspector[hidden], .rte-frame[hidden], .rte-drop[hidden], .rte-tip[hidden], .rte-drag-tip[hidden] { display: none !important; }
+.rte-ib[aria-pressed="true"]:hover, .rte-ib.rte-on:hover, .rte-ib[aria-pressed="true"]:focus-visible, .rte-ib.rte-on:focus-visible { background: #11182b; color: #fff; border-color: transparent; }
+.overlay.is-full { overflow: hidden; }
+.modal.is-full { overflow-y: auto; overscroll-behavior: contain; background: var(--color-surface, #fff); }
