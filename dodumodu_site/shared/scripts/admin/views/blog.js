@@ -160,6 +160,9 @@ export function blogView({ shell, identity }) {
     const cleanups = [];
     const modal = openModal({ title: post.title || "Article", render: () => body, width: "wide" });
     const editorOverlay = body.closest(".overlay");
+    const editorBox = body.closest(".modal");
+    if (editorBox) editorBox.classList.add("is-editor");
+    if (editorOverlay) editorOverlay.classList.add("is-editor");
     // Full screen editing: the editor window takes the whole screen (Esc leaves it, then Esc again closes the window as before).
     let full = false;
     const setFull = (on) => {
