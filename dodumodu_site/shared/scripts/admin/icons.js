@@ -16,8 +16,8 @@ const PATHS = {
   trash: ["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6"],
   up: ["M12 19V5", "M5 12l7-7 7 7"],
   down: ["M12 5v14", "M19 12l-7 7-7-7"],
-  undo: ["M3 7v6h6", "M3 13a9 9 0 1 0 3-7.7L3 8"],
-  redo: ["M21 7v6h-6", "M21 13a9 9 0 1 1-3-7.7L21 8"],
+  undo: ["M9 14L4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"],
+  redo: ["M15 14l5-5-5-5", "M20 9H9.5a5.5 5.5 0 0 0 0 11H13"],
   link: ["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"],
   unlink: ["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7", "M4 4l16 16"],
   "list-ul": ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
@@ -45,7 +45,7 @@ export function icon(name, size = 18) {
   span.setAttribute("aria-hidden", "true");
   if (!paths) return span;
   const svg = document.createElementNS(NS, "svg");
-  for (const [key, value] of [["viewBox", "0 0 24 24"], ["width", size], ["height", size], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["focusable", "false"]]) svg.setAttribute(key, String(value));
+  for (const [key, value] of [["viewBox", "0 0 24 24"], ["width", size], ["height", size], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.6"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["focusable", "false"]]) svg.setAttribute(key, String(value));
   for (const d of paths) {
     const path = document.createElementNS(NS, "path");
     path.setAttribute("d", d);

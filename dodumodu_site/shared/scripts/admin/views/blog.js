@@ -191,8 +191,23 @@ export function blogView({ shell, identity }) {
     const splitBox = el("div", { class: "rte-split", hidden: true }, source, live);
     let mode = "design"; // design | html | split. In html and split the textarea is the single source of truth.
     let sourceMode = false;
-    const run = (cmd, arg) => { editor.focus(); document.execCommand(cmd, false, arg); scheduleCheck(); refreshTools(); };
-    const restoreCaret = () => { // colour pickers and menus take focus: put the cursor back where the writer was
+    // ---- safety: a picture or video is never lost by accident ----
+    // Structural steps (move, remove, resize values) keep a snapshot so Ctrl+Z / the undo button can put things back. Anything else that
+    // changes how many pictures or videos the article holds (a stray Backspace, a paragraph command over a picture) is undone on the spot.
+    const history = [];
+    const mediaCount = () => editor.querySelectorAll("figure, [data-blog-video], img").length;
+    const snapshot = () => { history.push({ html: editor.innerHTML, css: cssBox.value }); if (history.length > 30) history.shift(); };
+    const restore = (state) => { select(null); editor.innerHTML = state.html; cssBox.value = state.css; showStyles(state.css, ".rte"); scheduleCheck(); };
+    const undoStep = () => { const last = history.pop(); if (last) { restore(last); return true; } return false; };
+    /** Runs one editing step; if it changed the number of pictures/videos it is rolled back. */
+    const guarded = (step) => {
+      const saved = { html: editor.innerHTML, css: cssBox.value };
+      const before = mediaCount();
+      try { step(); } catch (err) { restore(saved); toastError(err); return; }
+      if (mediaCount() !== before) { restore(saved); toast("That would have removed or duplicated a picture or video, so it was undone. Use the picture's own tools (trash button) to remove one.", "info", 6000); }
+    };
+    const run = (cmd, arg) => { editor.focus(); guarded(() => document.execCommand(cmd, false, arg)); scheduleCheck(); refreshTools(); };
+    const restoreCaret = () => { // color pickers and menus take focus: put the cursor back where the writer was
       editor.focus();
       const sel = window.getSelection();
       if (caret && editor.contains(caret.startContainer)) { sel.removeAllRanges(); sel.addRange(caret); }
@@ -267,11 +282,11 @@ export function blogView({ shell, identity }) {
         glyph(el("span", {}, "x", el("sub", { text: "2" })), "Subscript", () => run("subscript"), "subscript"),
         glyph(el("code", { text: "</>" }), "Inline code", () => toggleCode()),
         glyph(el("span", { class: "rte-small-caps", text: "Aa" }), "UPPERCASE", () => toggleStyle("text-transform:uppercase", "text-transform:uppercase"))),
-      group("Colour",
-        colourTool("Text colour", el("span", { class: "rte-a", text: "A" }), (v) => document.execCommand("foreColor", false, v), "#b4443a"),
-        colourTool("Highlight colour", el("span", { class: "rte-hl", text: "H" }), (v) => document.execCommand("hiliteColor", false, v), "#fff3c4")),
+      group("Color",
+        colourTool("Text color", el("span", { class: "rte-a", text: "A" }), (v) => document.execCommand("foreColor", false, v), "#b4443a"),
+        colourTool("Highlight color", el("span", { class: "rte-hl", text: "H" }), (v) => document.execCommand("hiliteColor", false, v), "#fff3c4")),
       group("Alignment",
-        ib("align-left", "Align left", () => run("justifyLeft"), "justifyLeft"), ib("align-center", "Centre", () => run("justifyCenter"), "justifyCenter"),
+        ib("align-left", "Align left", () => run("justifyLeft"), "justifyLeft"), ib("align-center", "Center", () => run("justifyCenter"), "justifyCenter"),
         ib("align-right", "Align right", () => run("justifyRight"), "justifyRight"), ib("align-justify", "Justify", () => run("justifyFull"), "justifyFull")),
       group("Lists and blocks",
         ib("list-ul", "Bulleted list", () => run("insertUnorderedList"), "insertUnorderedList"), ib("list-ol", "Numbered list", () => run("insertOrderedList"), "insertOrderedList"),
@@ -293,7 +308,7 @@ export function blogView({ shell, identity }) {
         ib("unlink", "Remove link", () => run("unlink"))),
       group("Clean up",
         ib("eraser", "Clear formatting", () => { run("removeFormat"); for (const sp of editor.querySelectorAll("span[style]")) if (window.getSelection().containsNode(sp, true)) sp.replaceWith(...sp.childNodes); }),
-        ib("undo", "Undo", () => run("undo")), ib("redo", "Redo", () => run("redo"))));
+        ib("undo", "Undo", () => { if (!undoStep()) run("undo"); }), ib("redo", "Redo", () => run("redo"))));
     function toggleCode() {
       restoreCaret();
       const sel = window.getSelection();
@@ -650,7 +665,12 @@ export function blogView({ shell, identity }) {
         dropLine.style.cssText = "";
         dragTip.hidden = true;
         dragTip.style.cssText = "";
-        if (commit && active && drop) {
+        const sx2 = last.clientX; const sy2 = last.clientY;
+        const stayedPut = sx2 >= source.left && sx2 <= source.right && sy2 >= source.top && sy2 <= source.bottom; // let go on itself: nothing to do
+        document.removeEventListener("keydown", onKey, true);
+        const keep = { html: editor.innerHTML, css: cssBox.value };
+        if (commit && active && drop && !stayedPut) try {
+          snapshot();
           const hint = (zone) => { if (zone === "left" || zone === "right") picked.setAttribute("data-al", zone); else if (["left", "right"].includes(picked.getAttribute("data-al"))) picked.removeAttribute("data-al"); };
           if (drop.kind === "side") {
             const mate = drop.mate;
@@ -668,11 +688,19 @@ export function blogView({ shell, identity }) {
             tidyRows();
             paintFigure(picked);
           }
+          if (!editor.contains(picked)) throw new Error("The picture could not be placed there");
           scheduleCheck();
+        } catch (err) {
+          history.pop();
+          restore(keep); // never leave the article without it: back exactly as it was
+          toast("Could not drop it there, so it was put back. Try a spot between two lines.", "info", 5000);
+          return;
         }
         place();
         paintInspector();
       };
+      const onKey = (ev) => { if (ev.key === "Escape") { ev.stopImmediatePropagation(); ev.preventDefault(); finish(false); } };
+      document.addEventListener("keydown", onKey, true);
       const up = () => finish(true);
       const cancel = () => finish(false);
       grab.addEventListener("pointermove", move);
@@ -727,6 +755,49 @@ export function blogView({ shell, identity }) {
       scheduleCheck();
     });
 
+    /** The one deliberate way to delete a picture or video (the trash button, or Delete while it is selected). It can be undone. */
+    function removePicked() {
+      if (!picked) return;
+      snapshot();
+      const gone = picked;
+      select(null);
+      gone.remove();
+      tidyRows();
+      scheduleCheck();
+      toast("Removed. Press Ctrl+Z (or the undo button) to bring it back.", "info", 5000);
+    }
+    // Typing, Backspace, Delete, cut or paste that would swallow a picture or video is refused: they are only removed on purpose.
+    let warnedKeys = 0;
+    editor.addEventListener("beforeinput", (e) => {
+      const kind = e.inputType || "";
+      const sel = window.getSelection();
+      const deleting = kind.startsWith("delete");
+      const replacing = kind.startsWith("insert") && sel && !sel.isCollapsed;
+      if (!deleting && !replacing) return;
+      let ranges = [];
+      if (deleting && e.getTargetRanges) ranges = e.getTargetRanges();
+      if (!ranges.length && sel && sel.rangeCount) ranges = [sel.getRangeAt(0)];
+      const media = editor.querySelectorAll("figure, [data-blog-video], [data-row], img");
+      for (const r of ranges) {
+        const rg = document.createRange();
+        rg.setStart(r.startContainer, r.startOffset);
+        rg.setEnd(r.endContainer, r.endOffset);
+        for (const m of media) {
+          if (rg.intersectsNode(m)) {
+            e.preventDefault();
+            if (Date.now() - warnedKeys > 4000) { warnedKeys = Date.now(); toast("Pictures and videos are removed with the trash button on their tools, not by typing over them.", "info", 5000); }
+            return;
+          }
+        }
+      }
+    });
+    editor.addEventListener("keydown", (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "z" && history.length) { e.preventDefault(); undoStep(); return; }
+      if (picked && (e.key === "Delete" || e.key === "Backspace") && !(e.target instanceof Element && e.target.closest("input, textarea, select"))) { e.preventDefault(); removePicked(); }
+    });
+    inspector.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); const apply = inspector.querySelector(".rte-apply"); if (apply) apply.click(); } });
+
     // -- exact values, alignment buttons and caption (the frame does the rest by hand)
     function paintInspector() {
       const fig = picked;
@@ -755,9 +826,10 @@ export function blogView({ shell, identity }) {
           if (text && !node) { node = document.createElement("figcaption"); fig.append(node); }
           if (node) { if (text) node.textContent = text; else node.remove(); }
         }
+        snapshot();
         paintFigure(fig);
-        place();
         scheduleCheck();
+        select(null); // applied: the frame and tools go away
       };
       const setAlign = (value) => {
         if (value) fig.setAttribute("data-al", value); else fig.removeAttribute("data-al");
@@ -775,14 +847,14 @@ export function blogView({ shell, identity }) {
         scheduleCheck();
       };
       const al = fig.getAttribute("data-al") || "";
-      const aligns = [["", "pos-inline", "In line: its own line, natural width"], ["left", "pos-left", "Left: text wraps on the right"], ["center", "pos-center", "Centred"], ["right", "pos-right", "Right: text wraps on the left"], ["full", "pos-full", "Full column width"]];
+      const aligns = [["", "pos-inline", "In line: its own line, natural width"], ["left", "pos-left", "Left: text wraps on the right"], ["center", "pos-center", "Centered"], ["right", "pos-right", "Right: text wraps on the left"], ["full", "pos-full", "Full column width"]];
       const inRow = !!(fig.parentElement && fig.parentElement.hasAttribute("data-row"));
       mount(inspector,
         el("div", { class: "rte-inspector-head" },
           el("strong", { text: isVideo ? "Video" : "Image" }),
           el("span", { class: "rte-inspector-actions" },
             iconButton("up", "Move up one block", () => move(-1)), iconButton("down", "Move down one block", () => move(1)),
-            iconButton("trash", `Remove this ${isVideo ? "video" : "image"} from the article`, () => { fig.remove(); select(null); scheduleCheck(); }, { cls: "button-danger" }),
+            iconButton("trash", `Remove this ${isVideo ? "video" : "image"} from the article`, () => removePicked(), { cls: "button-danger" }),
             iconButton("close", "Close these tools (Esc)", () => select(null)))),
         inRow ? el("p", { class: "hint", text: "In a row: the pictures share the line and wrap on small screens. Drag it out of the row to position it on its own." }) :
           el("div", { class: "rte-inspector-row", role: "group", "aria-label": "Position" },
@@ -794,7 +866,7 @@ export function blogView({ shell, identity }) {
         inRow ? null : el("div", { class: "rte-inspector-row" },
           el("label", {}, el("span", { class: "field-label", text: "Width (large screens)" }), el("span", { class: "rte-inline" }, wNum, wUnit)),
           el("label", {}, el("span", { class: "field-label", text: "Width on phones" }), el("span", { class: "rte-inline" }, mNum, el("span", { text: "%" }))),
-          el("button", { class: "button button-small button-primary", type: "button", text: "Apply", onclick: apply })),
+          el("button", { class: "button button-small button-primary rte-apply", type: "button", text: "Apply", onclick: apply })),
         el("p", { class: "hint", text: "Drag the corners to resize · drag the picture anywhere in the text (a caret shows where it lands) · edges wrap text · drop on another picture for a row · Esc closes." }));
       inspector.hidden = false;
     }
@@ -869,7 +941,7 @@ export function blogView({ shell, identity }) {
       el("div", { class: "field" }, el("span", { class: "field-label", text: "Body" }), toolbar, stage, splitBox, inspector, imageBar,
         el("p", { class: "field-error", dataset: { errorFor: "bodyHtml" } })),
       el("details", { class: "seo-panel" }, el("summary", { text: "Design (custom styles)" }),
-        el("p", { class: "hint", text: "Optional. Paste CSS for blocks you design in the HTML view (give them a class). Only safe layout and colour properties are kept; images from other sites, positioning and anything wider than the page are removed." }), cssBox),
+        el("p", { class: "hint", text: "Optional. Paste CSS for blocks you design in the HTML view (give them a class). Only safe layout and color properties are kept; images from other sites, positioning and anything wider than the page are removed." }), cssBox),
       fieldset({ legend: "Cover image", columns: 1, fields: [coverBox, adminField({ name: "coverAlt", label: "Cover description (alt text)", value: post.coverAlt })] }),
       fieldset({ legend: "Videos", columns: 1, fields: [videoBox] }),
       fieldset({ legend: "Organise", columns: 2, fields: [

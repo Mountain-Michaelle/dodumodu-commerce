@@ -17,12 +17,26 @@ import { createVideoFrame } from "./videoFrame";
     for (var i = 0; i < frames.length; i++) if (frames[i] !== current && frames[i].isPlaying()) frames[i].hide();
   }
 
+  // If the browser's policy ever blocks the player frame, drop it and let the links work as ordinary links (never a dead thumbnail).
+  var blocked = false;
+  document.addEventListener("securitypolicyviolation", function (e) {
+    if (e.violatedDirective && e.violatedDirective.indexOf("frame-src") === 0) {
+      blocked = true;
+      Array.prototype.forEach.call(document.querySelectorAll("figure[data-video] iframe"), function (f) { f.parentNode.removeChild(f); });
+    }
+  });
+
   Array.prototype.forEach.call(figures, function (figure) {
     var frame = createVideoFrame(figure, figure.getAttribute("data-video"), { onPlay: onPlay });
     if (!frame) return;
     frames.push(frame);
-    var link = figure.querySelector(".video-link");
-    if (link) link.addEventListener("click", function (event) { event.preventDefault(); frame.start(); });
+    // Every link in the figure (thumbnail and caption) plays the video here instead of leaving the page.
+    figure.addEventListener("click", function (event) {
+      var a = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+      if (blocked || !a || !figure.contains(a)) return;
+      event.preventDefault();
+      frame.start();
+    });
     watchVisibility(figure, function () { frame.show(autoplayAllowed); }, function () { frame.hide(); });
   });
 
