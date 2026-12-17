@@ -206,38 +206,122 @@ export function blogView({ shell, identity }) {
       try { step(); } catch (err) { restore(saved); toastError(err); return; }
       if (mediaCount() !== before) { restore(saved); toast("That would have removed or duplicated a picture or video, so it was undone. Use the picture's own tools (trash button) to remove one.", "info", 6000); }
     };
-    const run = (cmd, arg) => { editor.focus(); guarded(() => document.execCommand(cmd, false, arg)); scheduleCheck(); refreshTools(); };
     const restoreCaret = () => { // color pickers and menus take focus: put the cursor back where the writer was
       editor.focus();
       const sel = window.getSelection();
-      if (caret && editor.contains(caret.startContainer)) { sel.removeAllRanges(); sel.addRange(caret); }
+      if (caret && editor.contains(caret.startContainer) && editor.contains(caret.endContainer)) { sel.removeAllRanges(); sel.addRange(caret.cloneRange()); }
     };
+    // Every action leaves the writer's words selected, so the next action (bold, then size, then color…) works on the same text.
+    // The selection is remembered as character positions, which survive the editor replacing nodes (font tags to spans, split paragraphs…).
+    const charPos = (node, offset) => { const r = document.createRange(); r.selectNodeContents(editor); r.setEnd(node, offset); return r.toString().length; };
+    const nodeAt = (pos, atEnd) => { // at a boundary the start goes into the next piece of text, the end stays in the previous one
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let n = walker.nextNode(); let left = pos; let last = null;
+      while (n) { const len = n.nodeValue.length; if (atEnd ? left <= len : left < len) return [n, left]; left -= len; last = n; n = walker.nextNode(); }
+      return last ? [last, last.nodeValue.length] : [editor, 0];
+    };
+    let keeping = 0;
+    const keep = (fn) => {
+      const sel = window.getSelection();
+      const r = sel && sel.rangeCount && editor.contains(sel.anchorNode) && editor.contains(sel.focusNode) ? sel.getRangeAt(0) : null;
+      const from = r ? charPos(r.startContainer, r.startOffset) : -1;
+      const to = r ? charPos(r.endContainer, r.endOffset) : -1;
+      keeping++;
+      try { fn(); } finally { keeping--; }
+      if (from < 0 || keeping) return;
+      const a = nodeAt(from, from === to); const b = nodeAt(to, true);
+      const range = document.createRange();
+      range.setStart(a[0], a[1]); range.setEnd(b[0], b[1]);
+      sel.removeAllRanges(); sel.addRange(range);
+      caret = range.cloneRange();
+    };
+    const run = (cmd, arg) => { restoreCaret(); keep(() => guarded(() => document.execCommand(cmd, false, arg))); scheduleCheck(); refreshTools(); };
     /** Wraps the selection in <span style="…">. The browser's own fontSize command marks the exact range (even across paragraphs);
      *  its <font> markers are then swapped for the span. Only styles the server's allow-list keeps are used. */
     const styleSelection = (css) => {
       restoreCaret();
-      document.execCommand("fontSize", false, "7");
-      for (const f of editor.querySelectorAll('font[size="7"]')) {
-        const span = document.createElement("span");
-        span.setAttribute("style", css);
-        span.append(...f.childNodes);
-        f.replaceWith(span);
-      }
+      keep(() => {
+        const prop = css.split(":")[0].trim();
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount && sel.isCollapsed) { // nothing selected: what is typed next gets the style
+          const span = document.createElement("span");
+          span.setAttribute("style", css);
+          span.textContent = "\u200b";
+          sel.getRangeAt(0).insertNode(span);
+          const r = document.createRange(); r.setStart(span.firstChild, 1); r.collapse(true);
+          sel.removeAllRanges(); sel.addRange(r); caret = r.cloneRange();
+          return;
+        }
+        // Own wrapper (not the browser's fontSize command, which behaves differently once styleWithCSS is on): every text piece inside the
+        // selection gets the style. A piece that already sits alone in a span just has that one property changed, so values never pile up.
+        const range = sel.getRangeAt(0);
+        const [name, ...rest] = css.split(":"); const value = rest.join(":").trim();
+        const walker = document.createTreeWalker(range.commonAncestorContainer.nodeType === 3 ? range.commonAncestorContainer.parentNode : range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+        const pieces = [];
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) if (range.intersectsNode(n) && n.nodeValue.length) pieces.push(n);
+        if (!pieces.length && range.commonAncestorContainer.nodeType === 3) pieces.push(range.commonAncestorContainer);
+        for (const node of pieces) {
+          let t = node;
+          if (t === range.endContainer && range.endOffset < t.nodeValue.length) t.splitText(range.endOffset);
+          if (t === range.startContainer && range.startOffset > 0) t = t.splitText(range.startOffset);
+          if (t.nodeValue === "" || (t === range.endContainer && range.endOffset === 0)) continue;
+          const parent = t.parentNode;
+          if (parent && parent !== editor && parent.tagName === "SPAN" && parent.childNodes.length === 1 && parent.hasAttribute("style")) { parent.style.setProperty(name.trim(), value); continue; }
+          const span = document.createElement("span");
+          span.style.setProperty(name.trim(), value);
+          parent.insertBefore(span, t); span.appendChild(t);
+        }
+        for (const inner of editor.querySelectorAll("span[style]")) { // an enclosing span with the same property is overridden by the inner one; drop empties
+          if (!inner.getAttribute("style")) inner.replaceWith(...inner.childNodes);
+        }
+        void prop;
+      });
       scheduleCheck();
     };
+    /** Word-style sizes in pixels: a list of common sizes, any number typed in, and A+ / A- stepping through the list. */
+    const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
+    const SIZE_MIN = 6; const SIZE_MAX = 200;
+    const currentSize = () => {
+      const sel = window.getSelection();
+      const n = sel && sel.anchorNode && editor.contains(sel.anchorNode) ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+      return n ? Math.round(parseFloat(getComputedStyle(n).fontSize) * 10) / 10 : 16;
+    };
+    const setSize = (px) => {
+      const v = Math.round(Number(px) * 10) / 10;
+      if (!isFinite(v) || v <= 0) { sizeInput.value = String(currentSize()); return; }
+      const clamped = Math.min(SIZE_MAX, Math.max(SIZE_MIN, v));
+      styleSelection(`font-size:${clamped}px`);
+      sizeInput.value = String(clamped);
+      refreshTools();
+    };
+    const stepSize = (dir) => {
+      restoreCaret();
+      const now = currentSize();
+      const next = dir > 0 ? SIZES.find((x) => x > now + 0.01) : [...SIZES].reverse().find((x) => x < now - 0.01);
+      setSize(next || (dir > 0 ? SIZE_MAX : SIZE_MIN));
+    };
+    const sizeInput = el("input", { class: "input rte-size", type: "text", inputmode: "decimal", value: "16", list: "rte-sizes", title: "Text size in pixels: pick one or type your own and press Enter", "aria-label": "Text size in pixels", autocomplete: "off" });
+    const sizeList = el("datalist", { id: "rte-sizes" }, ...SIZES.map((x) => el("option", { value: String(x) })));
+    sizeInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); restoreCaret(); setSize(sizeInput.value); }
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); stepSize(e.key === "ArrowUp" ? 1 : -1); }
+      else if (e.key === "Escape") { e.stopPropagation(); restoreCaret(); }
+    });
+    sizeInput.addEventListener("change", () => { restoreCaret(); setSize(sizeInput.value); });
     /** Toggle a styled span: if the cursor is already inside one with this style, take it off, otherwise put it on. */
     const toggleStyle = (css, probe) => {
       restoreCaret();
       const sel = window.getSelection();
       const here = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
       const existing = here && here.closest(`span[style*="${probe}"]`);
-      if (existing && editor.contains(existing)) { existing.replaceWith(...existing.childNodes); scheduleCheck(); return; }
+      if (existing && editor.contains(existing)) { keep(() => existing.replaceWith(...existing.childNodes)); scheduleCheck(); return; }
       styleSelection(css);
     };
     const useCss = () => document.execCommand("styleWithCSS", false, true);
     const toolStates = []; // [button, command]: pressed while the cursor is in text that has it
     const refreshTools = () => {
       for (const [b, cmd] of toolStates) { let on = false; try { on = document.queryCommandState(cmd); } catch (e) { /* not supported */ } b.setAttribute("aria-pressed", String(on)); }
+      if (document.activeElement !== sizeInput) sizeInput.value = String(currentSize());
     };
     const glyph = (content, title, fn, state) => {
       const b = el("button", { class: "button button-small rte-ib", type: "button", title, "aria-label": title, onmousedown: (e) => e.preventDefault(), onclick: fn }, content);
@@ -253,7 +337,7 @@ export function blogView({ shell, identity }) {
     const group = (label, ...items) => el("span", { class: "rte-group", role: "group", "aria-label": label }, ...items);
     const colourTool = (title, glyphNode, apply, initial) => {
       const input = el("input", { type: "color", class: "rte-colour", value: initial, title, "aria-label": title });
-      input.addEventListener("input", () => { restoreCaret(); useCss(); apply(input.value); scheduleCheck(); });
+      input.addEventListener("input", () => { restoreCaret(); keep(() => { useCss(); apply(input.value); }); scheduleCheck(); });
       return el("label", { class: "button button-small rte-ib rte-colour-wrap", title }, glyphNode, input);
     };
     const picker = (title, options, onPick) => {
@@ -270,7 +354,9 @@ export function blogView({ shell, identity }) {
     const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" },
       group("View", modes, fullButton),
       group("Paragraph style", picker("Paragraph style", BLOCKS, (v) => run("formatBlock", v)),
-        picker("Text size", [["", "Size"], ["0.875rem", "Small"], ["1rem", "Normal"], ["1.25rem", "Large"], ["1.5rem", "Extra large"], ["2rem", "Huge"]], (v) => styleSelection(`font-size:${v}`))),
+        sizeInput, sizeList,
+        glyph(el("span", { class: "rte-grow", text: "A+" }), "Bigger text (steps through the sizes)", () => stepSize(1)),
+        glyph(el("span", { class: "rte-shrink", text: "A-" }), "Smaller text (steps through the sizes)", () => stepSize(-1))),
       group("Text style",
         glyph(el("b", { text: "B" }), "Bold (Ctrl+B)", () => run("bold"), "bold"),
         glyph(el("i", { text: "I" }), "Italic (Ctrl+I)", () => run("italic"), "italic"),
@@ -307,15 +393,15 @@ export function blogView({ shell, identity }) {
         }),
         ib("unlink", "Remove link", () => run("unlink"))),
       group("Clean up",
-        ib("eraser", "Clear formatting", () => { run("removeFormat"); for (const sp of editor.querySelectorAll("span[style]")) if (window.getSelection().containsNode(sp, true)) sp.replaceWith(...sp.childNodes); }),
+        ib("eraser", "Clear formatting", () => { restoreCaret(); keep(() => { run("removeFormat"); for (const sp of editor.querySelectorAll("span[style]")) if (window.getSelection().containsNode(sp, true)) sp.replaceWith(...sp.childNodes); }); }),
         ib("undo", "Undo", () => { if (!undoStep()) run("undo"); }), ib("redo", "Redo", () => run("redo"))));
     function toggleCode() {
       restoreCaret();
       const sel = window.getSelection();
       const here = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
       const existing = here && here.closest("code");
-      if (existing && editor.contains(existing)) { existing.replaceWith(...existing.childNodes); scheduleCheck(); return; }
-      if (sel && sel.rangeCount && !sel.isCollapsed) { const c = document.createElement("code"); c.append(sel.getRangeAt(0).extractContents()); sel.getRangeAt(0).insertNode(c); scheduleCheck(); }
+      if (existing && editor.contains(existing)) { keep(() => existing.replaceWith(...existing.childNodes)); scheduleCheck(); return; }
+      if (sel && sel.rangeCount && !sel.isCollapsed) keep(() => { const c = document.createElement("code"); c.append(sel.getRangeAt(0).extractContents()); sel.getRangeAt(0).insertNode(c); scheduleCheck(); });
     }
     // What leaves the editor is the writer's content only: none of the editor's own helpers (selection class, drag flags, video placeholder text,
     // preview sizing) is saved. The size and position are stored as data-w / data-wm / data-al hints and become responsive CSS at publish.
