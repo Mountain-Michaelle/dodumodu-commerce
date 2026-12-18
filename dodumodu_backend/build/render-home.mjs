@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { buildHomeModel } from './home/model.mjs'
 import { renderHeader, renderHero, renderProducts, renderOffer, renderReviews, renderBlog, renderFooter, imageSources } from './home/sections.mjs'
 import { absoluteUrl, escapeHtmlAttr, escapeJsonString, escapeUrl } from './render-core.mjs'
+import { shareImage, shareImageTags } from './share-image.mjs'
 
 const sha256b64 = (s) => createHash('sha256').update(s).digest('base64')
 
@@ -27,8 +28,8 @@ function headExtras(model, ctx, siteUrl) {
   const hero = f && f.image ? imageSources(f.image, 'hero', ctx) : null
   if (hero) {
     out.push(`<link rel="preload" as="image" href="${escapeUrl(hero.src)}"${hero.srcset ? ` imagesrcset="${escapeHtmlAttr(hero.srcset)}" imagesizes="${hero.sizes}"` : ''} fetchpriority="high">`)
-    const abs = absoluteUrl(hero.src, siteUrl)
-    out.push(`<meta property="og:image" content="${escapeHtmlAttr(abs)}">`, `<meta name="twitter:image" content="${escapeHtmlAttr(abs)}">`)
+    // The link preview (WhatsApp, Facebook, X…) gets the same first hero image as a JPEG card, absolute, with its size declared.
+    out.push(shareImageTags(shareImage(f.image.key, { deliveryBase: ctx.deliveryBase, imageMode: ctx.imageMode, siteUrl }) || (absoluteUrl(hero.src, siteUrl) ? { url: absoluteUrl(hero.src, siteUrl), width: 0, height: 0, type: '' } : null), f.name || 'DODUMODU', escapeHtmlAttr))
   }
   const graph = [{ '@type': 'WebSite', name: 'DODUMODU', url: absoluteUrl('/', siteUrl) || '/' }]
   if (model.items.length) {

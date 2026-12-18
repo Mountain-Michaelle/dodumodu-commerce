@@ -4,6 +4,7 @@
 // work without it.
 import { createHash } from 'node:crypto'
 import { absoluteUrl } from './render-core.mjs'
+import { shareImage } from './share-image.mjs'
 import { renderHeader, renderFooter, renderIndexMain, renderCategoryMain, renderPostMain, coverSources, postPath, categoryPath, pagePath } from './blog/sections.mjs'
 import { pageHead, postJsonLd, listJsonLd, rssXml, sitemapEntries, searchIndexJson, BLOG_TITLE, BLOG_DESCRIPTION, SITE_NAME } from './blog/head.mjs'
 
@@ -83,6 +84,7 @@ function imageOriginsOf(html) {
 export function renderBlog(frame, model, opts) {
   const { searchJs = '', videoJs = '', css, sprite, siteUrl = '', deliveryBase = '/media', imageMode = 'transform', productItems = new Map(), copyright = '', hasShop = false } = opts
   if (!model.listed.length) return { files: {}, entries: [], counts: { posts: 0, pages: 0, categories: 0 } }
+  const fallbackKey = [...productItems.values()].map((i) => i && i.image && i.image.key).find(Boolean) || ''
   const ctx = { deliveryBase, imageMode, siteUrl, productItems, copyright, hasShop, current: 'blog' }
   const abs = (path) => absoluteUrl(path, siteUrl) || path
   const files = {}
@@ -118,7 +120,7 @@ export function renderBlog(frame, model, opts) {
       head: pageHead({
         title, description: BLOG_DESCRIPTION, path, siteUrl,
         prev: n > 1 ? pagePath(n - 1) : null, next: n < total ? pagePath(n + 1) : null,
-        image: coverUrl(model.pages[i][0], 'feat'),
+        image: coverUrl(model.pages[i][0], 'feat'), share: shareFor(model.pages[i][0]),
         jsonld: listJsonLd(BLOG_TITLE, BLOG_DESCRIPTION, path, model.pages[i], { siteUrl, crumbs: n === 1 ? [['Home', '/'], ['Blog', '/blog/']] : [['Home', '/'], ['Blog', '/blog/'], [`Page ${n}`, path]] }),
       }),
       main: renderIndexMain(model, n, ctx),
@@ -132,7 +134,7 @@ export function renderBlog(frame, model, opts) {
     const description = `Read ${c.posts.length} ${c.posts.length === 1 ? 'article' : 'articles'} about ${c.name} from the DODUMODU team.`
     assemble(path, {
       head: pageHead({
-        title: `${c.name} articles | ${BLOG_TITLE}`, description, path, siteUrl, image: coverUrl(c.posts[0], 'feat'),
+        title: `${c.name} articles | ${BLOG_TITLE}`, description, path, siteUrl, image: coverUrl(c.posts[0], 'feat'), share: shareFor(c.posts[0]),
         jsonld: listJsonLd(`${c.name} articles`, description, path, c.posts, { siteUrl, crumbs: [['Home', '/'], ['Blog', '/blog/'], [c.name, path]] }),
       }),
       main: renderCategoryMain(model, c, ctx),
@@ -147,7 +149,7 @@ export function renderBlog(frame, model, opts) {
     const image = coverUrl(p, 'post')
     assemble(path, {
       head: pageHead({
-        title, description: p.description, path, siteUrl, image, canonical: p.canonical, noindex: p.noindex,
+        title, description: p.description, path, siteUrl, image, share: shareFor(p), canonical: p.canonical, noindex: p.noindex,
         article: { date: p.publishedIso, updated: p.updatedIso !== p.publishedIso ? p.updatedIso : null, category: p.categoryName ?? p.category, tags: p.tags, author: p.author },
         jsonld: postJsonLd({ ...p, videos: (p.videos || []).map((v) => ({ ...v, thumbUrl: coverUrl({ cover: v.thumbKey }, 'post') })) }, { siteUrl, image }),
       }),
@@ -156,6 +158,15 @@ export function renderBlog(frame, model, opts) {
     })
   }
 
+  // What a link preview shows: the post's own cover as a 1200x630 JPEG card; a post or page without one borrows the first product photo,
+  // so a shared link is never a bare grey box.
+  function shareFor(post) {
+    const opts = { deliveryBase, imageMode, siteUrl }
+    const own = post && post.cover ? shareImage(post.cover, opts) : null
+    if (own) return { image: own, alt: post.coverAlt || post.title || '' }
+    const fb = fallbackKey ? shareImage(fallbackKey, opts) : null
+    return fb ? { image: fb, alt: 'DODUMODU' } : null
+  }
   function coverUrl(post, kind) {
     if (!post) return ''
     const s = coverSources(post, kind, ctx)
