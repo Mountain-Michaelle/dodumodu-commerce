@@ -1,3 +1,4 @@
+import { sanitizeCopyHtml, looksLikeHtml } from "./copyHtml";
 import { z } from "zod";
 // displayState ("enugu" -> "Enugu") now lives in services/nigeriaStates alongside
 // normalizeState, so there is one definition of what a state looks like rather
@@ -271,7 +272,10 @@ const sectionStateSchema = z.object({
 }).strict();
 const ctaSchema = z.object({
   showHeading: z.boolean().optional(), showDescription: z.boolean().optional(),
-  description: plainText(3000).optional(), showButton: z.boolean().optional(),
+  // Plain text keeps its paragraphs; text that carries HTML formatting is sanitised the same way as the summary.
+  description: z.string().max(12000)
+    .refine((value) => looksLikeHtml(value) || value.length <= 3000, "Plain text is limited to 3000 characters")
+    .transform((value) => (looksLikeHtml(value) ? sanitizeCopyHtml(value, 6000) : value.replace(/\r\n?/g, "\n"))).optional(), showButton: z.boolean().optional(),
   buttonText: plainText(120).optional(), showNote: z.boolean().optional(),
   note: plainText(300).optional(), alignment: z.enum(CTA_ALIGNMENTS).optional(),
   background: z.enum(CTA_BACKGROUNDS).optional(), fontSize: z.enum(CTA_FONT_SIZES).optional(),
@@ -305,8 +309,9 @@ export const storefrontSchema = z.object({
 }).strict();
 
 export const productPageUpsertSchema = z.object({
-  summaryHtml: z.string().max(4000).optional()
-    .transform((v) => (v === undefined ? undefined : sanitizeSummaryHtml(v))),
+  // Formatted copy: bold, italic, underline, colour, size, alignment, lists, headings (see copyHtml.ts for what is kept and why).
+  summaryHtml: z.string().max(20000).optional()
+    .transform((v) => (v === undefined ? undefined : sanitizeCopyHtml(v, 6000))),
   benefits: z.array(benefitSchema).max(12).optional(),
   howToUse: z.array(stepSchema).max(12).optional(),
   faq: z.array(faqSchema).max(20).optional(),

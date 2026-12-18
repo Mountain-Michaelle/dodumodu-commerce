@@ -58,11 +58,11 @@ test('hiding the summary keeps one accessible H1; hiding one intro column switch
 })
 
 test('both CTA bands accept multiline, escaped descriptions', () => {
-  const description = 'First <b>line</b>\nsame paragraph\n\nSecond & last'
+  // Plain text (no tags) is escaped and keeps its paragraphs and line breaks. Text that carries tags is formatted copy: see rich-copy.test.mjs.
+  const description = 'First 3 < 5 line\nsame paragraph\n\nSecond & last'
   const html = render({ middleCta: { description }, finalCta: { description } })
-  const expected = '<p class="cta-line cta-copy cta-copy--center">First &lt;b&gt;line&lt;/b&gt;<br>same paragraph</p><p class="cta-line cta-copy cta-copy--center">Second &amp; last</p>'
+  const expected = '<p class="cta-line cta-copy cta-copy--center">First 3 &lt; 5 line<br>same paragraph</p><p class="cta-line cta-copy cta-copy--center">Second &amp; last</p>'
   assert.equal(html.split(expected).length, 3)
-  assert.ok(!html.includes('<b>line</b>'))
 })
 
 test('all four alignments work and the subtle background can be added and removed', () => {

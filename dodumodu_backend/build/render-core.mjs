@@ -16,6 +16,7 @@ import { arrangeSections } from './section-registry.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
 import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
+import { createRich, hasMarkup, hasBlocks } from './rich-copy.mjs'
 
 
 // ---- HTML text escaping (for element content) ----
@@ -287,12 +288,15 @@ const CTA_IDS = {
   middleCta: { section: 'cta-middle', title: 'cta-mid-title' },
   finalCta: { section: 'cta-final', title: 'cta-end-title' },
 }
-function ctaSection(key, page, storefront, orderEnabled, hyphenate) {
+function ctaSection(key, page, storefront, orderEnabled, hyphenate, rich) {
   const config = storefront[key]
   const ids = CTA_IDS[key]
   const title = sectionTitle(page, key, DEFAULT_SECTION_TITLES[key])
   const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
-  const description = config.showDescription
+  const copyClass = `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`
+  const description = config.showDescription && rich && hasMarkup(config.description)
+    ? `<div class="${copyClass} rich-copy">${rich.apply(String(config.description), true)}</div>` // formatted copy (already sanitised)
+    : config.showDescription
     ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`, config.alignment === 'justify' ? hyphenate : undefined)
     : ''
   // A button only points at the order form while that form is on the page.
@@ -347,6 +351,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
 
   const p = snapshot.product
   const page = snapshot.page ?? {}
+  const rich = createRich() // formatted copy turns its style attributes into one hashed <style> block (only when the page has any)
   const storefront = normalizeStorefront(page.storefront)
   const orderEnabled = storefront.sections.order.enabled
   const galleryEnabled = storefront.sections.gallery.enabled
@@ -463,7 +468,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     RATING_VALUE: escapeHtml(page.ratingValue ?? '4.9'),
     RATING_COUNT: escapeHtml(page.ratingCount ?? '0'),
     DELIVERY_BADGE: escapeHtml(page.deliveryBadge || 'Free delivery in Lagos & Ogun'),
-    SUMMARY_BLOCK: page.summaryHtml ? `<p>${page.summaryHtml}</p>` : '', // sanitised rich text (adminSchema), inserted as-is
+    SUMMARY_BLOCK: page.summaryHtml ? (hasBlocks(page.summaryHtml) ? `<div class="rich-copy">${rich.apply(page.summaryHtml, true)}</div>` : `<p>${rich.apply(page.summaryHtml)}</p>`) : '', // sanitised formatted text (adminSchema/copyHtml)
     SUMMARY_BUTTON: storefront.summary.showButton && orderEnabled && storefront.summary.buttonText.trim()
       ? `<a class="cta-btn cta-summary" href="#order-form">${escapeHtml(storefront.summary.buttonText.trim())}</a>` : '',
     TRUST_ROW: trustRow(page),
@@ -477,8 +482,8 @@ export function renderProductWith(template, snapshot, opts = {}) {
     ORDER_SUBMIT_NOTE: storefront.order.submitNote.trim()
       ? `<p class="submit-note">${escapeHtml(storefront.order.submitNote.trim())}</p>` : '',
     ...orderLabelSlots,
-    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled, opts.hyphenate),
-    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled, opts.hyphenate),
+    MIDDLE_CTA_SECTION: ctaSection('middleCta', page, storefront, orderEnabled, opts.hyphenate, rich),
+    FINAL_CTA_SECTION: ctaSection('finalCta', page, storefront, orderEnabled, opts.hyphenate, rich),
     FOOTER_LINKS: footerLinks(storefront, orderEnabled, `/${snapshot.slug}/`),
     FOOTER_COPY: footerCopy ? `<p class="footer-copyright">${escapeHtml(footerCopy)}</p>` : '',
     MAX_ORDER_QUANTITY: String(Number(opts.maxOrderQuantity ?? 20)),
@@ -486,7 +491,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     TURNSTILE_SITE_KEY: escapeHtmlAttr(opts.turnstileSiteKey ?? ''),
     CSS_INLINE: css,
     APP_JS_PATH: jsPath.replace(/^\//, ''),
-    CSP_META: csp ? `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(csp)}">` : '',
+    CSP_META: csp ? `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(rich.csp(csp))}">` : '',
     RUNTIME_CONFIG: opts.runtimeConfig ?? '',
     PAGE_DATA: pageDataScript(snapshot),
     INLINE_SCRIPTS: opts.inlineScripts ?? '',
@@ -504,5 +509,5 @@ export function renderProductWith(template, snapshot, opts = {}) {
     return match
   })
   if (unknown.length) throw new Error(`unreplaced template slots: ${unknown.join(', ')}`)
-  return arrangeSections(html, page, escapeHtml, { productName: p.name })
+  return rich.inject(arrangeSections(html, page, escapeHtml, { productName: p.name }))
 }
