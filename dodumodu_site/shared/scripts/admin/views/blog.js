@@ -1,5 +1,6 @@
 import { el, mount, clipped } from "../dom.js";
 import { icon, iconButton } from "../icons.js";
+import { attachCodeView } from "../codeView.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminPagination, adminField, fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge,
@@ -192,6 +193,7 @@ export function blogView({ shell, identity }) {
     const source = el("textarea", { class: "input textarea rte-source", rows: 18, spellcheck: false, "aria-label": "Article HTML", placeholder: "<section class=\"card\"><h2>Your own HTML</h2><p style=\"color:#b4443a\">Write or paste HTML and CSS here. Switch to Design or Split to see it.</p></section>" });
     const live = el("div", { class: "rte-live prose blog-preview", "aria-label": "Designed result" });
     const splitBox = el("div", { class: "rte-split", hidden: true }, source, live);
+    const codeView = attachCodeView(source); // CodeMirror, fetched the first time the code view opens; the textarea stays the source of truth
     let mode = "design"; // design | html | split. In html and split the textarea is the single source of truth.
     let sourceMode = false;
     // ---- safety: a picture or video is never lost by accident ----
@@ -200,7 +202,7 @@ export function blogView({ shell, identity }) {
     const history = [];
     const mediaCount = () => editor.querySelectorAll("figure, [data-blog-video], img").length;
     const snapshot = () => { history.push({ html: editor.innerHTML, css: cssBox.value }); if (history.length > 30) history.shift(); };
-    const restore = (state) => { select(null); editor.innerHTML = state.html; cssBox.value = state.css; showStyles(state.css, ".rte"); scheduleCheck(); };
+    const restore = (state) => { select(null); inertInto(editor, state.html); cssBox.value = state.css; showStyles(state.css, ".rte"); scheduleCheck(); };
     const undoStep = () => { const last = history.pop(); if (last) { restore(last); return true; } return false; };
     /** Runs one editing step; if it changed the number of pictures/videos it is rolled back. */
     const guarded = (step) => {
@@ -238,7 +240,10 @@ export function blogView({ shell, identity }) {
       sel.removeAllRanges(); sel.addRange(range);
       caret = range.cloneRange();
     };
-    const run = (cmd, arg) => { restoreCaret(); keep(() => guarded(() => document.execCommand(cmd, false, arg))); scheduleCheck(); refreshTools(); };
+    // The browser writes style="..." attributes for commands like align; the admin's Content-Security-Policy ignores those, so each one is
+    // re-applied through the style object (which it allows) and the same CSS stays visible.
+    const reapplyStyles = () => { for (const n of editor.querySelectorAll("[style]")) { const c = n.getAttribute("style"); if (c && !n.style.length) { n.removeAttribute("style"); n.style.cssText = c; } } };
+    const run = (cmd, arg) => { restoreCaret(); keep(() => guarded(() => document.execCommand(cmd, false, arg))); reapplyStyles(); scheduleCheck(); refreshTools(); };
     /** Wraps the selection in <span style="…">. The browser's own fontSize command marks the exact range (even across paragraphs);
      *  its <font> markers are then swapped for the span. Only styles the server's allow-list keeps are used. */
     const styleSelection = (css) => {
@@ -438,6 +443,7 @@ export function blogView({ shell, identity }) {
       if (next === mode) return;
       select(null);
       const wasSource = sourceMode;
+      if (wasSource) codeView.leave();
       if (!wasSource && next !== "design") source.value = withStyles(cssBox.value.trim(), serialize());
       if (wasSource && next === "design") {
         const parts = splitStyles(source.value);
@@ -452,6 +458,7 @@ export function blogView({ shell, identity }) {
       splitBox.hidden = !sourceMode;
       splitBox.classList.toggle("is-split", next === "split");
       live.hidden = next !== "split";
+      if (sourceMode) codeView.enter(!wasSource);
       if (next === "split") renderLive();
       else if (next === "html") clearStyles();
     }
@@ -475,6 +482,7 @@ export function blogView({ shell, identity }) {
       const sel = window.getSelection();
       if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) { caret = sel.getRangeAt(0).cloneRange(); refreshTools(); }
     };
+    cleanups.push(() => codeView.destroy());
     document.addEventListener("selectionchange", onSelectionChange);
     cleanups.push(() => document.removeEventListener("selectionchange", onSelectionChange));
 

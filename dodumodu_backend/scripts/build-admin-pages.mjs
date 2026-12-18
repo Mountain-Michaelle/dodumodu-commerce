@@ -51,6 +51,12 @@ if (existsSync(join(adminDistDir, 'index.html'))) {
   consoleAssets = Object.fromEntries(
     consoleAssetNames.map((name) => [name, readFileSync(join(siteDistDir, name), 'utf8')]),
   )
+  // Files the console loads later, by name written into its script (the code editor, fetched when the code view first opens).
+  for (const text of Object.values(consoleAssets)) {
+    for (const [name] of text.matchAll(/admincm\.[a-f0-9]+\.min\.js/g)) {
+      if (!consoleAssets[name]) consoleAssets[name] = readFileSync(join(siteDistDir, name), 'utf8')
+    }
+  }
 } else if (existsSync(OUT)) {
   const prev = await import(pathToFileURL(OUT).href + '?t=' + Date.now())
   consoleHtml = prev.ADMIN_CONSOLE_HTML
