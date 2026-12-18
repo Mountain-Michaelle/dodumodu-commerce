@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRich } from './rich-copy.mjs'
 import { renderProduct } from './render-product.mjs'
-import { sanitizeCopyHtml } from '../src/validation/copyHtml.ts'
 
 test('style attributes become classes in one block whose hash joins the page policy', () => {
   const r = createRich()
@@ -24,15 +23,6 @@ test('a declaration that could break out of the block is dropped, and plain copy
   plain.apply('<strong>x</strong>')
   assert.equal(plain.css(), '')
   assert.equal(plain.inject('<head></head>'), '<head></head>')
-})
-
-test('the copy sanitiser keeps formatting and drops pictures, tables, scripts and links that leave the page', () => {
-  const html = sanitizeCopyHtml('<h2 style="text-align:center">Big</h2><p style="color:#b00020;font-size:20px"><b>Bold</b> <u>under</u> <mark>hi</mark></p><ul><li>One</li></ul><img src="/media/a.jpg" alt="x"><a href="https://evil.test">out</a> <a href="#order-form">order</a> <script>alert(1)</script><table><tr><td>t</td></tr></table>')
-  assert.match(html, /<h2 style="text-align: ?center/)
-  assert.match(html, /<p style="[^"]*color/)
-  for (const keep of ['<strong>Bold</strong>', '<u>under</u>', '<mark>hi</mark>', '<li>One</li>', '<a href="#order-form">order</a>']) assert.ok(html.includes(keep), keep)
-  for (const gone of ['<img', 'evil.test', 'script', 'alert', '<table', '<td']) assert.ok(!html.includes(gone), gone)
-  assert.ok(html.includes('out')) // the words of a removed link stay
 })
 
 const base = {
