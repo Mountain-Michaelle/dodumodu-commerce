@@ -357,6 +357,7 @@ export function blogView({ shell, identity }) {
     const modes = el("span", { class: "rte-modes", role: "group", "aria-label": "View" },
       ...[["design", "design", "Design view (write visually)"], ["html", "code", "HTML view (write real HTML and CSS)"], ["split", "split", "Split view (HTML and the designed result side by side)"]]
         .map(([key, ic, label]) => (modeButtons[key] = iconButton(ic, label, () => setMode(key), { pressed: key === "design", cls: "rte-mode" }))));
+    for (const k of ["html", "split"]) for (const ev of ["pointerenter", "focus"]) modeButtons[k].addEventListener(ev, () => codeView.warm(), { once: true, passive: true });
     const fullButton = iconButton("expand", "Full screen editor", () => setFull(!full), { pressed: false });
     const BLOCKS = [["", "Style"], ["p", "Paragraph"], ["h2", "Heading 2"], ["h3", "Heading 3"], ["h4", "Heading 4"], ["blockquote", "Quote"]];
     const toolbar = el("div", { class: "rte-bar", role: "toolbar", "aria-label": "Formatting" },

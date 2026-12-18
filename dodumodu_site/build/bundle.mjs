@@ -129,7 +129,7 @@ async function bundleCss(fileNames, outBaseName) {
 }
 
 /** Bundle from a single entry (its import graph IS the dependency order), minify, hash. */
-async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = {}, target = ["es2015"], legalComments } = {}) {
+async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = {}, target = ["es2015"], legalComments, oneLine = false } = {}) {
   const result = await build({
     define,
     ...(legalComments ? { legalComments } : {}),
@@ -155,6 +155,11 @@ async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = 
     });
     if (!out.code) throw new Error(`terser produced no output for ${entryFileName}`);
     minified = out.code;
+  }
+  if (oneLine) {
+    // esbuild keeps a template literal's own line breaks. Inside a template a raw line break and the \n escape are the same text, so
+    // swap them: the file stays one line, like the rest of what the admin serves (checked by scripts/check-assets.mjs).
+    minified = minified.replace(/\r?\n(?=.)/g, "\\n");
   }
   const filename = `${outBaseName}.${hashOf(minified)}.min.js`;
   writeFileSync(join(distDir, filename), minified);
@@ -486,7 +491,7 @@ async function main() {
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
   // The HTML code editor (CodeMirror 6) is its own file, fetched only when someone first opens the editor's code view. Admin only, so it
   // may use ES2018; the admin bundle learns its hashed file name at build time.
-  const codeViewJs = await bundleJs("admin/codeview/entry.js", "admincm", { squeeze: false, target: ["es2018"], legalComments: "none", define: { "process.env.NODE_ENV": "\"production\"", "process.env.LOG": "undefined" } });
+  const codeViewJs = await bundleJs("admin/codeview/entry.js", "admincm", { squeeze: false, target: ["es2018"], legalComments: "none", oneLine: true, define: { "process.env.NODE_ENV": "\"production\"", "process.env.LOG": "undefined" } });
   const adminJs = await bundleJs("admin.js", "admin", { define: { __ADMIN_CODEVIEW_JS__: JSON.stringify(codeViewJs) } });
 
   const replacements = {

@@ -23,6 +23,18 @@ function loadEditorFile() {
 
 const DEBOUNCE_MS = 150;
 
+// Ready-made blocks for the writer. Each uses only styling the blog accepts; text between the diamond marks is selected after inserting.
+const SNIPPETS = [
+  ["Note box (amber)", '<div style="background:#fff7e6;border-left:4px solid #f59e0b;padding:14px 18px;margin:20px 0;border-radius:8px"><p><strong>\u27e6Tip\u27e7</strong> Write your note here.</p></div>'],
+  ["Key point box (green)", '<div style="background:#ecfdf3;border-left:4px solid #16a34a;padding:14px 18px;margin:20px 0;border-radius:8px"><p><strong>\u27e6Key point\u27e7</strong> Say it in one sentence.</p></div>'],
+  ["Two columns", '<div style="display:flex;flex-wrap:wrap;gap:16px;margin:20px 0"><div style="flex:1 1 240px"><h3>\u27e6Left heading\u27e7</h3><p>Text.</p></div><div style="flex:1 1 240px"><h3>Right heading</h3><p>Text.</p></div></div>'],
+  ["Button link", '<p style="text-align:center;margin:24px 0"><a href="https://" style="display:inline-block;padding:12px 24px;background:#0f766e;color:#ffffff;border-radius:8px;font-weight:bold">\u27e6Button text\u27e7</a></p>'],
+  ["Pull quote", '<blockquote style="font-size:20px;text-align:center;margin:24px 0"><p>\u27e6A line worth remembering\u27e7</p></blockquote>'],
+  ["Question and answer", "<h3>\u27e6Question?\u27e7</h3><p>Answer.</p>"],
+  ["Checklist", "<ul><li>\u27e6First point\u27e7</li><li>Second point</li><li>Third point</li></ul>"],
+  ["Divider line", "<hr>"],
+];
+
 export function attachCodeView(source) {
   const nativeValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
   const read = () => nativeValue.get.call(source);
@@ -59,7 +71,15 @@ export function attachCodeView(source) {
     b.append(el("span", { text }));
     return b;
   };
+  const snippets = el("select", { class: "input rte-cm-snip", "aria-label": "Insert a ready-made block at the cursor", title: "Insert a ready-made block at the cursor", onchange: () => {
+    const i = Number(snippets.value);
+    snippets.value = "";
+    if (api && SNIPPETS[i]) api.insert(SNIPPETS[i][1]);
+  } }, el("option", { value: "", text: "Insert block…" }), ...SNIPPETS.map((x, i) => el("option", { value: String(i), text: x[0] })));
   const bar = el("div", { class: "rte-cm-bar", role: "toolbar", "aria-label": "Code view tools" },
+    button("", "Format", "Tidy the HTML (Shift+Alt+F)", () => { if (api) { api.format(); api.focus(); } }),
+    button("", "Find", "Find and replace (Ctrl+F)", () => { if (api) api.find(); }),
+    snippets,
     button("compress", "Collapse all", "Collapse all blocks", () => api && api.foldAll()),
     button("expand", "Expand all", "Expand all blocks", () => api && api.unfoldAll()),
     button("undo", "Undo", "Undo", () => { if (api) { api.undo(); api.focus(); } }),
@@ -117,6 +137,8 @@ export function attachCodeView(source) {
       }
       api.restoreScroll(saved);
     },
+    /** Starts fetching the editor file (pointer over or focus on the HTML button), so it is ready by the time it is opened. */
+    warm() { if (!api) loadEditorFile().catch(() => {}); },
     /** Called when the HTML or Split view is left. */
     leave() {
       active = false;
