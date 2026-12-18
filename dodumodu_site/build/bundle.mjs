@@ -129,14 +129,15 @@ async function bundleCss(fileNames, outBaseName) {
 }
 
 /** Bundle from a single entry (its import graph IS the dependency order), minify, hash. */
-async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = {} } = {}) {
+async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = {}, target = ["es2015"], legalComments } = {}) {
   const result = await build({
     define,
+    ...(legalComments ? { legalComments } : {}),
     entryPoints: [join(sharedDir, "scripts", entryFileName)],
     bundle: true,
     minify: true,
     format: "iife",
-    target: ["es2015"],
+    target,
     write: false,
   });
   let minified = result.outputFiles[0].text;
@@ -146,7 +147,7 @@ async function bundleJs(entryFileName, outBaseName, { squeeze = false, define = 
     // all comments dropped. The runtime is untouched: the page still loads one plain script and no library.
     const { minify } = await import("terser");
     const out = await minify(minified, {
-      ecma: 2015,
+      ecma: Number(String(target[0]).replace("es", "")),
       toplevel: true,
       compress: { passes: 3, drop_debugger: true },
       mangle: { toplevel: true },
@@ -483,7 +484,10 @@ async function main() {
 
   // Admin bundle — never shipped to a customer-facing page.
   const adminCss = await bundleCss(ADMIN_STYLES, "admin");
-  const adminJs = await bundleJs("admin.js", "admin");
+  // The HTML code editor (CodeMirror 6) is its own file, fetched only when someone first opens the editor's code view. Admin only, so it
+  // may use ES2018; the admin bundle learns its hashed file name at build time.
+  const codeViewJs = await bundleJs("admin/codeview/entry.js", "admincm", { squeeze: false, target: ["es2018"], legalComments: "none", define: { "process.env.NODE_ENV": "\"production\"", "process.env.LOG": "undefined" } });
+  const adminJs = await bundleJs("admin.js", "admin", { define: { __ADMIN_CODEVIEW_JS__: JSON.stringify(codeViewJs) } });
 
   const replacements = {
     "__SITE_CSS__": siteCss.filename,
@@ -559,6 +563,7 @@ async function main() {
   if (cartFrame) console.log(`  ${cartFrame.rel}: ${cartFrame.after} bytes (cart + thank-you pages are filled in by the backend build)`);
   console.log(`  ${adminCss.filename}`);
   console.log(`  ${adminJs}`);
+  console.log(`  ${codeViewJs}`);
   console.log(`  _headers (hashed assets cached 1y, HTML revalidated)`);
   console.log(`  env: ${loadedEnvFile ? "repository .env" : "process environment only"}`
     + ` | site ${config.siteUrl}`

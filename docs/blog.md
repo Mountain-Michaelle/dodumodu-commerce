@@ -51,3 +51,19 @@ with moderation states, comments rendered via a small lazy API call per article 
 
 1. Apply migration `0053_blog_cms.sql` to Neon with the normal migration flow, then deploy the Worker.
 2. Merge; the next storefront build picks up published posts. No posts published = no blog pages and no blog nav link.
+
+## Code view (HTML)
+
+The editor's HTML and Split views use CodeMirror 6 (`dodumodu_site/shared/scripts/admin/codeview/`). It is built into its own file
+(`admincm.<hash>.min.js`) and fetched only the first time someone opens the code view; the visual editor does not load it.
+
+- The `<textarea>` stays the single source of truth. `admin/codeView.js` wraps its `value` so every existing read (save, switch view,
+  live preview) gets the editor's latest text and every write (loading an article, inserting a video) updates the editor.
+  Editor to textarea syncing is debounced (150 ms). Folding is visual only; the text is always the full HTML.
+- Entering from the visual view tidies the HTML once (`format.js`: 2-space indent, one block tag per line). It only moves whitespace next
+  to block tags, keeps `<pre>`, `<textarea>`, `<script>`, `<style>` and inline text as written, and returns the original untouched if the
+  tags look unusual or the result differs once whitespace is ignored.
+- The editor lives in a shadow root so its styles are a constructed stylesheet (the admin CSP forbids inline `<style>`). A browser without
+  that support keeps the plain textarea.
+- Versions are pinned exactly in `dodumodu_site/package.json`. The live preview is built with `inertInto` (scripts, event handlers and
+  styles removed), so pasted scripts never run.

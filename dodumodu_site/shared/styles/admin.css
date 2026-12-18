@@ -1490,3 +1490,15 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .modal.is-full .rte-bar { top: 0; }
 .rte [data-blog-video], .blog-preview [data-blog-video], .rte-live [data-blog-video] { margin: 1.25rem 0; }
 @media (max-width: 640px) { .modal.is-editor .rte-bar { position: sticky; } }
+
+/* Code view (CodeMirror): fills its container, no fixed width. */
+.rte-split { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .rte-split.is-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.rte-split textarea[hidden], .rte-cm[hidden], .rte-cm-bar[hidden], .rte-cm-host[hidden], .rte-cm-status[hidden] { display: none !important; }
+.rte-cm { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: .5rem; }
+.rte-cm-bar { display: flex; flex-wrap: wrap; gap: .5rem; }
+.rte-cm-btn { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.25rem; }
+.rte-cm-btn:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.rte-cm-host { width: 100%; min-width: 0; }
+.rte-cm-status { margin: 0; font-size: .875rem; color: #4b5563; }
+@media (pointer: coarse), (max-width: 900px) { .rte-cm-btn { min-height: 44px; min-width: 44px; padding: 0 .875rem; } }
