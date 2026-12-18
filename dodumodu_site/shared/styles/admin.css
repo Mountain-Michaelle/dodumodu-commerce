@@ -1498,6 +1498,8 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .rte-cm { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: .5rem; }
 .rte-cm-bar { display: flex; flex-wrap: wrap; gap: .5rem; }
 .rte-cm-btn { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.25rem; }
+.rte-cm-snip { width: auto; min-height: 2.25rem; max-width: 100%; }
+@media (pointer: coarse), (max-width: 640px) { .rte-cm-btn, .rte-cm-snip { min-height: 2.75rem; font-size: 1rem; } }
 .rte-cm-btn:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .rte-cm-host { width: 100%; min-width: 0; }
 .rte-cm-status { margin: 0; font-size: .875rem; color: #4b5563; }

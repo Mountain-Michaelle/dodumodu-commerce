@@ -53,6 +53,37 @@ function hasBlock(n) {
 }
 const flat = (n) => (n.kind === "el" ? n.open + (n.raw !== undefined ? n.raw : n.children.map(flat).join("")) + (n.void ? "" : n.close || "") : n.text);
 
+// CSS inside <style>: one declaration per line, 2-space indent. Whitespace only; strings and comments are copied as written, and a block
+// whose braces do not balance is left exactly as it was.
+function cssLines(css, pad) {
+  const out = [];
+  let depth = 0;
+  let cur = "";
+  let quote = "";
+  let paren = 0;
+  const ind = () => pad + "  ".repeat(depth + 1);
+  const flushPiece = (suffix) => {
+    const text = cur.trim();
+    cur = "";
+    if (text) out.push(ind() + (/["']/.test(text) ? text : text.replace(/\s*\n\s*/g, " ")) + suffix);
+    return text;
+  };
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (quote) { cur += c; if (c === "\\") cur += css[++i] || ""; else if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (c === "/" && css[i + 1] === "*") { const end = css.indexOf("*/", i + 2); if (end < 0) return null; cur += css.slice(i, end + 2); i = end + 1; continue; }
+    if (c === "(") paren++; else if (c === ")") paren--;
+    if (paren > 0) { cur += c; continue; }
+    if (c === "{") { flushPiece(" {"); depth++; }
+    else if (c === "}") { flushPiece(";".slice(1)); if (depth === 0) return null; depth--; out.push(ind() + "}"); }
+    else if (c === ";") flushPiece(";");
+    else cur += c;
+  }
+  if (depth !== 0 || quote || cur.trim()) return null;
+  return out;
+}
+
 function lines(nodes, depth, out) {
   const pad = "  ".repeat(depth);
   let run = []; // consecutive inline pieces share one line
@@ -65,7 +96,9 @@ function lines(nodes, depth, out) {
   for (const n of nodes) {
     if (n.kind === "el" && hasBlock(n)) {
       flush();
-      if (n.raw !== undefined || n.void || !n.children.some(hasBlock)) { // a leaf block: <p>..</p>, <hr>, <pre>..</pre>
+      const css = n.name === "style" && n.raw !== undefined && n.raw.trim() ? cssLines(n.raw, pad) : null;
+      if (css) { out.push(pad + n.open); for (const l of css) out.push(l); out.push(pad + n.close); }
+      else if (n.raw !== undefined || n.void || !n.children.some(hasBlock)) { // a leaf block: <p>..</p>, <hr>, <pre>..</pre>
         out.push(pad + flat(n));
       } else {
         out.push(pad + n.open);

@@ -61,10 +61,10 @@ export const PATCHES = [
   // text to replace and its replacement for THIS bundle, or null when the shape is not there (then nothing is touched).
   {
     id: "clear-toolbar",
-    applied: (js) => /(\w+)\(!1\),(\w+)\((\w+)\),\2\((\w+)\)\},closeNav:\(\)=>\1\(!1\)\}/.test(js),
+    applied: (js) => /([\w$]+)\(!1\),([\w$]+)\(([\w$]+)\),\2\(([\w$]+)\)\},closeNav:\(\)=>\1\(!1\)\}/.test(js),
     find(js) {
-      const m = /(\w+)\(!1\),(\w+)\((\w+)\)\},closeNav:\(\)=>\1\(!1\)\}/.exec(js);
-      const t = /content:(\w+),toolbar:(\w+),/.exec(js);
+      const m = /([\w$]+)\(!1\),([\w$]+)\(([\w$]+)\)\},closeNav:\(\)=>\1\(!1\)\}/.exec(js);
+      const t = /content:([\w$]+),toolbar:([\w$]+),/.exec(js);
       if (!m || !t || t[1] !== m[3]) return null;
       return { from: m[0], to: `${m[1]}(!1),${m[2]}(${m[3]}),${m[2]}(${t[2]})},closeNav:()=>${m[1]}(!1)}` };
     },

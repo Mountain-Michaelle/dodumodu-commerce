@@ -63,6 +63,11 @@ The editor's HTML and Split views use CodeMirror 6 (`dodumodu_site/shared/script
 - Entering from the visual view tidies the HTML once (`format.js`: 2-space indent, one block tag per line). It only moves whitespace next
   to block tags, keeps `<pre>`, `<textarea>`, `<script>`, `<style>` and inline text as written, and returns the original untouched if the
   tags look unusual or the result differs once whitespace is ignored.
+- `<style>` contents are tidied too (one declaration per line); if braces do not balance they are left exactly as written.
+- Writing tools: line highlight, matching-word highlight, find and replace (Ctrl+F), auto-closing tags (typing `>` adds `</tag>`),
+  a Format button (Shift+Alt+F, undoable) and an "Insert block" menu (note boxes, two columns, button link, pull quote, Q and A,
+  checklist, divider) that only uses styling the blog accepts. The editor file starts downloading when the pointer rests on the
+  HTML/Split button, so the first open is quicker.
 - The editor lives in a shadow root so its styles are a constructed stylesheet (the admin CSP forbids inline `<style>`). A browser without
   that support keeps the plain textarea.
 - Versions are pinned exactly in `dodumodu_site/package.json`. The live preview is built with `inertInto` (scripts, event handlers and

@@ -5,7 +5,7 @@ import { PATCHES, resolvePatch, PATCH_MARK, NEW_ORDER_SOURCE, ABUSE_SOURCE, patc
 import { minifyJs } from "./minify-assets.mjs";
 import { ADMIN_CONSOLE_ASSETS, ADMIN_CONSOLE_HTML } from "../src/generated/adminPages";
 
-const js = Object.entries(ADMIN_CONSOLE_ASSETS).find(([n]) => n.endsWith(".min.js"))!;
+const js = Object.entries(ADMIN_CONSOLE_ASSETS).find(([n]) => n.endsWith(".min.js") && !n.startsWith("admincm."))!;
 // The shipped bundle is MINIFIED (no comments, short names). Patching matches the bundle's own text and marker
 // comments, so the patched-but-unminified form is kept beside it as the build input and the checks run on that form.
 const base = readFileSync(new URL("../src/generated/console-bundle.base.js", import.meta.url), "utf8");
