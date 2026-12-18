@@ -2,6 +2,7 @@
 // All text is escaped; the JSON-LD is serialised with JSON.stringify and "<" is escaped so no post can close the tag.
 import { escapeHtml, escapeHtmlAttr, absoluteUrl } from '../render-core.mjs'
 import { postPath, categoryPath, pagePath } from './sections.mjs'
+import { shareImageTags } from '../share-image.mjs'
 
 export const SITE_NAME = 'DODUMODU'
 export const BLOG_TITLE = 'The DODUMODU journal'
@@ -26,8 +27,10 @@ export function pageHead(p) {
   // Open Graph and Twitter: a post is an "article" with its dates, section and tags; every other page is a "website".
   out.push(`<meta property="og:site_name" content="${SITE_NAME}">`, `<meta property="og:locale" content="en_NG">`, `<meta property="og:type" content="${p.article ? 'article' : 'website'}">`,
     `<meta property="og:title" content="${escapeHtmlAttr(p.title)}">`, `<meta property="og:description" content="${escapeHtmlAttr(p.description)}">`, `<meta property="og:url" content="${escapeHtmlAttr(abs(p.path))}">`)
-  if (p.image) out.push(`<meta property="og:image" content="${escapeHtmlAttr(p.image)}">`, `<meta name="twitter:image" content="${escapeHtmlAttr(p.image)}">`)
-  out.push(`<meta name="twitter:card" content="${p.image ? 'summary_large_image' : 'summary'}">`)
+  // p.share = { image: shareImage(...), alt } is the full card (size and type declared); p.image alone is the plain address.
+  const card = p.share && p.share.image ? p.share.image : p.image ? { url: p.image, width: 0, height: 0, type: '' } : null
+  if (card) out.push(shareImageTags(card, p.share && p.share.alt, escapeHtmlAttr))
+  out.push(`<meta name="twitter:card" content="${card ? 'summary_large_image' : 'summary'}">`)
   if (p.article) {
     out.push(`<meta property="article:published_time" content="${isoMidday(p.article.date)}">`)
     if (p.article.updated) out.push(`<meta property="article:modified_time" content="${isoMidday(p.article.updated)}">`)

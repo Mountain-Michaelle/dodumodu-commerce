@@ -173,3 +173,16 @@ test('only an article with a video loads the player script, and it may frame onl
   assert.throws(() => assertBlogStructure('<p>x</p><script src="/blogvideo.abcd1234.min.js" defer></script>', 'p'), /no script/)
   assert.throws(() => assertBlogStructure('<script src="/evil.js"></script>', 'p', { video: true }), /no script/)
 })
+
+test('link previews: a post with a cover shares it as an absolute 1200x630 JPEG; one without borrows the first product photo', () => {
+  const edge = { deliveryBase: 'https://media.shop.example', imageMode: 'transform' }
+  const m = buildBlogModel([snap({ id: 1, slug: 'with', cover: { r2Key: 'uploads/cover.webp', alt: 'A cover', width: 1600, height: 900 } }), snap({ id: 2, slug: 'without' })], edge)
+  const r = renderBlog(FRAME, m, { css: 'body{margin:0}', sprite: '', siteUrl: 'https://shop.example', searchJs: 'blogsearch.abcd1234.min.js', searchJsSource: '/*s*/', deliveryBase: edge.deliveryBase, imageMode: 'transform', productItems: new Map([['glow', { image: { key: 'uploads/glow.jpg' } }]]) })
+  const withCover = r.files['blog/with/index.html']
+  assert.match(withCover, /property="og:image" content="https:\/\/media\.shop\.example\/cdn-cgi\/image\/width=1200,height=630,fit=cover,gravity=auto,quality=82,format=jpeg\/uploads\/cover\.webp"/)
+  assert.match(withCover, /og:image:width" content="1200"/)
+  assert.match(withCover, /og:image:alt" content="A cover"/)
+  assert.match(withCover, /name="twitter:card" content="summary_large_image"/)
+  assert.match(r.files['blog/without/index.html'], /og:image" content="https:\/\/media\.shop\.example\/cdn-cgi\/image\/[^"]*\/uploads\/glow\.jpg"/)
+  assert.match(r.files['blog/index.html'], /og:image" content="https:\/\//)
+})
