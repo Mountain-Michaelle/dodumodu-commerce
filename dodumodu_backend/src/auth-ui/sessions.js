@@ -23,7 +23,7 @@ function detailRow(s) {
 }
 
 async function endSession(s, button) {
-  if (!confirm(`End this session for ${s.user_email}? They will be signed out on that device.`)) return;
+  if (!(await UI.confirmBox(`End this session for ${s.user_email}? They will be signed out on that device.`, { title: "End session", confirmLabel: "End session", danger: true }))) return;
   await UI.busy(button, async () => {
     const res = st.scope === "mine"
       ? await UI.api(`/auth/sessions/${encodeURIComponent(s.sid)}`, { method: "DELETE" })
@@ -112,7 +112,7 @@ $("scope").addEventListener("change", () => {
   load();
 });
 $("revoke-others").addEventListener("click", (e) => UI.busy(e.currentTarget, async () => {
-  if (!confirm("Sign out of every other session of yours?")) return;
+  if (!(await UI.confirmBox("Sign out of every other session of yours?", { title: "Sign out other sessions", confirmLabel: "Sign them out", danger: true }))) return;
   const res = await UI.api("/auth/sessions/revoke-others", { method: "POST" });
   if (!res || !res.ok) { UI.note("error", "Could not end other sessions."); return; }
   const { revoked } = await res.json();

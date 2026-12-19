@@ -75,16 +75,22 @@ test("unsafe methods always send a JSON content type and a body; GET sends neith
   assert.equal(t.calls[0].url, "/x/a");
 });
 
-test("step-up: a 403 asks for a code, steps up once and retries once; cancelling keeps the 403", async () => {
+test("step-up: a 403 asks for a code in the page's own window, steps up once and retries once; cancelling keeps the 403", async () => {
   let n = 0;
   const t = sandbox({ responder: (url) => (url.endsWith("/auth/stepup") ? json(200, {}) : json(++n === 1 ? 403 : 200, {})) });
-  t.ui = t.ui; // eslint
-  const ctxPrompt = { v: "123456" };
-  // the sandbox prompt returns null -> cancelled
+  t.ui.askCode = async () => null; // cancelled in the window
   const cancelled = await t.ui.withStepup(() => t.ui.api("/do", { method: "POST" }));
   assert.equal(cancelled.status, 403);
   assert.equal(t.calls.filter((c) => c.url.endsWith("/auth/stepup")).length, 0);
-  void ctxPrompt;
+});
+
+test("step-up: a typed code is sent once and the action is retried once", async () => {
+  let n = 0;
+  const t = sandbox({ responder: (url) => (url.endsWith("/auth/stepup") ? json(200, {}) : json(++n === 1 ? 403 : 200, {})) });
+  t.ui.askCode = async () => "123456";
+  const res = await t.ui.withStepup(() => t.ui.api("/do", { method: "POST" }));
+  assert.equal(res.status, 200);
+  assert.equal(t.calls.filter((c) => c.url.endsWith("/auth/stepup")).length, 1);
 });
 
 test("copy writes the REAL value and reports success or failure", async () => {
