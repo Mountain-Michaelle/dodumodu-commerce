@@ -11,6 +11,7 @@ import { contentHashOf } from "./publishRef";
 import { newBuildId } from "./publishService";
 import { htmlToText, parseVideoUrl, sanitizeBlogHtml, VIDEO_PROVIDERS, type VideoProvider } from "./blogSanitizer";
 import { seoChecks, type SeoInput } from "./blogSeo";
+import { applyGates } from "./blogGates";
 
 // Blog rules. The shape, in one paragraph:
 //
@@ -236,7 +237,7 @@ export const blogService = {
   },
 
   /** What a reader would get from this post's current working copy, frozen. Throws ValidationError listing everything that blocks publishing. */
-  async snapshotOf(db: Db, env: Env, post: BlogPostRow, forPublish: boolean): Promise<BlogSnapshot> {
+  async snapshotOf(db: Db, env: Env, post: BlogPostRow, forPublish: boolean, gateOverrides: Record<string, string> = {}): Promise<BlogSnapshot> {
     const problems: Record<string, string[]> = {};
     const bad = (f: string, m: string) => { (problems[f] ??= []).push(m); };
 
@@ -271,6 +272,18 @@ export const blogService = {
       if (dupD) bad("seoDescription", `Another live article ("${dupD.title}") has the same description.`);
       if (post.featured && (await blogRepo.featuredLiveCount(db, post.id)) >= FEATURED_MAX) bad("featured", `Only ${FEATURED_MAX} articles can be featured on the home page. Un-feature one first.`);
     }
+    if (forPublish && env.BLOG_PUBLISH_GATES !== "off") {
+      // The writing rules (blogGates.ts): the search-intent checklist, enforced. Saving and previewing never get here.
+      const gates = applyGates(seoChecks({
+        title: post.title, seoTitle: post.seoTitle, seoDescription: post.seoDescription, excerpt: post.excerpt, slug: post.slug, bodyHtml: body.html,
+        focusQuery: post.focusQuery, relatedTerms: (post.relatedTerms as string[]) ?? [], searchIntent: post.searchIntent, coverAlt: post.coverAlt,
+        hasCover: !!post.coverR2Key, canonicalUrl: post.canonicalUrl, indexable: post.indexable, ctaProductSlug: post.ctaProductSlug,
+        relatedProducts: (post.relatedProducts as string[]) ?? [], others: await blogRepo.searchFields(db), selfId: post.id,
+      }), gateOverrides);
+      for (const [field, list] of Object.entries(gates.problems)) for (const m of list) bad(field, m);
+      if (gates.blocking.length) problems._gateIds = gates.blocking; // machine-readable: the editor offers an admin override for exactly these
+      for (const o of gates.overridden) console.info(JSON.stringify({ event: "blog.gate.override", post: post.id, slug: post.slug, check: o.check, reason: o.reason }));
+    }
     if (Object.keys(problems).length) throw new ValidationError("This article cannot be published yet", problems);
 
     const category = post.categoryId ? await blogRepo.categoryById(db, post.categoryId) : null;
@@ -303,11 +316,11 @@ export const blogService = {
     try { return (await blogService.fingerprint(await blogService.snapshotOf(db, env, post, false))) !== post.publishedHash; } catch { return true; }
   },
 
-  async publish(db: Db, env: Env, id: number, by: string) {
+  async publish(db: Db, env: Env, id: number, by: string, gateOverrides: Record<string, string> = {}) {
     const post = await blogRepo.findById(db, id);
     if (!post) throw new NotFoundError("Blog post", id);
     if (post.status === "archived") throw new ConflictError("Restore this archived article before publishing it.");
-    const snap = await blogService.snapshotOf(db, env, post, true);
+    const snap = await blogService.snapshotOf(db, env, post, true, gateOverrides);
     const hash = await blogService.fingerprint(snap);
     if (post.status === "published" && post.publishedHash === hash) {
       return { post, changed: false, build: null };

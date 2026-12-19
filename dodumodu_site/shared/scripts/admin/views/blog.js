@@ -1108,11 +1108,12 @@ export function blogView({ shell, identity }) {
         const groupsMap = {};
         for (const c of res.checks || []) (groupsMap[c.group] = groupsMap[c.group] || []).push(c);
         mount(checkBox,
-          el("p", { class: "hint", text: "Advice for readers and search engines. Nothing here is a score, and writing naturally beats hitting every tick." }),
+          el("p", { class: "hint", text: res.gatesOn ? "Items tagged “Required to publish” must be fixed before the article can go live (an admin can override one with a written reason). The rest is advice, never a score." : "Advice for readers and search engines. Nothing here is a score, and writing naturally beats hitting every tick." }),
           ...Object.entries(groupsMap).map(([group, list]) => el("div", { class: "seo-group" },
             el("h4", { text: group }),
             el("ul", {}, ...list.map((c) => el("li", { class: `seo-${c.status}` },
               el("strong", { text: ({ pass: "✓ ", warn: "! ", fail: "✕ ", info: "i " })[c.status] + c.label }),
+              c.required && res.gatesOn && c.status !== "pass" && c.status !== "info" ? el("span", { class: "badge badge-warn", text: " Required to publish" }) : null,
               c.detail ? el("span", { class: "muted", text: ` — ${c.detail}` }) : null))))));
       } catch { /* advice only: a failed check must never get in the way of writing */ }
     }
@@ -1204,11 +1205,11 @@ export function blogView({ shell, identity }) {
       }
     }
 
-    async function lifecycle(action, label, extra = {}) {
-      if (extra.confirm && !(await confirmDialog({ title: label, body: extra.confirm, confirmLabel: label, danger: Boolean(extra.danger) }))) return;
-      if (action !== "restore" && action !== "unpublish" && action !== "archive" && !(await save())) return;
+    async function lifecycle(action, label, extra = {}, overrides = null) {
+      if (!overrides && extra.confirm && !(await confirmDialog({ title: label, body: extra.confirm, confirmLabel: label, danger: Boolean(extra.danger) }))) return;
+      if (!overrides && action !== "restore" && action !== "unpublish" && action !== "archive" && !(await save())) return;
       try {
-        const res = await api.post(`/blog/${post.id}/${action}`, {});
+        const res = await api.post(`/blog/${post.id}/${action}`, overrides ? { overrides } : {});
         post = res.post;
         const failed = res.build && res.build.dispatched === false;
         toast(failed ? `${label}: done, but the site rebuild could not be started. Use “Retry rebuild”.` : (res.changed === false ? "Nothing changed since the last publish" : `${label}: done. The site rebuilds in a few minutes.`), failed ? "error" : "success", 7000);
@@ -1216,8 +1217,22 @@ export function blogView({ shell, identity }) {
         load();
       } catch (err) {
         if (err instanceof ApiError && err.fields) {
-          const reasons = Object.values(err.fields).flat();
+          const ids = Array.isArray(err.fields._gateIds) ? err.fields._gateIds : [];
+          const reasons = Object.entries(err.fields).filter(([k]) => k.charAt(0) !== "_").map(([, v]) => v).flat();
           toast(`${err.message}${reasons.length ? ": " + reasons.join("; ") : ""}`, "error", 12000);
+          // Admins may publish past a rule with a written reason (kept in the log); everyone else is told who can.
+          if (ids.length && action === "publish" && (identity?.role === "admin" || identity?.role === undefined)) {
+            const answer = await promptDialog({
+              title: "Publish anyway?", confirmLabel: "Publish with this reason",
+              body: `Rules not met: ${ids.join(", ")}. Only do this when the rule genuinely does not apply to this article. The reason is recorded.`,
+              fields: [{ name: "reason", label: "Why does this not apply?", multiline: true, required: true, validate: (v) => (v.length < 20 ? "Write at least 20 characters." : "") }],
+            });
+            if (answer && answer.reason) {
+              const o = {};
+              for (const id of ids) o[id] = answer.reason;
+              return lifecycle(action, label, extra, o);
+            }
+          } else if (ids.length) toast("Ask an admin to review: only they can publish past a required rule.", "error", 8000);
         } else toastError(err);
       }
     }

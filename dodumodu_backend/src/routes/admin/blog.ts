@@ -9,6 +9,8 @@ import { htmlToText } from "../../services/blogSanitizer";
 import { parseListQuery, pageMeta, normalizeSearch, likePattern } from "../../shared/listQuery";
 import { PERMISSIONS } from "../../auth/adminAuth";
 import { ConflictError, NotFoundError, ValidationError } from "../../shared/httpError";
+import { ForbiddenError } from "../../auth/adminAuth";
+import { gateIds } from "../../services/blogGates";
 import { requirePermissionOf, readBody, expectedVersion, actorOf } from "./helpers";
 import type { Principal } from "../../auth/adminAuth";
 
@@ -160,7 +162,9 @@ export function blogRoutes() {
       coverAlt: b.coverAlt ?? "", hasCover: !!b.cover, canonicalUrl: b.canonicalUrl ?? "", indexable: b.indexable ?? true,
       ctaProductSlug: b.ctaProductSlug ?? "", relatedProducts: b.relatedProducts ?? [],
     }, b.id);
-    return c.json({ checks });
+    // `required`: the check is one of the writing rules enforced at publish (services/blogGates.ts), so the editor can say so.
+    const required = new Set(gateIds());
+    return c.json({ checks: checks.map((x) => ({ ...x, required: required.has(x.id) })), gatesOn: c.env.BLOG_PUBLISH_GATES !== "off" });
   });
 
   route.get("/:id", async (c) => {
@@ -200,7 +204,15 @@ export function blogRoutes() {
       let build: unknown = null;
       let changed = true;
       let post: BlogPostRow;
-      if (name === "publish") { const r = await blogService.publish(db, c.env, id, by); post = r.post; build = r.build; changed = r.changed; }
+      if (name === "publish") {
+        // Publishing past a writing rule is an admin decision with a written reason (recorded in the log with who did it).
+        const raw = (await c.req.json().catch(() => ({}))) as { overrides?: Record<string, unknown> };
+        const overrides: Record<string, string> = {};
+        for (const [k, v] of Object.entries(raw.overrides ?? {})) if (typeof v === "string") overrides[k] = v.slice(0, 500);
+        const role = c.get("principal").role;
+        if (Object.keys(overrides).length && role && role !== "admin") throw new ForbiddenError(PERMISSIONS.blogPublish); // publishing past a writing rule is administrator-only
+        const r = await blogService.publish(db, c.env, id, by, overrides); post = r.post; build = r.build; changed = r.changed;
+      }
       else if (name === "unpublish") { const r = await blogService.unpublish(db, c.env, id, by); post = r.post; build = r.build; }
       else if (name === "archive") { const r = await blogService.archive(db, c.env, id, by); post = r.post; build = r.build; }
       else post = await blogService.restore(db, id, by);

@@ -118,7 +118,7 @@ export function renderBlog(frame, model, opts) {
     const title = n === 1 ? `Skincare guides and advice | ${BLOG_TITLE}` : `Articles, page ${n} | ${BLOG_TITLE}`
     assemble(path, {
       head: pageHead({
-        title, description: BLOG_DESCRIPTION, path, siteUrl,
+        title, description: n === 1 ? BLOG_DESCRIPTION : `Page ${n} of ${total}: ${BLOG_DESCRIPTION}`, path, siteUrl,
         prev: n > 1 ? pagePath(n - 1) : null, next: n < total ? pagePath(n + 1) : null,
         image: coverUrl(model.pages[i][0], 'feat'), share: shareFor(model.pages[i][0]),
         jsonld: listJsonLd(BLOG_TITLE, BLOG_DESCRIPTION, path, model.pages[i], { siteUrl, crumbs: n === 1 ? [['Home', '/'], ['Blog', '/blog/']] : [['Home', '/'], ['Blog', '/blog/'], [`Page ${n}`, path]] }),

@@ -59,6 +59,17 @@ const INTENT_HELP: Record<string, string> = {
   navigational: "The reader is looking for a specific page or brand: make it clear, fast, and link straight to it.",
 };
 
+/** Promises a skincare article should not make. Plain phrases, matched as whole words; the first one found is reported. */
+export const RISKY_CLAIMS: readonly string[] = [
+  "cures", "cure for", "guaranteed", "100% safe", "100% natural", "100% effective", "no side effects", "permanent whitening", "permanently whiten",
+  "miracle", "instant results", "overnight results", "removes all", "heals eczema", "treats acne scars", "nafdac approved", "fda approved", "doctor approved",
+];
+export function riskyClaim(text: string): string | null {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9%\s'-]+/g, " ").replace(/\s+/g, " ")} `;
+  for (const phrase of RISKY_CLAIMS) if (t.includes(` ${phrase} `)) return phrase;
+  return null;
+}
+
 export function seoChecks(i: SeoInput): SeoCheck[] {
   const out: SeoCheck[] = [];
   const add = (id: string, group: SeoCheck["group"], status: SeoCheck["status"], label: string, detail: string) => out.push({ id, group, status, label, detail });
@@ -120,7 +131,7 @@ export function seoChecks(i: SeoInput): SeoCheck[] {
     const uses = countPhrase(text, q);
     const density = (uses * words(q).length) / Math.max(1, wordCount);
     if (uses === 0) add("stuff", "Keyword use", "info", "The exact phrase never appears", "That can be fine if the topic is clear, but readers and search engines look for it. Use it once, naturally, near the top.");
-    else if (density > 0.025 || uses > Math.max(4, Math.round(wordCount / 150))) add("stuff", "Keyword use", "fail", "Looks like keyword stuffing", `The phrase appears ${uses} times in ${wordCount} words. Repeating it does not help: use it a few times where it reads naturally, and use plain synonyms elsewhere.`);
+    else if ((uses >= 3 && density > 0.025) || uses > Math.max(4, Math.round(wordCount / 150))) add("stuff", "Keyword use", "fail", "Looks like keyword stuffing", `The phrase appears ${uses} times in ${wordCount} words. Repeating it does not help: use it a few times where it reads naturally, and use plain synonyms elsewhere.`);
     else add("stuff", "Keyword use", "pass", "Keyword use looks natural", `${uses} ${uses === 1 ? "use" : "uses"} in ${wordCount} words.`);
     if (h2s.length >= 2) {
       const withQ = h2s.filter((h) => countPhrase(h, q) > 0).length;
@@ -146,6 +157,16 @@ export function seoChecks(i: SeoInput): SeoCheck[] {
   const internal = (i.bodyHtml.match(/href="\/(?!\/)/g) ?? []).length + (i.ctaProductSlug ? 1 : 0) + i.relatedProducts.length;
   if (internal === 0) add("links", "Images and links", "warn", "Link to a related page", "Link to a product or another page of the site where it helps the reader.");
   else add("links", "Images and links", "pass", "Links to other pages of the site", "");
+  if (internal < 2) add("links2", "Images and links", "warn", "Link to at least two related pages", `${internal} so far. Links to other articles or products keep readers moving and let search engines follow.`);
+  else add("links2", "Images and links", "pass", "Two or more internal links", "");
+  if ((i.others ?? []).some((o) => o.id !== i.selfId)) {
+    if (/href="\/blog\//.test(i.bodyHtml)) add("links-article", "Images and links", "pass", "Links to another article", "");
+    else add("links-article", "Images and links", "warn", "Link to another article", "Mention a related article and link it. Linked articles support each other in search.");
+  }
+  const bareImgs = [...i.bodyHtml.matchAll(/<img\b([^>]*)>/g)].filter((m) => !/\balt="[^"]+"/.test(m[1])).length;
+  if (bareImgs) add("alt-body", "Images and links", "fail", `${bareImgs} ${bareImgs === 1 ? "picture has" : "pictures have"} no description`, "Select the picture and describe what it shows.");
+  const claim = riskyClaim(text);
+  if (claim) add("claims", "Uniqueness", "fail", `A promise that cannot be backed up: “${claim}”`, "Say what the product is for and how to use it, and describe results honestly (“may help”, “many customers notice”). Absolute health or results claims hurt trust and search ranking for health topics.");
   if (i.slug && (i.slug.split("-").length > 7 || i.slug.length > 60)) add("slug", "Images and links", "warn", "The address is long", "Shorter addresses are easier to read and share.");
 
   // --- publishing flags ---------------------------------------------------------------------------------------------------------
