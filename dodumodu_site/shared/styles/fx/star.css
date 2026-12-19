@@ -1,11 +1,11 @@
 /* Effect chunk 2 of 4 - the discount star, its sparks and its text (fxstar.<hash>.min.css). Sparks are stars, sparkles and dots with a dark-gold
    border, and fade out like smoke (grow a little while they disappear). */
 @keyframes dkb{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.05) rotate(-2deg)}}
-@keyframes dki{0%{opacity:0;transform:translate(-30%,75%) scale(.25) rotate(-40deg)}45%{opacity:1;transform:translate(2%,-16%) scale(1.14) rotate(9deg)}68%{transform:translate(0,4%) scale(.96) rotate(-4deg)}85%{transform:translate(0,-2%) scale(1.02) rotate(1deg)}100%{opacity:1;transform:none}}
+@keyframes dki{0%{opacity:0;transform:translate(30%,75%) scale(.25) rotate(40deg)}45%{opacity:1;transform:translate(-2%,-16%) scale(1.14) rotate(-9deg)}68%{transform:translate(0,4%) scale(.96) rotate(4deg)}85%{transform:translate(0,-2%) scale(1.02) rotate(-1deg)}100%{opacity:1;transform:none}}
 @keyframes dkq{0%,58%,100%{transform:scale(1)}66%{transform:scale(1.32)}73%{transform:scale(.94)}80%{transform:scale(1.16)}90%{transform:scale(1)}}
 @keyframes dkem{0%,100%{opacity:.12}50%{opacity:.95}}
 @keyframes dkhi{0%,100%{opacity:0}50%{opacity:.6}}
-.dkw{position:absolute;z-index:-1;right:-6%;bottom:calc(100% - 4px);width:36%;max-width:132px;opacity:0;transform:translate(-30%,75%) scale(.25) rotate(-40deg);transition:opacity .18s,transform .22s ease-in}
+.dkw{position:absolute;z-index:-1;left:-2%;bottom:calc(100% - 4px);width:36%;max-width:132px;opacity:0;transform:translate(30%,75%) scale(.25) rotate(40deg);transition:opacity .18s,transform .22s ease-in}
 .dkw{contain:layout style}
 .dkon .dkw{will-change:transform,opacity;animation:dki .95s cubic-bezier(.2,.8,.3,1) both}
 .dkm{display:block;width:100%;height:auto;position:relative;z-index:1}
