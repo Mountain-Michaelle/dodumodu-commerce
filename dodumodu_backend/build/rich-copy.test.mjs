@@ -10,7 +10,7 @@ test('style attributes become classes in one block whose hash joins the page pol
   assert.ok(!/style=/.test(out))
   assert.match(out, /<p class="cp[0-9a-z]+">/)
   const css = r.css()
-  assert.match(css, /body \.cp[0-9a-z]+\{color: #b00020; font-size: 20px\}/)
+  assert.match(css, /body \.cp[0-9a-z]+\{color:#b00020;font-size:20px\}/)
   const csp = r.csp("default-src 'none'; style-src 'self' 'sha256-AAAA'; img-src 'self'")
   assert.ok(csp.includes(`'sha256-${createHash('sha256').update(css).digest('base64')}'`))
   assert.match(r.inject('<head></head>'), /<style>.*<\/style><\/head>/)
@@ -23,6 +23,16 @@ test('a declaration that could break out of the block is dropped, and plain copy
   plain.apply('<strong>x</strong>')
   assert.equal(plain.css(), '')
   assert.equal(plain.inject('<head></head>'), '<head></head>')
+})
+
+test('editor noise is removed, what the writer chose is kept', () => {
+  const r = createRich()
+  const out = r.apply('<p style="text-align:left;font-family:-apple-system, &quot;Segoe UI&quot;, sans-serif;display:block;width:100%;max-width:none;padding:0px;margin:0px 0px 22px;color:rgb(255, 194, 71)"><span style="font-family:-apple-system, Roboto"><span style="text-align:center;font-size:16px">Hi   there</span></span></p>')
+  assert.equal(out, '<p class="' + out.match(/class="([^"]+)"/)[1] + '"><span class="' + out.match(/<span class="([^"]+)"/)[1] + '">Hi there</span></p>')
+  const css = r.css()
+  assert.match(css, /text-align:left;margin:0 0 22px;color:#ffc247\}/)
+  assert.match(css, /\{font-size:16px\}/)
+  assert.ok(!/display:block|width:100%|apple-system|text-align:center/.test(css.slice(css.indexOf('body .cp'))))
 })
 
 const base = {

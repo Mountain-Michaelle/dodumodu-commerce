@@ -10,10 +10,63 @@ const BASE = '.rich-copy>:first-child{margin-top:0}.rich-copy>:last-child{margin
 export const hasMarkup = (text) => /<\/?[a-z][a-z0-9]*(\s[^>]*)?>/i.test(String(text ?? ''))
 export const hasBlocks = (html) => BLOCKY.test(html)
 
+const BLOCK_TAGS = /^(p|div|li|h[2-4])$/i
+const INLINE_TAGS = /^(span|strong|b|em|i|u|s|del|ins|mark|small|sub|sup|a|code)$/i
+const hex = (n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0')
+const shortHex = (h) => (h[1] === h[2] && h[3] === h[4] && h[5] === h[6] ? `#${h[1]}${h[3]}${h[5]}` : h)
+
+/** One declaration, written as short as it can be without changing what it means; null when it changes nothing on this tag. */
+function tidyDeclaration(tag, prop, value) {
+  let v = value.trim().replace(/\s*,\s*/g, ',').replace(/\s{2,}/g, ' ')
+  v = v.replace(/rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)/gi, (m, r, g, b) => shortHex(`#${hex(r)}${hex(g)}${hex(b)}`))
+  v = v.replace(/(^|[\s,(])0\.(\d)/g, '$1.$2').replace(/(^|\s)0(px|em|rem|%)(?=\s|$)/g, '$10')
+  const block = BLOCK_TAGS.test(tag)
+  if (prop === 'text-align' && INLINE_TAGS.test(tag)) return null // alignment only works on a whole paragraph, never on a piece of text inside one
+  if (prop === 'font-family' && /^-apple-system/i.test(v)) return null // the admin editor's own default font leaking in: the page already uses it
+  if (block && ((prop === 'display' && v === 'block') || (prop === 'width' && v === '100%') || (prop === 'max-width' && v === 'none') || (prop === 'padding' && /^0( 0){0,3}$/.test(v)))) return null
+  return `${prop}:${v}`
+}
+
+/** The editor repeats a lot of settings that change nothing (a full-width block that is already full width, the default font on every
+ *  piece, spans that hold no setting at all). Removing them keeps the page light: only what the writer really chose is sent. */
+function tidy(html) {
+  const out = []
+  const stack = []
+  let last = 0
+  const re = /<(\/?)([a-z][a-z0-9]*)\b([^>]*)>/gi
+  const text = (t) => t.replace(/\s{2,}/g, ' ')
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    out.push(text(html.slice(last, m.index)))
+    last = re.lastIndex
+    const [all, close, name, attrs] = m
+    if (close) {
+      const top = stack.pop()
+      if (!top || top.drop) continue
+      out.push(all)
+      continue
+    }
+    let a = attrs
+    const sm = /\sstyle="([^"]*)"/.exec(a)
+    if (sm) {
+      const decls = sm[1].replace(/&quot;/g, '"').split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
+        const i = d.indexOf(':')
+        return i < 0 ? null : tidyDeclaration(name, d.slice(0, i).trim().toLowerCase(), d.slice(i + 1))
+      }).filter(Boolean)
+      a = a.replace(sm[0], decls.length ? ` style="${decls.join(';').replace(/"/g, '&quot;')}"` : '')
+    }
+    const selfClosing = /\/\s*$/.test(a) || /^(br|hr|img|input)$/i.test(name)
+    const drop = /^span$/i.test(name) && !a.trim() // a span holding no setting is just noise
+    if (!selfClosing) stack.push({ drop })
+    if (!drop) out.push(`<${name}${a}>`)
+  }
+  out.push(text(html.slice(last)))
+  return out.join('')
+}
+
 export function createRich() {
   const rules = new Map()
   let used = false
-  const classes = (html) => html.replace(/<([a-z][a-z0-9]*)\b([^>]*?)\sstyle="([^"]*)"([^>]*)>/gi, (all, name, pre, css, post) => {
+  const classes = (source) => tidy(source).replace(/<([a-z][a-z0-9]*)\b([^>]*?)\sstyle="([^"]*)"([^>]*)>/gi, (all, name, pre, css, post) => {
     const text = css.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim().replace(/;+\s*$/, '')
     const rest = pre + post
     if (!text || UNSAFE.test(text)) return `<${name}${rest}>`
