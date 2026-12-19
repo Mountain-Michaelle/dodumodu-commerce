@@ -18,7 +18,7 @@ export function pageHead(p) {
   const abs = (path) => absoluteUrl(path, p.siteUrl) || path
   const out = [`<title>${escapeHtml(p.title)}</title>`, `<meta name="description" content="${escapeHtmlAttr(p.description)}">`]
   if (p.noindex) out.push('<meta name="robots" content="noindex, follow">')
-  else out.push('<meta name="robots" content="index, follow, max-image-preview:large">')
+  else out.push('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">')
   out.push(`<link rel="canonical" href="${escapeHtmlAttr(p.canonical || abs(p.path))}">`)
   if (p.prev) out.push(`<link rel="prev" href="${escapeHtmlAttr(abs(p.prev))}">`)
   if (p.next) out.push(`<link rel="next" href="${escapeHtmlAttr(abs(p.next))}">`)
@@ -32,6 +32,7 @@ export function pageHead(p) {
   if (card) out.push(shareImageTags(card, p.share && p.share.alt, escapeHtmlAttr))
   out.push(`<meta name="twitter:card" content="${card ? 'summary_large_image' : 'summary'}">`)
   if (p.article) {
+    out.push(`<meta name="author" content="${escapeHtmlAttr(p.article.author)}">`)
     out.push(`<meta property="article:published_time" content="${isoMidday(p.article.date)}">`)
     if (p.article.updated) out.push(`<meta property="article:modified_time" content="${isoMidday(p.article.updated)}">`)
     out.push(`<meta property="article:section" content="${escapeHtmlAttr(p.article.category)}">`)
@@ -65,8 +66,11 @@ export function postJsonLd(post, { siteUrl, image }) {
     articleSection: post.categoryName ?? post.category,
     wordCount: post.words,
     inLanguage: 'en',
+    isAccessibleForFree: true,
+    isPartOf: { '@id': `${abs('/blog/')}#blog` },
   }
-  if (image) article.image = [image]
+  if (post.minutes) article.timeRequired = `PT${post.minutes}M`
+  if (image) { article.image = [image]; article.thumbnailUrl = image }
   const videos = (post.videos ?? []).map((v) => ({
     '@type': 'VideoObject',
     name: v.title,
@@ -79,7 +83,7 @@ export function postJsonLd(post, { siteUrl, image }) {
   if (post.tags.length) article.keywords = post.tags.join(', ')
   return {
     '@context': 'https://schema.org',
-    '@graph': [article, ...videos, crumbList([['Home', '/'], ['Blog', '/blog/'], [post.categoryName ?? post.category, categoryPath(post.categorySlug)], [post.title, postPath(post.slug)]], abs)],
+    '@graph': [article, { '@type': 'Blog', '@id': `${abs('/blog/')}#blog`, name: BLOG_TITLE, url: abs('/blog/'), inLanguage: 'en', publisher: { '@type': 'Organization', name: SITE_NAME, url: abs('/') } }, ...videos, crumbList([['Home', '/'], ['Blog', '/blog/'], [post.categoryName ?? post.category, categoryPath(post.categorySlug)], [post.title, postPath(post.slug)]], abs)],
   }
 }
 
@@ -88,7 +92,7 @@ export function listJsonLd(name, description, path, posts, { siteUrl, crumbs }) 
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'CollectionPage', name, description, url: abs(path), isPartOf: { '@type': 'Blog', name: BLOG_TITLE, url: abs('/blog/') } },
+      { '@type': 'CollectionPage', name, description, url: abs(path), inLanguage: 'en', isPartOf: { '@type': 'Blog', name: BLOG_TITLE, url: abs('/blog/') } },
       { '@type': 'ItemList', itemListElement: posts.map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: abs(postPath(p.slug)), name: p.title })) },
       crumbList(crumbs, abs),
     ],

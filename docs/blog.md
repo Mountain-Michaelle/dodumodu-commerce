@@ -32,7 +32,13 @@ Search: the archive form works without JavaScript (`/blog/?q=`); the one small s
 
 Hard blockers: title ≥ 10 chars, valid non-reserved slug, excerpt ≥ 50, body ≥ 300 chars of text, cover image alt text, author, complete video details,
 related/CTA products must be active, SEO title/description unique across live articles, at most 5 featured. The search-intent checklist
-(`POST /admin/blog/seo-check`) is advice only and warns about keyword stuffing; it has no numeric score.
+(`POST /admin/blog/seo-check`) has no numeric score. Most of it is advice, but the rules in `src/services/blogGates.ts` (the `GATES` table:
+focus question and intent, title/description length, topic in title, opening, depth, headings, 2+ internal links incl. one to another article,
+a product link, alt text on every body picture, keyword stuffing, and the skincare-claims guard in `RISKY_CLAIMS`: "cures", "guaranteed",
+"100% safe", "NAFDAC approved" ...) are **required to publish**; the checklist tags them "Required to publish".
+An **admin** may publish past a rule by giving a written reason of 20+ characters (`overrides` on `POST /blog/:id/publish`); non-admins get 403.
+Each override is logged as `blog.gate.override` (post, slug, check, reason). Setting `BLOG_PUBLISH_GATES=off` disables all gates.
+Gates apply only to publish/republish, never to saving drafts, previewing or unpublishing. Add a rule by adding a row to `GATES`.
 Canonical overrides are respected in `<link rel=canonical>`; an article whose canonical points elsewhere is not in the sitemap.
 
 Changing the slug of a once-live article records a 301 in `blog_slug_redirects` (emitted via `_redirects` while the article is live).

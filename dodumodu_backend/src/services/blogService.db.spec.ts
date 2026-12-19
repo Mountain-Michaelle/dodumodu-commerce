@@ -15,7 +15,7 @@ if (!databaseUrl) throw new Error("DATABASE_URL is required for the blog integra
 registerDbDriver(pgDriver);
 const db = createDb(databaseUrl);
 // No GitHub token: the dispatch reports "pending" and never touches the network.
-const env = { DATABASE_URL: databaseUrl, IMAGE_DELIVERY_BASE: "/media", IMAGE_KEY_PREFIX: "uploads", SITE_URL: "https://shop.example" } as unknown as Env;
+const env = { DATABASE_URL: databaseUrl, IMAGE_DELIVERY_BASE: "/media", IMAGE_KEY_PREFIX: "uploads", SITE_URL: "https://shop.example", BLOG_PUBLISH_GATES: "off" } as unknown as Env; // these tests are about publishing mechanics; the writing rules have their own tests
 
 const TAG = `t${Date.now().toString(36)}`;
 const BODY = `<h2>What it does</h2><p>${"A calm, plain paragraph about skin that is long enough to count as an article. ".repeat(6)}</p><h2>How to use it</h2><p>${"Apply a small amount in the morning after cleansing and wait a minute. ".repeat(4)}</p>`;

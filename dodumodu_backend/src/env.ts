@@ -193,6 +193,9 @@ export type Env = {
   RL_RPF_IP_PHONES?: string;
   RL_RPF_WINDOW_MINUTES?: string;
 
+  /** "off" switches the blog's enforced writing rules (services/blogGates.ts) off; anything else leaves them on. */
+  BLOG_PUBLISH_GATES?: string;
+
   // Build-deploy secrets — set via wrangler secret put; never committed.
   /** CI authenticates build-status mutations (mark-deployed/verified/failed) with this secret. */
   DEPLOY_TRIGGER_SECRET: string;

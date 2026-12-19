@@ -186,3 +186,19 @@ test('link previews: a post with a cover shares it as an absolute 1200x630 JPEG;
   assert.match(r.files['blog/without/index.html'], /og:image" content="https:\/\/media\.shop\.example\/cdn-cgi\/image\/[^"]*\/uploads\/glow\.jpg"/)
   assert.match(r.files['blog/index.html'], /og:image" content="https:\/\//)
 })
+
+test('search-engine details: rich snippet directives, author, blog entity, reading time, and a different description on every archive page', () => {
+  const posts = Array.from({ length: PAGE_SIZE + 2 }, (_, i) => snap({ id: i + 1, slug: `q-${i + 1}`, dates: { published: `2026-11-${String(i + 1).padStart(2, '0')}T09:00:00.000Z`, updated: `2026-11-${String(i + 1).padStart(2, '0')}T09:00:00.000Z` } }))
+  const r = render(model(posts))
+  const post = r.files['blog/q-1/index.html']
+  assert.match(post, /name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"/)
+  assert.match(post, /<meta name="author" content="[^"]+">/)
+  assert.match(post, /"@type":\s*"Blog"/)
+  assert.match(post, /"isAccessibleForFree":\s*true/)
+  assert.match(post, /"timeRequired":\s*"PT\d+M"/)
+  const desc = (f) => /<meta name="description" content="([^"]*)"/.exec(r.files[f])[1]
+  assert.notEqual(desc('blog/index.html'), desc('blog/page/2/index.html'), 'page 2 must not repeat page 1 description')
+  assert.match(r.files['blog/page/2/index.html'], /<main|<section class="bh"/)
+  assert.match(post, /<article>/)
+  assert.equal((post.match(/<h1\b/g) || []).length, 1, 'exactly one h1')
+})
