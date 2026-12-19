@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createRich } from './rich-copy.mjs'
+import { createRich, lazyName } from './rich-copy.mjs'
 import { renderProduct } from './render-product.mjs'
 
 test('style attributes become classes in one block whose hash joins the page policy', () => {
@@ -45,13 +45,29 @@ const base = {
 test('a product page with formatted summary and descriptions renders them and allows only the one extra style block', () => {
   const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-AAAA'"
   const rich = { ...base, page: { ...base.page, summaryHtml: '<p style="color:#b00020">Red <strong>bold</strong></p><p>Second</p>', storefront: { middleCta: { description: '<p style="text-align:center">Centered <em>copy</em></p>' }, finalCta: { description: 'Plain\n\nParagraphs' } } } }
-  const html = renderProduct(rich, { css: 'body{margin:0}', csp, siteUrl: 'https://x.test' })
+  const out = {}
+  const html = renderProduct(rich, { css: 'body{margin:0}', csp, siteUrl: 'https://x.test', out })
   assert.ok(!/\sstyle="/.test(html.replace(/<style[\s\S]*?<\/style>/g, '')), 'no style attribute left')
   assert.match(html, /class="rich-copy"/)
   assert.match(html, /<div class="cta-line cta-copy cta-copy--[a-z]+[^"]*rich-copy">/)
   assert.match(html, /<p class="cta-line cta-copy[^"]*">Plain<\/p>/)
-  const block = html.match(/<style>(\.rich-copy[\s\S]*?)<\/style><\/head>/)[1]
+  const block = html.match(/<style>(\.rich-copy[\s\S]*?)<\/style>/)[1]
+  assert.match(block, /color:#b00020/, 'the first-screen summary is styled by the page itself')
+  assert.ok(!/text-align:center/.test(block), 'copy below the first screen is not in the page')
+  assert.ok(/text-align:center/.test(out.lazyCss), 'it is in the lazy file')
+  const link = html.match(/<link rel="stylesheet" media="print" data-rc href="(\/rc\/[^"/]+\/([A-Za-z0-9]+)\.css)">/)
+  assert.ok(link, 'the page names the lazy file')
+  assert.equal(link[2], lazyName(out.lazyCss), 'the name is the fingerprint of its text')
   assert.ok(html.includes(`sha256-${createHash('sha256').update(block).digest('base64')}`))
   const plain = renderProduct(base, { css: 'body{margin:0}', csp, siteUrl: 'https://x.test' })
   assert.ok(!plain.includes('rich-copy'))
+})
+
+test('a page whose only formatted text is below the first screen carries no inline block, just the link, and the file brings the base look', () => {
+  const only = { ...base, page: { ...base.page, storefront: { middleCta: { description: '<p style="text-align:center">Hi</p>' } } } }
+  const out = {}
+  const html = renderProduct(only, { css: 'body{margin:0}', siteUrl: 'https://x.test', out })
+  assert.ok(!/<style>\.rich-copy/.test(html))
+  assert.match(html, /data-rc href="\/rc\//)
+  assert.match(out.lazyCss, /^\.rich-copy>:first-child/)
 })

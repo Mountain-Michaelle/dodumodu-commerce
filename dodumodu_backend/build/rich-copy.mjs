@@ -63,30 +63,50 @@ function tidy(html) {
   return out.join('')
 }
 
-export function createRich() {
+/** file name for a lazy stylesheet: a short fingerprint of its text */
+export const lazyName = (css) => sha256Base64(css).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)
+
+/** Rules for text below the first screen go to their own file, loaded after the page is up; text on the first screen stays in the page. */
+export function createRich({ slug = '' } = {}) {
   const rules = new Map()
+  const lazyRules = new Map()
   let used = false
-  const classes = (source) => tidy(source).replace(/<([a-z][a-z0-9]*)\b([^>]*?)\sstyle="([^"]*)"([^>]*)>/gi, (all, name, pre, css, post) => {
+  let usedLazy = false
+  const classes = (source, into) => tidy(source).replace(/<([a-z][a-z0-9]*)\b([^>]*?)\sstyle="([^"]*)"([^>]*)>/gi, (all, name, pre, css, post) => {
     const text = css.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim().replace(/;+\s*$/, '')
     const rest = pre + post
     if (!text || UNSAFE.test(text)) return `<${name}${rest}>`
     let n = 5381
     for (const ch of text) n = ((n * 33) ^ ch.charCodeAt(0)) >>> 0
     const cls = `cp${n.toString(36)}`
-    rules.set(cls, text)
+    into.set(cls, text)
     return /\sclass="/.test(rest) ? `<${name}${rest.replace(/\sclass="([^"]*)"/, (m, c) => ` class="${c} ${cls}"`)}>` : `<${name}${rest} class="${cls}">`
   })
   return {
     /** html (sanitised) -> html whose style attributes are classes. */
-    apply(html, wrapped = false) { const out = classes(html); if (wrapped || out !== html) used = true; return out },
+    apply(html, wrapped = false, lazy = false) {
+      const out = classes(html, lazy ? lazyRules : rules)
+      if (wrapped || out !== html) { if (lazy) usedLazy = true; else used = true }
+      return out
+    },
     get used() { return used },
+    /** what stays in the page itself: the base look plus the rules for the first screen */
     css() { return used ? BASE + [...rules].map(([c, t]) => `body .${c}{${t}}`).join('') : '' },
+    /** the rules for text below the first screen (the base look comes along only when the page itself did not already carry it) */
+    lazyCss() { return usedLazy ? (used ? '' : BASE) + [...lazyRules].map(([c, t]) => `body .${c}{${t}}`).join('') : '' },
+    /** the address of that file; the name is its content, so it can be cached for good */
+    lazyHref() { const css = this.lazyCss(); return css && slug ? `/rc/${encodeURIComponent(slug)}/${lazyName(css)}.css` : '' },
     /** the CSP string with this page's extra style block allowed. */
     csp(csp) {
       const css = this.css()
       return css && csp ? csp.replace(/style-src ([^;]*)/, (m, v) => `style-src ${v} 'sha256-${sha256Base64(css)}'`) : csp
     },
-    /** the page with the extra <style> placed just before </head>. */
-    inject(html) { const css = this.css(); return css ? html.replace('</head>', () => `<style>${css}</style></head>`) : html },
+    /** the page with the extra <style> placed just before </head>, and a link to the lazy file (idle code in the page switches it on). */
+    inject(html) {
+      const css = this.css()
+      const href = this.lazyHref()
+      const tags = (css ? `<style>${css}</style>` : '') + (href ? `<link rel="stylesheet" media="print" data-rc href="${href}">` : '')
+      return tags ? html.replace('</head>', () => `${tags}</head>`) : html
+    },
   }
 }

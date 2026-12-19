@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { productPageHandler } from "./productPage";
+import { productPageHandler, richCopyHandler } from "./productPage";
+import { lazyName } from "../../build/rich-copy.mjs";
 
 const products: Record<string, { html: string; etag: string; publishRef: string; source: "baked"; botCheckEnabled: boolean }> = {
   "glow-serum": { html: "<html>serum</html>", etag: '"e1"', publishRef: "pub_00000000000000000001", source: "baked", botCheckEnabled: true },
@@ -75,4 +76,19 @@ test("STOREFRONT_DB_FALLBACK=off: an unbaked page and the sitemap never reach th
   const { PRODUCTS } = await import("../generated/site");
   assert.deepEqual((await liveSlugs(env)).sort(), Object.keys(JSON.parse(PRODUCTS ?? "{}") as object).sort());
   assert.equal(dbFallbackAllowed({} as never), true, "unset keeps the safety net for a build that baked nothing");
+});
+
+test("the lazy styling file is served only under the name of its own text, cached for good; anything else is a 404", async () => {
+  const css = "body .cpabc{text-align:center}";
+  const pages: Record<string, unknown> = { "glow-serum": { html: "x", etag: '"e"', publishRef: "p", source: "baked", botCheckEnabled: true, lazyCss: css }, plain: { html: "x", etag: '"e"', publishRef: "p", source: "baked", botCheckEnabled: true } };
+  const a = new Hono();
+  a.get("/rc/:slug/:file", richCopyHandler(async (_e, slug) => (pages[slug] as never) ?? null));
+  const ok = await a.request(`/rc/glow-serum/${lazyName(css)}.css`);
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), css);
+  assert.match(ok.headers.get("content-type") ?? "", /^text\/css/);
+  assert.match(ok.headers.get("cache-control") ?? "", /immutable/);
+  assert.equal((await a.request("/rc/glow-serum/stale.css")).status, 404);
+  assert.equal((await a.request(`/rc/plain/${lazyName(css)}.css`)).status, 404);
+  assert.equal((await a.request(`/rc/nope/${lazyName(css)}.css`)).status, 404);
 });

@@ -16,7 +16,7 @@ import { cartRoute } from "./routes/cart";
 import { paymentsRoute } from "./routes/payments";
 import { adminRoute } from "./routes/admin";
 import { ciRoute } from "./routes/ci";
-import { productPageHandler } from "./routes/productPage";
+import { productPageHandler, richCopyHandler } from "./routes/productPage";
 import { livePage, liveSlugs } from "./services/livePage";
 import { PUBLIC_ORIGIN_HEADER } from "./auth/public-origin";
 import { authRoute as adminAuthRoute, adminRoute as adminAuthAdminRoute } from "./auth/routes";
@@ -358,6 +358,7 @@ app.get("/media/*", async (c) => {
 
 // Served at BOTH /slug and /slug/ (see routes/productPage.ts).
 // PRODUCTS is emitted by scripts/build-site.mjs as a JSON string, so it is parsed per request.
+app.get("/rc/:slug/:file", richCopyHandler(livePage)); // styling of formatted copy below the first screen
 const productPage = productPageHandler(livePage);
 app.get("/:slug", productPage);
 app.get("/:slug/", productPage);

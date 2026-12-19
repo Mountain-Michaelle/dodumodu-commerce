@@ -336,7 +336,9 @@ for (const row of products) {
   const { slug, snapshot, publishId, publishRef } = row
   if (!slug || !snapshot) continue
 
+  const out = {}
   const html = renderProduct({ ...snapshot, publishRef }, {
+    out,
     css,
     jsPath,
     csp: CSP,
@@ -357,6 +359,7 @@ for (const row of products) {
     publishId,
     publishRef,
     etag: etag(html),
+    lazyCss: out.lazyCss || undefined, // the file behind the page's <link data-rc>, served at /rc/<slug>/<name>.css
     botCheckEnabled: snapshot.botCheckEnabled !== false, // a snapshot older than the field keeps the check ON, as before
   }
 
