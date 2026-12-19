@@ -54,11 +54,76 @@
     return res;
   }
 
+  /* ---------------------------------------------------------------- dialogs
+   * The page's own windows instead of the browser's alert/confirm/prompt boxes (which look foreign, cannot be styled and block the page).
+   * One window per question at a time: asking the same thing again while it is open returns the same answer promise, so a slow or
+   * repeated click can never stack two windows. Text goes in with textContent only. */
+  const asking = new Map();
+  function dialog(key, build, whenBusy) {
+    if (asking.has(key)) return whenBusy === undefined ? asking.get(key) : Promise.resolve(whenBusy);
+    const p = new Promise((resolve) => {
+      const previous = document.activeElement;
+      const done = (value) => {
+        overlay.remove(); document.removeEventListener("keydown", onKey, true);
+        if (previous && previous.focus) previous.focus();
+        resolve(value);
+      };
+      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
+      const { box, focus } = build(done);
+      const overlay = el("div", "aui-overlay");
+      overlay.addEventListener("click", (e) => { if (e.target === overlay) done(null); });
+      overlay.appendChild(box);
+      document.body.appendChild(overlay);
+      document.addEventListener("keydown", onKey, true);
+      if (focus && focus.focus) focus.focus();
+    });
+    asking.set(key, p);
+    const release = () => asking.delete(key);
+    p.then(release, release);
+    return p;
+  }
+  /** Resolves true when confirmed, false otherwise. */
+  function confirmBox(message, opts) {
+    const o = opts || {};
+    return dialog("confirm:" + (o.title || "") + message, (done) => {
+      const yes = el("button", o.danger ? "danger" : "", o.confirmLabel || "Confirm");
+      yes.type = "button"; yes.addEventListener("click", () => done(true));
+      const no = el("button", "ghost", o.cancelLabel || "Cancel");
+      no.type = "button"; no.addEventListener("click", () => done(false));
+      const box = el("div", "aui-dialog");
+      box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
+      box.appendChild(el("h2", "aui-title", o.title || "Please confirm"));
+      box.appendChild(el("p", "aui-body", message));
+      const row = el("div", "aui-actions"); row.appendChild(no); row.appendChild(yes); box.appendChild(row);
+      return { box, focus: no };
+    }, false).then((v) => v === true);
+  }
+  /** Asks for an authenticator code. Resolves the trimmed code, or null when cancelled. Pasting works. */
+  function askCode(message) {
+    return dialog("code", (done) => {
+      const input = el("input", "aui-input");
+      input.type = "text"; input.setAttribute("inputmode", "numeric"); input.setAttribute("autocomplete", "one-time-code");
+      input.setAttribute("maxlength", "12"); input.setAttribute("aria-label", "Authenticator code"); input.setAttribute("placeholder", "6-digit code");
+      const err = el("p", "aui-error"); err.setAttribute("role", "alert");
+      const submit = () => { const v = input.value.replace(/\s+/g, ""); if (!v) { err.textContent = "Enter the code."; input.focus(); return; } done(v); };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+      const ok = el("button", "", "Continue"); ok.type = "button"; ok.addEventListener("click", submit);
+      const no = el("button", "ghost", "Cancel"); no.type = "button"; no.addEventListener("click", () => done(null));
+      const box = el("div", "aui-dialog");
+      box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
+      box.appendChild(el("h2", "aui-title", "Confirm it is you"));
+      box.appendChild(el("p", "aui-body", message || "Enter your authenticator code to continue."));
+      box.appendChild(input); box.appendChild(err);
+      const row = el("div", "aui-actions"); row.appendChild(no); row.appendChild(ok); box.appendChild(row);
+      return { box, focus: input };
+    }, null);
+  }
+
   /** Sensitive action: on 403 ask for an authenticator code, step up, retry once. */
   async function withStepup(action) {
     let res = await action();
     if (res && res.status === 403) {
-      const code = prompt("Re-enter your authenticator code:");
+      const code = await window.AdminUI.askCode("This needs a fresh authenticator code. Enter it to continue.");
       if (!code) return res;
       const su = await api("/auth/stepup", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
@@ -147,6 +212,6 @@
     });
   }
 
-  window.AdminUI = { BASE, $, el, fmtTime, parseTime, debounce, note, api, withStepup, busy, copyText, copyButton,
+  window.AdminUI = { BASE, $, el, fmtTime, parseTime, debounce, note, api, withStepup, busy, confirmBox, askCode, copyText, copyButton,
     copyLine, cell, badge, stateBox, renderPager, refreshOnFocus, toSignIn };
 })();

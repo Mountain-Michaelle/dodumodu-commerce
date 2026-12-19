@@ -101,7 +101,8 @@ test("Abuse & spam panel: admin-only link, filterable lists, release acts once, 
   // Release on the Spam tab creates one order
   await page.click('#aa-abuse-panel button:has-text("Spam orders")'); await page.waitForTimeout(800);
   await page.fill('#aa-abuse-panel input[type="search"]', phone); await page.keyboard.press("Enter"); await page.waitForTimeout(800);
-  await page.click('#aa-abuse-panel button:has-text("Release as order")'); await page.waitForTimeout(1500);
+  await page.click('#aa-abuse-panel button:has-text("Release as order")');
+  await page.click('.dialog button:has-text("Create order")'); await page.waitForTimeout(1500);
   assert.equal((await q<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM orders WHERE idempotency_key = ${held.idempotency_key}`))[0].n, 1);
   assert.deepEqual(c.errs, []);
   await c.browser.close();

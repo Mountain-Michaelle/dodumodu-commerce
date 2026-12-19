@@ -25,7 +25,7 @@ function detailRow(d) {
 
 async function revoke(d, button) {
   const mine = st.me && d.user_id === st.me;
-  if (!confirm(`Revoke ${d.label || "this device"} for ${d.user_email}? Its sessions will be ended${mine ? " (this may be your own device)" : ""}.`)) return;
+  if (!(await UI.confirmBox(`Revoke ${d.label || "this device"} for ${d.user_email}? Its sessions will be ended${mine ? " (this may be your own device)" : ""}.`, { title: "Revoke device", confirmLabel: "Revoke", danger: true }))) return;
   await UI.busy(button, async () => {
     const res = await UI.withStepup(() => UI.api(`/admin-v2/users/${encodeURIComponent(d.user_id)}/devices/${encodeURIComponent(d.id)}`, { method: "DELETE" }));
     if (!res) { UI.note("error", "Could not reach the server."); return; }

@@ -4,7 +4,7 @@ import { attachCodeView } from "../codeView.js";
 import { api, ApiError, qs } from "../api.js";
 import {
   adminTable, adminPagination, adminField, fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge,
-  toast, toastError, openModal, errorState, adminImageUploader, adminImagePicker, imageBase, resultCount, listScaffold, confirmDialog, promptDialog,
+  toast, toastError, openModal, errorState, adminImageUploader, adminImagePicker, imageBase, resultCount, listScaffold, confirmDialog, promptDialog, colourDialog,
 } from "../ui.js";
 
 // Blog. Articles are written here, stored in Neon, and published as static pages by the storefront build.
@@ -344,9 +344,22 @@ export function blogView({ shell, identity }) {
     };
     const group = (label, ...items) => el("span", { class: "rte-group", role: "group", "aria-label": label }, ...items);
     const colourTool = (title, glyphNode, apply, initial) => {
-      const input = el("input", { type: "color", class: "rte-colour", value: initial, title, "aria-label": title });
-      input.addEventListener("input", () => { restoreCaret(); keep(() => { useCss(); apply(input.value); }); scheduleCheck(); });
-      return el("label", { class: "button button-small rte-ib rte-colour-wrap", title }, glyphNode, input);
+      // The app's own colour dialog (a code can be pasted into it); the browser's colour window cannot take a pasted code.
+      let current = initial;
+      const swatch = el("span", { class: "rte-swatch", "aria-hidden": "true" });
+      swatch.style.backgroundColor = current;
+      const button = el("button", { type: "button", class: "button button-small rte-ib rte-colour-wrap", title, "aria-label": title }, glyphNode, swatch);
+      button.addEventListener("mousedown", (e) => e.preventDefault()); // keep the words selected while the dialog opens
+      button.addEventListener("click", async () => {
+        const chosen = await colourDialog({ title, value: current });
+        if (!chosen) { restoreCaret(); return; }
+        current = chosen;
+        swatch.style.backgroundColor = chosen;
+        restoreCaret();
+        keep(() => { useCss(); apply(chosen); });
+        scheduleCheck();
+      });
+      return button;
     };
     const picker = (title, options, onPick) => {
       const sel = el("select", { class: "select rte-pick", title, "aria-label": title }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
@@ -633,6 +646,14 @@ export function blogView({ shell, identity }) {
       }
       return document.scrollingElement || document.documentElement;
     };
+    // The part of the scroller the writer can actually see: the sticky tool bar covers the top of it, so content under the bar counts as off-screen.
+    const visibleBox = (scroller) => {
+      const win = scroller === document.scrollingElement || scroller === document.documentElement;
+      const box = win ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+      const bar = toolbar.getBoundingClientRect();
+      const stuck = getComputedStyle(toolbar).position === "sticky" && bar.bottom > box.top && bar.top <= box.top + 4;
+      return { top: stuck ? Math.max(box.top, bar.bottom) : box.top, bottom: box.bottom };
+    };
     /** Splits a text block at the caret and puts the picture in between (at the very start or end it just goes before / after). */
     const insertAtCaret = (block, node, offset, fig) => {
       const before = document.createRange();
@@ -735,7 +756,7 @@ export function blogView({ shell, identity }) {
         if (!active) return;
         if (ghost) { ghost.style.left = `${last.clientX - Number(ghost.dataset.ox)}px`; ghost.style.top = `${last.clientY - Number(ghost.dataset.oy)}px`; }
         // the window scrolls while the pointer is near its top or bottom edge, so a long article can be crossed in one drag
-        const box = scroller === document.scrollingElement || scroller === document.documentElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+        const box = visibleBox(scroller);
         const edge = 70;
         const dy = last.clientY < box.top + edge ? -Math.ceil((box.top + edge - last.clientY) / 4) : last.clientY > box.bottom - edge ? Math.ceil((last.clientY - (box.bottom - edge)) / 4) : 0;
         if (dy) scroller.scrollTop += dy;
@@ -820,6 +841,35 @@ export function blogView({ shell, identity }) {
       if (e.pointerType === "mouse" && e.button === 0) startMove(e, true);
     });
     editor.addEventListener("dragstart", (e) => { if (targetOf(e.target)) e.preventDefault(); }); // our own drag replaces the browser's
+    // Selecting text with the mouse: while the button is held and the pointer is near (or past) the top or bottom of what is visible,
+    // the page scrolls and the selection keeps growing. The browser alone stops at the edge of the tool bar or the frame.
+    editor.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.defaultPrevented) return;
+      const scroller = scrollParentOf(editor);
+      let x = e.clientX; let y = e.clientY; let raf = 0;
+      const step = () => {
+        raf = 0;
+        const v = visibleBox(scroller);
+        const edge = 36;
+        const dy = y < v.top + edge ? -Math.ceil((v.top + edge - y) / 3) : y > v.bottom - edge ? Math.ceil((y - (v.bottom - edge)) / 3) : 0;
+        if (!dy) return;
+        scroller.scrollTop += dy;
+        const c = caretAt(x, Math.min(Math.max(y, v.top + 2), v.bottom - 2));
+        const sel = window.getSelection();
+        if (c && c.node && editor.contains(c.node) && sel && sel.rangeCount && sel.extend) sel.extend(c.node, c.offset);
+        raf = requestAnimationFrame(step); // keeps going while the pointer is held still at the edge
+      };
+      const stop = () => {
+        document.removeEventListener("mousemove", move, true);
+        document.removeEventListener("mouseup", stop, true);
+        window.removeEventListener("blur", stop);
+        if (raf) cancelAnimationFrame(raf);
+      };
+      const move = (ev) => { if (!(ev.buttons & 1)) { stop(); return; } x = ev.clientX; y = ev.clientY; if (!raf) raf = requestAnimationFrame(step); };
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("mouseup", stop, true);
+      window.addEventListener("blur", stop);
+    });
     // Leaving the picture: Esc, a click anywhere that is not the picture, its handles or its tools, or the × on the tools. Esc goes
     // picture first, then full screen, then (as always) the window itself.
     const onEscape = (e) => {

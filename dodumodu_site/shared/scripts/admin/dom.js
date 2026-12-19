@@ -12,6 +12,27 @@
 // is the static icon sprite the build injects.
 
 /**
+ * A click that starts slow work (opening a record, saving) is often clicked again while nothing seems to happen, and the answers then
+ * pile up: two windows, two saves, then a complaint from the server. A click handler that returns a promise therefore counts as
+ * "busy" until that promise settles, and further clicks on the same element in the meantime are ignored (the element shows aria-busy).
+ * Handlers that return nothing are untouched.
+ */
+function onceAtATime(node, handler) {
+  let busy = false;
+  return function guarded(event) {
+    if (busy) { event.preventDefault(); return undefined; }
+    const out = handler.call(this, event);
+    if (out && typeof out.then === "function") {
+      busy = true;
+      node.setAttribute("aria-busy", "true");
+      const free = () => { busy = false; node.removeAttribute("aria-busy"); };
+      out.then(free, free);
+    }
+    return out;
+  };
+}
+
+/**
  * el("div", { class: "x" }, "text", child)
  *
  * `text` is always set with textContent. Children may be nodes or strings; a
@@ -26,7 +47,8 @@ export function el(tag, attrs = {}, ...children) {
     else if (key === "html") node.innerHTML = value; // static markup only, never data
     else if (key === "dataset") Object.assign(node.dataset, value);
     else if (key.startsWith("on") && typeof value === "function") {
-      node.addEventListener(key.slice(2).toLowerCase(), value);
+      const type = key.slice(2).toLowerCase();
+      node.addEventListener(type, type === "click" ? onceAtATime(node, value) : value);
     } else if (key === "value" || key === "checked" || key === "disabled" || key === "selected") {
       node[key] = value;
     } else {

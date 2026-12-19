@@ -135,11 +135,11 @@ test("management pages in Chromium", { skip: pw ? false : "playwright/chromium n
     await page.waitForSelector("#scope.is-on"); await page.selectOption("#scope", "all");
     await page.fill("#search", `${tag}-victim`); await oneRowWith(page, `${tag}-victim@example.com`);
     await q(db, sql`UPDATE aa_sessions SET stepup_until = now() + interval '10 minutes' WHERE user_id = ${admin.u.id}::uuid`);
-    page.once("dialog", (d: any) => d.dismiss());
-    await page.getByRole("button", { name: "End", exact: true }).click(); await page.waitForTimeout(300);
-    assert.equal((await q(db, sql`SELECT 1 FROM aa_sessions WHERE user_id = ${victim.u.id}::uuid`)).length, 1, "cancelled: nothing ended");
-    page.once("dialog", (d: any) => d.accept());
     await page.getByRole("button", { name: "End", exact: true }).click();
+    await page.click('.aui-dialog button:has-text("Cancel")'); await page.waitForTimeout(300);
+    assert.equal((await q(db, sql`SELECT 1 FROM aa_sessions WHERE user_id = ${victim.u.id}::uuid`)).length, 1, "cancelled: nothing ended");
+    await page.getByRole("button", { name: "End", exact: true }).click();
+    await page.click('.aui-dialog button.danger');
     await page.waitForSelector("#list .state"); assert.match(await page.locator("#note").innerText(), /Session ended/);
     assert.equal((await q(db, sql`SELECT 1 FROM aa_sessions WHERE user_id = ${victim.u.id}::uuid`)).length, 0);
     assert.equal((await q(db, sql`SELECT 1 FROM aa_sessions WHERE user_id = ${admin.u.id}::uuid`)).length, 1, "only the chosen user was touched");

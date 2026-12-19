@@ -39,6 +39,21 @@ export function toast(message, kind = "info", ms = 4000) {
 export const toastError = (err) =>
   toast(err instanceof ApiError ? err.message : String(err?.message || err), "error", 7000);
 
+/* ------------------------------------------------- one window at a time */
+
+// A click that is slow to answer tends to be clicked again, and then both answers arrive and the same window opens twice (or the
+// second one errors). Every dialog goes through here: while one with the same key is open or still being prepared, asking again returns
+// that same one instead of opening another.
+const openKeys = new Map();
+export function singleFlight(key, make, whenBusy) {
+  if (openKeys.has(key)) return whenBusy === undefined ? openKeys.get(key) : Promise.resolve(whenBusy);
+  const result = make();
+  const release = () => openKeys.delete(key);
+  openKeys.set(key, result);
+  Promise.resolve(result).then(release, release);
+  return result;
+}
+
 /* ------------------------------------------------------- confirm dialog */
 
 /**
@@ -47,7 +62,8 @@ export const toastError = (err) =>
  * the stronger form used for order deletion: the operator types the word, which is
  * what stops a mis-click from deleting a sale.
  */
-export function confirmDialog({ title, body, confirmLabel = "Confirm", danger = false, requireText = null }) {
+export const confirmDialog = (opts) => singleFlight(`confirm:${opts.title}`, () => confirmDialogWindow(opts), false);
+function confirmDialogWindow({ title, body, confirmLabel = "Confirm", danger = false, requireText = null }) {
   return new Promise((resolve) => {
     const done = (value) => { overlay.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
     const onKey = (e) => {
@@ -108,7 +124,8 @@ export function confirmDialog({ title, body, confirmLabel = "Confirm", danger = 
  * ordinary dismissal, or `{ ok: false, conflict: true }` when the server
  * reported the record changed concurrently.
  */
-export function reasonDialog({
+export const reasonDialog = (opts) => singleFlight(`reason:${opts.title}`, () => reasonDialogWindow(opts), { ok: false });
+function reasonDialogWindow({
   title, body, confirmLabel = "Confirm", danger = false,
   placeholder = "", minLength = 12, submit,
 }) {
@@ -188,10 +205,14 @@ export function reasonDialog({
  * it needs and wire its own save bar, rather than the modal having to know what a
  * "form" is.
  */
-export function openModal({ title, render, width = "wide" }) {
+const openModals = new Map();
+export function openModal({ title, render, width = "wide", key = `${title}|${width}` }) {
+  // Asking again for a window that is already open (a second click while the first answer was slow) gives back the same window.
+  const existing = openModals.get(key);
+  if (existing && existing.overlay.isConnected) return existing.handle;
   const body = el("div", { class: "modal-body" });
   const onKey = (e) => { if (e.key === "Escape" && overlay === [...document.querySelectorAll(".overlay")].pop()) close(); }; // only the top-most window closes
-  const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+  const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); if (openModals.get(key) && openModals.get(key).overlay === overlay) openModals.delete(key); };
 
   const overlay = el("div", { class: "overlay" },
     el("div", { class: `modal modal-${width}`, role: "dialog", "aria-modal": "true" },
@@ -202,8 +223,10 @@ export function openModal({ title, render, width = "wide" }) {
 
   document.addEventListener("keydown", onKey);
   document.body.append(overlay);
-  mount(body, render(close));
-  return { close, body };
+  const handle = { close, body };
+  openModals.set(key, { overlay, handle });
+  try { mount(body, render(close)); } catch (err) { close(); throw err; }
+  return handle;
 }
 
 /**
@@ -212,7 +235,8 @@ export function openModal({ title, render, width = "wide" }) {
  *   promptDialog({ title: "New article", fields: [{ name: "title", label: "Working title", required: true }] })
  * field: { name, label, value, placeholder, type = "text", hint, required, pattern (RegExp), validate (v) => message|"", multiline, autocomplete, inputmode }
  */
-export function promptDialog({ title, body = null, fields, confirmLabel = "OK", cancelLabel = "Cancel", danger = false }) {
+export const promptDialog = (opts) => singleFlight(`prompt:${opts.title}`, () => promptDialogWindow(opts), null);
+function promptDialogWindow({ title, body = null, fields, confirmLabel = "OK", cancelLabel = "Cancel", danger = false }) {
   return new Promise((resolve) => {
     const previous = document.activeElement;
     const done = (value) => {
@@ -263,6 +287,70 @@ export function promptDialog({ title, body = null, fields, confirmLabel = "OK", 
     document.addEventListener("keydown", onKey, true);
     inputs[0]?.input.focus();
   });
+}
+
+/**
+ * Choose a colour in the app's own dialog: a text box that accepts a pasted code (#b4443a, b4443a, #b43 or rgb(180,68,58)), a row of
+ * ready colours, and the browser's colour square for picking by eye. Resolves to "#rrggbb", or null when cancelled.
+ * (The browser's own colour window has no way to paste a code on most devices, which is why this exists.)
+ */
+export const COLOUR_PRESETS = ["#000000", "#374151", "#6b7280", "#b4443a", "#dc2626", "#ea580c", "#d97706", "#ca8a04", "#16a34a", "#0f766e", "#0284c7", "#2563eb", "#7c3aed", "#c026d3", "#ffffff", "#fff3c4"];
+export function parseColour(text) {
+  const t = String(text || "").trim().toLowerCase();
+  let m = /^#?([0-9a-f]{6})$/.exec(t);
+  if (m) return `#${m[1]}`;
+  m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(t);
+  if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
+  m = /^rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*(?:[,/]\s*[\d.]+%?\s*)?\)$/.exec(t);
+  if (m && [m[1], m[2], m[3]].every((n) => Number(n) <= 255)) return `#${[m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
+  return null;
+}
+export function colourDialog({ title = "Choose a colour", value = "#000000", confirmLabel = "Use colour" } = {}) {
+  return singleFlight(`colour:${title}`, () => new Promise((resolve) => {
+    const previous = document.activeElement;
+    let current = parseColour(value) || "#000000";
+    const done = (result) => {
+      overlay.remove();
+      document.removeEventListener("keydown", onKey, true);
+      if (previous && previous.focus) previous.focus();
+      resolve(result);
+    };
+    const preview = el("span", { class: "colour-preview", "aria-hidden": "true" });
+    const error = el("p", { class: "field-error", role: "alert" });
+    const text = el("input", { class: "input", type: "text", value: current, autocomplete: "off", spellcheck: false, inputmode: "text", "aria-label": "Colour code", placeholder: "#b4443a" });
+    const native = el("input", { type: "color", class: "colour-native", value: current, "aria-label": "Pick a colour by eye" });
+    const paint = () => { preview.style.backgroundColor = current; };
+    const set = (c, fromText) => { current = c; paint(); if (!fromText) text.value = c; native.value = c; error.textContent = ""; };
+    text.addEventListener("input", () => { const c = parseColour(text.value); if (c) set(c, true); });
+    native.addEventListener("input", () => set(native.value, false));
+    const submit = () => {
+      const c = parseColour(text.value);
+      if (!c) { error.textContent = "Type a colour code such as #b4443a."; text.focus(); return; }
+      done(c);
+    };
+    const swatches = el("div", { class: "colour-swatches", role: "group", "aria-label": "Ready colours" },
+      ...COLOUR_PRESETS.map((c) => {
+        const b = el("button", { type: "button", class: "colour-swatch", title: c, "aria-label": c, onclick: () => set(c, false) });
+        b.style.backgroundColor = c;
+        return b;
+      }));
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); done(null); }
+      else if (e.key === "Enter" && e.target === text) { e.preventDefault(); submit(); }
+    };
+    const overlay = el("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) done(null); } },
+      el("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title },
+        el("h2", { class: "dialog-title", text: title }),
+        el("div", { class: "colour-row" }, preview, text, el("label", { class: "button colour-pick", title: "Pick a colour by eye" }, el("span", { text: "Pick" }), native)),
+        error, swatches,
+        el("div", { class: "dialog-actions" },
+          el("button", { class: "button", type: "button", text: "Cancel", onclick: () => done(null) }),
+          el("button", { class: "button button-primary", type: "button", text: confirmLabel, onclick: submit }))));
+    paint();
+    document.body.append(overlay);
+    document.addEventListener("keydown", onKey, true);
+    text.focus(); text.select();
+  }), null);
 }
 
 /* --------------------------------------------------------- status badge */

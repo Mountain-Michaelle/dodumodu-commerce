@@ -38,6 +38,23 @@
     var t = h("div", { class: "toast toast-" + (kind || "info"), text: text }); host.append(t);
     setTimeout(function () { t.remove(); }, 6000);
   }
+  // The app's own confirm window (never window.confirm). Asking again while it is open returns the same answer, so a repeated click cannot stack two.
+  var pendingConfirm = null;
+  function confirmBox(title, message, label) {
+    if (pendingConfirm) return pendingConfirm;
+    pendingConfirm = new Promise(function (resolve) {
+      var done = function (v) { dlg.remove(); document.removeEventListener("keydown", onKey, true); pendingConfirm = null; resolve(v); };
+      var onKey = function (e) { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+      var no = h("button", { class: "button", type: "button", text: "Cancel", onclick: function () { done(false); } });
+      var dlg = h("div", { class: "overlay", onclick: function (e) { if (e.target === dlg) done(false); } },
+        h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title },
+          h("h2", { class: "dialog-title", text: title }),
+          h("div", { class: "dialog-body" }, h("p", { text: message })),
+          h("div", { class: "dialog-actions" }, no, h("button", { class: "button button-primary", type: "button", text: label || "Confirm", onclick: function () { done(true); } }))));
+      document.body.append(dlg); document.addEventListener("keydown", onKey, true); no.focus();
+    });
+    return pendingConfirm;
+  }
   function when(iso) { var d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" }); }
   function badge(text, kind) { return h("span", { class: "badge" + (kind ? " badge-" + kind : ""), text: text }); }
   function sel(items, value) {
@@ -131,9 +148,11 @@
           var actions = h("div", { class: "toolbar" });
           if (x.status === "held") {
             actions.append(h("button", { class: "button button-small button-primary", type: "button", text: "Release as order", onclick: function () {
-              if (!window.confirm("Create a real order for " + x.customerName + " (" + x.phone + ")?")) return;
-              api("POST", "/abuse/held/" + x.id + "/release", {}).then(function (res) { toast("Released: order " + res.reference + " created.", "success"); refreshCounts(false); load(); })
-                .catch(function (e) { toast(e.message, "error"); load(); });
+              confirmBox("Release as order", "Create a real order for " + x.customerName + " (" + x.phone + ")?", "Create order").then(function (yes) {
+                if (!yes) return;
+                api("POST", "/abuse/held/" + x.id + "/release", {}).then(function (res) { toast("Released: order " + res.reference + " created.", "success"); refreshCounts(false); load(); })
+                  .catch(function (e) { toast(e.message, "error"); load(); });
+              });
             } }));
             actions.append(h("button", { class: "button button-small", type: "button", text: "Confirm spam", onclick: function () {
               api("POST", "/abuse/held/" + x.id + "/dismiss", {}).then(function () { refreshCounts(false); load(); }).catch(function (e) { toast(e.message, "error"); load(); });
