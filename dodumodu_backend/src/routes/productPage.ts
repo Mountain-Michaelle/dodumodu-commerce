@@ -2,6 +2,7 @@ import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import type { LivePage } from "../services/livePage";
 import { injectTurnstile, stripTurnstile } from "../services/turnstileInjection";
+import { lazyName } from "../../build/rich-copy.mjs";
 import { resolveOrderApi, injectOrderApi, orderApiEtagTag } from "../config/orderApi";
 
 export type PrerenderedProduct = { html: string; etag: string; publishId: number; publishRef: string };
@@ -39,5 +40,19 @@ export function productPageHandler(getPage: (env: Env, slug: string) => Promise<
       ETag: etag,
       "Cache-Control": "public, max-age=60, stale-while-revalidate=3600",
     });
+  };
+}
+
+/**
+ * The styling of formatted copy below the first screen (/rc/<slug>/<name>.css). The page names it with <link data-rc>; the name is a
+ * fingerprint of the text, so it can be cached for good, and a stale or made-up name is simply a 404 (the copy then shows unstyled).
+ */
+export function richCopyHandler(getPage: (env: Env, slug: string) => Promise<LivePage | null>) {
+  return async (c: Context<{ Bindings: Env }>) => {
+    let css = "";
+    try { css = (await getPage(c.env, c.req.param("slug") ?? ""))?.lazyCss ?? ""; } catch { css = ""; }
+    const file = c.req.param("file") ?? "";
+    if (!css || file !== `${lazyName(css)}.css`) return c.text("Not found", 404, { "Cache-Control": "no-store" });
+    return c.body(css, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable" });
   };
 }

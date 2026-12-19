@@ -295,7 +295,7 @@ function ctaSection(key, page, storefront, orderEnabled, hyphenate, rich) {
   const heading = config.showHeading ? `<h2 id="${ids.title}">${escapeHtml(title)}</h2>` : ''
   const copyClass = `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`
   const description = config.showDescription && rich && hasMarkup(config.description)
-    ? `<div class="${copyClass} rich-copy">${rich.apply(String(config.description), true)}</div>` // formatted copy (already sanitised)
+    ? `<div class="${copyClass} rich-copy">${rich.apply(String(config.description), true, true)}</div>` // formatted copy (already sanitised)
     : config.showDescription
     ? textParagraphs(config.description, `cta-line cta-copy cta-copy--${config.alignment}${config.background === 'subtle' ? ' cta-copy--panel' : ''}${config.fontSize === '16' || config.fontSize === '20' ? ` cta-copy--fs${config.fontSize}` : ''}`, config.alignment === 'justify' ? hyphenate : undefined)
     : ''
@@ -351,7 +351,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
 
   const p = snapshot.product
   const page = snapshot.page ?? {}
-  const rich = createRich() // formatted copy turns its style attributes into one hashed <style> block (only when the page has any)
+  const rich = createRich({ slug: p.slug }) // formatted copy turns its style attributes into one hashed <style> block (only when the page has any)
   const storefront = normalizeStorefront(page.storefront)
   const orderEnabled = storefront.sections.order.enabled
   const galleryEnabled = storefront.sections.gallery.enabled
@@ -509,5 +509,6 @@ export function renderProductWith(template, snapshot, opts = {}) {
     return match
   })
   if (unknown.length) throw new Error(`unreplaced template slots: ${unknown.join(', ')}`)
+  if (opts.out) opts.out.lazyCss = rich.lazyCss() // for whoever serves the page: the file its <link data-rc> points to
   return rich.inject(arrangeSections(html, page, escapeHtml, { productName: p.name }))
 }
