@@ -243,6 +243,43 @@ export function blogView({ shell, identity }) {
     // The browser writes style="..." attributes for commands like align; the admin's Content-Security-Policy ignores those, so each one is
     // re-applied through the style object (which it allows) and the same CSS stays visible.
     const reapplyStyles = () => { for (const n of editor.querySelectorAll("[style]")) { const c = n.getAttribute("style"); if (c && !n.style.length) { n.removeAttribute("style"); n.style.cssText = c; } } };
+    // Alignment is set on the paragraphs themselves (style.textAlign), not with the browser's justify commands. Under the admin's security
+    // rules the browser ignores the style text it writes, so it believes a justified paragraph is already left-aligned and does nothing:
+    // the editor looked fixed but the saved text stayed justified. Stray text-align on inline pieces inside is removed too.
+    const LEAF_BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,blockquote,div";
+    const blocksInSelection = () => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return [];
+      const range = sel.getRangeAt(0);
+      const hit = [];
+      for (const b of editor.querySelectorAll(LEAF_BLOCKS)) {
+        if (b.querySelector(LEAF_BLOCKS) || b.closest("figure,.video,.rte-media")) continue; // containers and picture/video frames are not text blocks
+        if (range.intersectsNode(b)) hit.push(b);
+      }
+      if (!hit.length) { // text directly inside the editor (or inside a container with no block of its own)
+        const node = range.startContainer.nodeType === 3 ? range.startContainer.parentNode : range.startContainer;
+        const own = node.closest && node.closest(LEAF_BLOCKS);
+        if (own && editor.contains(own)) hit.push(own);
+      }
+      return hit;
+    };
+    const alignText = (value) => {
+      restoreCaret();
+      keep(() => guarded(() => {
+        for (const b of blocksInSelection()) {
+          b.style.textAlign = value;
+          for (const inner of b.querySelectorAll("[style*='text-align']")) { inner.style.removeProperty("text-align"); if (!inner.getAttribute("style")) inner.removeAttribute("style"); }
+        }
+      }));
+      scheduleCheck(); refreshTools();
+    };
+    const alignOfSelection = () => {
+      const [first] = blocksInSelection();
+      if (!first) return "";
+      const v = first.style.textAlign || getComputedStyle(first).textAlign;
+      return v === "start" ? "left" : v === "end" ? "right" : v;
+    };
+    const ALIGN_COMMANDS = { justifyLeft: "left", justifyCenter: "center", justifyRight: "right", justifyFull: "justify" };
     const run = (cmd, arg) => { restoreCaret(); keep(() => guarded(() => document.execCommand(cmd, false, arg))); reapplyStyles(); scheduleCheck(); refreshTools(); };
     /** Wraps the selection in <span style="…">. The browser's own fontSize command marks the exact range (even across paragraphs);
      *  its <font> markers are then swapped for the span. Only styles the server's allow-list keeps are used. */
@@ -328,7 +365,9 @@ export function blogView({ shell, identity }) {
     const useCss = () => document.execCommand("styleWithCSS", false, true);
     const toolStates = []; // [button, command]: pressed while the cursor is in text that has it
     const refreshTools = () => {
-      for (const [b, cmd] of toolStates) { let on = false; try { on = document.queryCommandState(cmd); } catch (e) { /* not supported */ } b.setAttribute("aria-pressed", String(on)); }
+      for (const [b, cmd] of toolStates) { let on = false;
+        if (ALIGN_COMMANDS[cmd]) on = alignOfSelection() === ALIGN_COMMANDS[cmd];
+        else try { on = document.queryCommandState(cmd); } catch (e) { /* not supported */ } b.setAttribute("aria-pressed", String(on)); }
       if (document.activeElement !== sizeInput) sizeInput.value = String(currentSize());
     };
     const glyph = (content, title, fn, state) => {
@@ -394,8 +433,8 @@ export function blogView({ shell, identity }) {
         colourTool("Text color", el("span", { class: "rte-a", text: "A" }), (v) => document.execCommand("foreColor", false, v), "#b4443a"),
         colourTool("Highlight color", el("span", { class: "rte-hl", text: "H" }), (v) => document.execCommand("hiliteColor", false, v), "#fff3c4")),
       group("Alignment",
-        ib("align-left", "Align left", () => run("justifyLeft"), "justifyLeft"), ib("align-center", "Center", () => run("justifyCenter"), "justifyCenter"),
-        ib("align-right", "Align right", () => run("justifyRight"), "justifyRight"), ib("align-justify", "Justify", () => run("justifyFull"), "justifyFull")),
+        ib("align-left", "Align left", () => alignText("left"), "justifyLeft"), ib("align-center", "Center", () => alignText("center"), "justifyCenter"),
+        ib("align-right", "Align right", () => alignText("right"), "justifyRight"), ib("align-justify", "Justify", () => alignText("justify"), "justifyFull")),
       group("Lists and blocks",
         ib("list-ul", "Bulleted list", () => run("insertUnorderedList"), "insertUnorderedList"), ib("list-ol", "Numbered list", () => run("insertOrderedList"), "insertOrderedList"),
         ib("quote", "Quote", () => run("formatBlock", "blockquote")), ib("rule", "Horizontal line", () => run("insertHorizontalRule"))),
