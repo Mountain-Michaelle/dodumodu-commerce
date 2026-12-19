@@ -80,8 +80,8 @@ export function attachCodeView(source) {
     button("", "Format", "Tidy the HTML (Shift+Alt+F)", () => { if (api) { api.format(); api.focus(); } }),
     button("", "Find", "Find and replace (Ctrl+F)", () => { if (api) api.find(); }),
     snippets,
-    button("compress", "Collapse all", "Collapse all blocks", () => api && api.foldAll()),
-    button("expand", "Expand all", "Expand all blocks", () => api && api.unfoldAll()),
+    button("compress", "Collapse all", "Collapse all blocks", () => { if (!api) return; const n = api.foldAll(); say(n ? n + (n === 1 ? " block collapsed" : " blocks collapsed") + ". Use Expand all to show everything." : "Nothing to collapse: there are no multi-line blocks."); }),
+    button("expand", "Expand all", "Expand all blocks", () => { if (!api) return; api.unfoldAll(); say("Everything is expanded."); }),
     button("undo", "Undo", "Undo", () => { if (api) { api.undo(); api.focus(); } }),
     button("redo", "Redo", "Redo", () => { if (api) { api.redo(); api.focus(); } }));
   const status = el("p", { class: "rte-cm-status", role: "status", text: "Loading the code editor…" });
@@ -90,6 +90,8 @@ export function attachCodeView(source) {
   source.after(wrap);
 
   const showEditor = () => { source.hidden = true; wrap.hidden = false; status.hidden = true; };
+  let sayTimer = 0;
+  const say = (msg) => { status.textContent = msg; status.hidden = false; clearTimeout(sayTimer); sayTimer = setTimeout(() => { status.hidden = true; }, 4000); };
 
   async function ready() {
     if (api) return;

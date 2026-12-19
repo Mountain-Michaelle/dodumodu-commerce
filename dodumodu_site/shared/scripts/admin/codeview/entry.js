@@ -3,7 +3,7 @@
 import { EditorState, Annotation } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from "@codemirror/search";
-import { foldGutter, foldKeymap, foldAll, unfoldAll, codeFolding, syntaxHighlighting, HighlightStyle, indentUnit, LRLanguage, LanguageSupport, foldNodeProp } from "@codemirror/language";
+import { foldGutter, foldKeymap, foldAll, unfoldAll, codeFolding, syntaxHighlighting, HighlightStyle, indentUnit, LRLanguage, LanguageSupport, foldNodeProp, foldService, foldedRanges, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { history, historyKeymap, defaultKeymap, undo, redo } from "@codemirror/commands";
 import { parser as htmlParser } from "@lezer/html";
 import { tags as t } from "@lezer/highlight";
@@ -74,6 +74,29 @@ const htmlLanguage = LRLanguage.define({
 
 const fromOutside = Annotation.define();
 
+// Safety net for folding: a line that starts a more-indented block folds even when the HTML parser found no matching element there
+// (unbalanced or unusual markup). Lines where the parser does know the element are left to it, so tidy HTML folds exactly as before.
+const indentFold = foldService.of((state, from, to) => {
+  const doc = state.doc;
+  const line = doc.lineAt(from);
+  const lead = (txt) => txt.length - txt.trimStart().length;
+  const text = line.text;
+  if (!text.trim()) return null;
+  const tree = syntaxTree(state);
+  for (let n = tree.resolveInner(line.from + lead(text), 1); n; n = n.parent) {
+    if (n.name === "Element" && n.from >= line.from && n.from <= line.to && n.to > line.to) return null;
+  }
+  const base = lead(text);
+  let last = null;
+  for (let i = line.number + 1; i <= doc.lines; i++) {
+    const l = doc.line(i);
+    if (!l.text.trim()) continue;
+    if (lead(l.text) <= base) break;
+    last = l;
+  }
+  return last ? { from: line.to, to: last.to } : null;
+});
+
 // Typing ">" after an opening tag adds the closing tag and leaves the cursor between them (void tags like <br> and <img> are left alone).
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
 const autoCloseTags = EditorView.inputHandler.of((view, from, to, text) => {
@@ -132,7 +155,7 @@ function create(opts) {
           },
         }),
         history(),
-        highlightActiveLine(),
+        indentFold, highlightActiveLine(),
         highlightActiveLineGutter(),
         highlightSelectionMatches(),
         search({ top: false }),
@@ -194,8 +217,10 @@ function create(opts) {
       view.focus();
     },
     find() { openSearchPanel(view); },
-    foldAll: () => foldAll(view),
-    unfoldAll: () => unfoldAll(view),
+    // Both return how many blocks are folded afterwards, so the toolbar can say what happened. The whole text is parsed first: the
+    // parser otherwise works only on what is near the screen, and the blocks further down would be skipped.
+    foldAll() { ensureSyntaxTree(view.state, view.state.doc.length, 4000); foldAll(view); return foldedRanges(view.state).size; },
+    unfoldAll() { unfoldAll(view); return foldedRanges(view.state).size; },
     undo: () => undo(view),
     redo: () => redo(view),
     focus: () => view.focus(),
