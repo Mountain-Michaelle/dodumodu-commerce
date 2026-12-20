@@ -1,8 +1,5 @@
-// Deterrent, not protection: stops the casual save (right-click or long-press "save image", dragging a photo out). Anyone can still
-// take a screenshot or read the network tab. One delegated listener per event, no per-image work, no timers.
-function stop(e) {
-  var t = e.target;
-  if (t && t.tagName === "IMG") e.preventDefault();
-}
-document.addEventListener("contextmenu", stop);
-document.addEventListener("dragstart", stop);
+// Photos cannot be dragged out of the page (Firefox ignores the CSS rule, so this covers it). Saving from the menu (right-click, long-press)
+// stays allowed on purpose: customers share product photos on WhatsApp.
+document.addEventListener("dragstart", function (e) {
+  if (e.target && e.target.tagName === "IMG") e.preventDefault();
+});
