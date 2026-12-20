@@ -179,6 +179,26 @@ export function mediaView({ shell, identity }) {
     }
   }
 
+  /** Asks the image domain for the newest image the way a direct open does, and says whether the Cloudflare rule is turning it into the watermarked copy. */
+  async function checkProtection(button) {
+    button.disabled = true;
+    try {
+      const { media } = await api.get(`/media${qs({ page: 1, pageSize: 1 })}`);
+      const key = media && media[0] && media[0].r2Key;
+      if (!key) { toast("Upload an image first", "error"); return; }
+      const copyKey = `${key.replace(/\.[^./]+$/, "")}.wm.webp`;
+      const [plain, copy] = await Promise.all(
+        [key, copyKey].map((k) => fetch(`${IMAGE_BASE}/${k}`, { cache: "no-store" }).then(async (r) => ({ ok: r.ok, size: r.ok ? (await r.blob()).size : 0 }))));
+      if (!copy.ok) toast("This image has no watermarked copy yet. Use “Protect existing images”.", "error", 9000);
+      else if (plain.ok && plain.size === copy.size) toast("Protection is on: a direct open of the image link returns the watermarked copy.", "success", 9000);
+      else toast("The watermarked copy exists, but the Cloudflare rule is not turning direct opens into it yet. See docs/image-protection.md.", "error", 12000);
+    } catch (err) {
+      toast("Could not check: the browser was not allowed to read the image address from here.", "error", 9000);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   return {
     start() {
       host = el("div", { class: "list" });
@@ -187,6 +207,7 @@ export function mediaView({ shell, identity }) {
           el("div", { class: "list-head" },
             el("h2", { class: "list-title", text: "Uploaded images" }),
             can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Protect existing images", onclick: (e) => protectAll(e.currentTarget) }) : null,
+            can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Check protection", onclick: (e) => checkProtection(e.currentTarget) }) : null,
             can("media:write") ? adminImageUploader({
               onUploaded: () => { toast("Image uploaded", "success"); load(); },
             }) : null),

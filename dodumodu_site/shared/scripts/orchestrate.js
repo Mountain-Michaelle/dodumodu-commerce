@@ -15,7 +15,6 @@ import { installErrorReporter, reportClientError } from "./errorReport.js";
 import { say } from "./notice.js";
 
 import "./stick.js";
-import "./imageGuard.js";
 import "./dockLoad.js";
 
 const IDEMPOTENCY_KEY_STORAGE = "skincare_order_idempotency_key";
