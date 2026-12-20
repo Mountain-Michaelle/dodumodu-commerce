@@ -102,6 +102,7 @@ export const api = {
   patch: (path, body) => request(path, { method: "PATCH", body }),
   del: (path, body) => request(path, { method: "DELETE", body }),
   upload: (path, formData) => request(path, { method: "POST", formData }),
+  putUpload: (path, formData) => request(path, { method: "PUT", formData }),
 };
 
 /**

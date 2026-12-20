@@ -1,5 +1,6 @@
 import { el, mount, copyToClipboard, formatBytes } from "./dom.js";
 import { api, ApiError, qs } from "./api.js";
+import { watermarkBlob } from "./watermark.js";
 
 // The reusable admin pieces. They are primitives rather than a framework: each one
 // is a function that returns DOM, none of them knows what an order is, and none
@@ -1287,6 +1288,9 @@ export function adminImageUploader({ productId, onUploaded, accept = "image/jpeg
       const sha256 = await sha256Of(blob);
       if (sha256) form.append("sha256", sha256);
       form.append("file", new File([blob], `${base}.${extension}`, { type }));
+      // The copy shown only when the image link is opened directly. A failure here never stops the upload.
+      const twin = await watermarkBlob(blob).catch(() => null);
+      if (twin) form.append("watermark", new File([twin], `${base}.wm.webp`, { type: "image/webp" }));
       if (productId) form.append("productId", String(productId));
       form.append("width", String(width ?? ""));
       form.append("height", String(height ?? ""));
