@@ -5,7 +5,7 @@ Nothing here is real security (a screenshot always works). Two layers:
 1. **On the page** (no setup, no script, no extra download): each photo has a clear layer over it (a CSS `::after` on its frame, in `carousel.css` and `chrome.css`).
    A right-click, long-press or drag lands on the frame, not the picture, so the browser offers no "Save image", "Copy image" or "Open image in new tab" for it.
    The normal menu (including **Inspect**) still works, and nothing is disabled or blocked. Photos also cannot be dragged out (`-webkit-user-drag`).
-   Covered: product gallery, home hero, product cards, blog cover, blog cards, blog pictures without a caption. Not covered: blog pictures with a caption,
+   Covered: product gallery, home hero, product cards, blog cover, blog cards, blog pictures (a caption stays above the layer, so its links still work). Not covered:
    video thumbnails (they are links) and testimonial photos (the layer would block selecting the text beside them).
 2. **When the image link is opened directly** (this page): the visitor sees a copy with a translucent **"dodumo stores"** watermark tiled over most of the picture
    (rows alternate forward and upside-down). The storefront never loads that copy, so a normal page view is exactly as before.

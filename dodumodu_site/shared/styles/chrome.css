@@ -31,7 +31,8 @@ img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; }
    still works, and a link opened from there meets the watermark rule). Costs no request and no script. Frames with their own links or captions are left out. */
 .card-media::after, .hero-media::after, .pcard-media::after, .cover-box::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
 .prose figure { position: relative; }
-.prose figure:not(.video):not(:has(figcaption))::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
+.prose figure figcaption { position: relative; z-index: 2; } /* the caption (and any link in it) stays above the layer */
+.prose figure:not(.video)::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
 
 a { color: inherit; }
 ul { margin: 0; padding: 0; list-style: none; }
