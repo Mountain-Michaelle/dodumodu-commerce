@@ -19,7 +19,11 @@ picture { display: contents; }
   border-radius: var(--radius-md);
   overflow: hidden;
   aspect-ratio: 1 / 1;
+  position: relative;
 }
+/* Image shield: a clear layer over each photo, so right-click, long-press and drag land on the slide (no "Save image" / "Copy image" for the picture;
+   Inspect still works). Costs no request and no script. See docs/image-protection.md. */
+.carousel-slide::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
 
 .carousel-slide img {
   width: 100%;
