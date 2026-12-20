@@ -44,7 +44,10 @@ Zone dashboard -> Rules -> Transform Rules -> **Rewrite URL** -> Create rule -> 
           and http.referer contains "YOURSITE.com")
  and not (http.user_agent contains "WhatsApp" or http.user_agent contains "facebookexternalhit" or http.user_agent contains "Facebot"
           or http.user_agent contains "Twitterbot" or http.user_agent contains "LinkedInBot" or http.user_agent contains "TelegramBot"
-          or http.user_agent contains "Slackbot" or http.user_agent contains "Googlebot" or http.user_agent contains "bingbot"))
+          or http.user_agent contains "Slackbot" or http.user_agent contains "Googlebot" or http.user_agent contains "Google-InspectionTool"
+          or http.user_agent contains "GoogleOther" or http.user_agent contains "Storebot-Google" or http.user_agent contains "AdsBot-Google"
+          or http.user_agent contains "bingbot" or http.user_agent contains "DuckDuckBot" or http.user_agent contains "YandexBot"
+          or http.user_agent contains "Applebot" or http.user_agent contains "Pinterest"))
 ```
 
 Replace `YOURSITE.com` with your domain, and `/media/uploads/` with your image path if you changed `IMAGE_KEY_PREFIX` or serve images from the domain root
@@ -66,6 +69,8 @@ wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${
 | Another website hot-linking it (`Sec-Fetch-Site: cross-site`) | watermarked copy |
 | curl, scrapers, download managers (no image `Accept`, no Referer) | watermarked copy |
 | WhatsApp / Facebook / Google / Telegram link previews and crawlers | clean image (so previews stay clean) |
+
+**SEO check after adding it:** Search Console -> URL Inspection -> a product page -> Test live URL -> View tested page; the screenshot and images should load normally.
 
 **Check it:** Media page -> **Check protection** says whether the rule is turning a direct fetch into the watermarked copy.
 
