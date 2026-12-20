@@ -71,3 +71,10 @@
   color: var(--color-text-muted);
   margin: 0;
 }
+
+/* Image shield, review photos and WhatsApp screenshots only (the gallery, hero, cards and blog stay normal): these pictures take no touch, click or drag of
+   their own, so a right-click or long-press lands on the card/grid and the browser offers no "Save image" / "Copy image" for them. Inspect still works,
+   and a link opened from there meets the Cloudflare watermark rule. See docs/image-protection.md. */
+.testimonial-image, .testimonial-screenshot { pointer-events: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+.screenshot-grid { position: relative; }
+.screenshot-grid::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
