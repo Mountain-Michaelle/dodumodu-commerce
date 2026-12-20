@@ -2,14 +2,16 @@
 
 Nothing here is real security (a screenshot always works). Two layers:
 
-1. **On the page** (no setup, no script): photos cannot be dragged out in Chrome, Edge, Safari and Android browsers (`-webkit-user-drag` in `chrome.css`).
-   Right-click, long-press and "Save image" work normally, on purpose: customers share product photos on WhatsApp. The storefront loads no script for this.
+1. **On the page** (no setup, no script, no extra download): each photo has a clear layer over it (a CSS `::after` on its frame, in `carousel.css` and `chrome.css`).
+   A right-click, long-press or drag lands on the frame, not the picture, so the browser offers no "Save image", "Copy image" or "Open image in new tab" for it.
+   The normal menu (including **Inspect**) still works, and nothing is disabled or blocked. Photos also cannot be dragged out (`-webkit-user-drag`).
+   Covered: product gallery, home hero, product cards, blog cover, blog cards, blog pictures without a caption. Not covered: blog pictures with a caption,
+   video thumbnails (they are links) and testimonial photos (the layer would block selecting the text beside them).
 2. **When the image link is opened directly** (this page): the visitor sees a copy with a translucent **"dodumo stores"** watermark tiled over most of the picture
    (rows alternate forward and upside-down). The storefront never loads that copy, so a normal page view is exactly as before.
 
-**Important limit:** a browser's "Save image as" on a page that has already loaded the picture normally saves the file it already has, which is the clean one.
-The watermarked copy reaches: direct opens, "open image in new tab", other sites hot-linking, scrapers, and (where the phone's downloader sends no browser headers) some
-phone downloads. It cannot reach a desktop "Save as" of an image already on screen without also putting a visible mark on the page, which was ruled out.
+**Limit:** someone who opens Inspect, finds the picture's address and opens it hits layer 2 and gets the watermarked copy. Someone who reads the Network tab sees the
+clean file the page downloaded, and a screenshot is always possible; no website can prevent those.
 
 ## How the watermarked copy is made and stored
 
