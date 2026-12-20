@@ -26,7 +26,7 @@ body {
   font: 16px/1.55 var(--font-body);
   -webkit-font-smoothing: antialiased;
 }
-img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; }
 a { color: inherit; }
 ul { margin: 0; padding: 0; list-style: none; }
 h1, h2, h3, p, figure, blockquote { margin: 0; }
