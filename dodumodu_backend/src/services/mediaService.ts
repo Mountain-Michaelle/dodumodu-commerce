@@ -61,7 +61,45 @@ async function headerOf(file: File): Promise<Uint8Array> {
   return new Uint8Array(await slice.arrayBuffer());
 }
 
+/**
+ * Where an image's watermarked twin lives: the same key with `.wm.webp` instead of its extension. A Cloudflare rule (docs/image-protection.md)
+ * sends a direct open of the image link to this file; the storefront never asks for it, so it costs nothing on a page view.
+ */
+export function watermarkKeyFor(key: string): string {
+  return `${key.replace(/\.[^./]+$/, "")}.wm.webp`;
+}
+
+/** A twin is only ever a small WebP drawn by the admin's browser. */
+const WATERMARK_MAX_BYTES = 600 * 1024;
+
 export const mediaService = {
+  /**
+   * Stores the watermarked twin next to an image. Checked from its bytes like every upload (WebP only, small); never throws for a
+   * bad twin: the image itself is already saved, and a missing twin only means that image is not protected yet.
+   */
+  async storeWatermark(env: Env, key: string, twin: File | null | undefined): Promise<boolean> {
+    if (!twin || typeof twin === "string" || typeof twin.arrayBuffer !== "function") return false;
+    try {
+      if (twin.size <= 0 || twin.size > WATERMARK_MAX_BYTES) return false;
+      const header = await headerOf(twin);
+      if (sniffImageFormat(header) !== "image/webp") return false;
+      await r2Client.putObject(env, watermarkKeyFor(key), await twin.arrayBuffer(), "image/webp");
+      return true;
+    } catch (err) {
+      console.error(JSON.stringify({ event: "media_watermark_failed", key, message: err instanceof Error ? err.message : String(err) }));
+      return false;
+    }
+  },
+
+  /** Backfill for an image uploaded before twins existed. */
+  async attachWatermark(db: Db, env: Env, id: number, twin: File | null | undefined) {
+    const row = await mediaRepo.findById(db, id);
+    if (!row) throw new NotFoundError("Media", id);
+    const stored = await mediaService.storeWatermark(env, row.r2Key, twin);
+    if (!stored) throw new ValidationError("That watermark copy is not a small WebP image", { watermark: ["Unusable watermark image"] });
+    return { stored: true };
+  },
+
   /**
    * Validates an upload from its BYTES and returns the key it will be stored under.
    *
@@ -159,6 +197,8 @@ export const mediaService = {
     options: {
       productId: number | null;
       uploadedBy: string;
+      /** The watermarked copy the admin's browser drew; optional. */
+      watermark?: File | null;
       /** Optional caller hint. The header is authoritative and wins over this. */
       width?: number | null;
       height?: number | null;
@@ -167,6 +207,7 @@ export const mediaService = {
   ): Promise<{ row: MediaRow; created: boolean }> {
     const { key, format, dimensions } = await mediaService.prepareUpload(file, config);
     await r2Client.putObject(env, key, await file.arrayBuffer(), format);
+    await mediaService.storeWatermark(env, key, options.watermark);
     return mediaRepo.register(db, {
       r2Key: key,
       // The SNIFFED type, not the declared one. Everything downstream - the object
@@ -214,6 +255,7 @@ export const mediaService = {
     // ever find again - invisible in the library, still costing storage.
     await mediaRepo.deleteById(db, id);
     await r2Client.deleteObject(env, row.r2Key);
+    await r2Client.deleteObject(env, watermarkKeyFor(row.r2Key)).catch(() => undefined);
     console.log(JSON.stringify({ event: "media_deleted", id, r2Key: row.r2Key, by: actor }));
     return { deleted: true };
   },

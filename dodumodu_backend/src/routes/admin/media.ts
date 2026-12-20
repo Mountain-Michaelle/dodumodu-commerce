@@ -95,12 +95,25 @@ export function mediaRoutes() {
       ? Number(productIdRaw)
       : null;
 
+    const watermark = form.get("watermark");
     const { row, created } = await mediaService.registerUpload(c.env, db, file, {
       productId: Number.isInteger(productId) ? productId : null,
       uploadedBy: actorOf(c),
+      watermark: watermark && typeof watermark !== "string" ? (watermark as File) : null,
     });
     console.log(JSON.stringify({ event: "media_uploaded", r2Key: row.r2Key, by: actorOf(c) }));
     return c.json({ media: row, created }, created ? 201 : 200);
+  });
+
+  // The watermarked copy of an image uploaded earlier (the console draws it in the browser and sends it here).
+  route.put("/:id/watermark", async (c) => {
+    requirePermissionOf(c, PERMISSIONS.mediaWrite);
+    const form = await c.req.formData().catch(() => null);
+    const twin = form?.get("watermark");
+    return c.json(await mediaService.attachWatermark(
+      createDb(c.env.DATABASE_URL), c.env, Number(c.req.param("id")),
+      twin && typeof twin !== "string" ? (twin as File) : null,
+    ));
   });
 
   route.delete("/:id", async (c) => {

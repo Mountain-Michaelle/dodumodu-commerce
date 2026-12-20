@@ -227,7 +227,8 @@ if (eagerTurnstile) {
 // 300 KB is a generous bound that still fails the build if somebody reaches for a
 // framework. The RAW total is the number checked - the strictest reading, since a
 // framework that fits gzipped is still a heavy download on a LAN.
-const ADMIN_BUDGET = 300 * 1024;
+// 304 KB (was 300): the watermark drawing for uploads and the "Protect existing images" backfill (~2 KB raw, admin only; no customer file changed).
+const ADMIN_BUDGET = 304 * 1024;
 
 const adminCss = files.find((f) => /^admin\..*\.min\.css$/.test(f));
 const adminJs = files.find((f) => /^admin\..*\.min\.js$/.test(f));

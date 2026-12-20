@@ -1,5 +1,6 @@
 import { el, mount, formatBytes, formatDateTime } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
+import { watermarkBlob } from "../watermark.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, statusBadge,
   actionButtons, toast, toastError, confirmDialog, errorState, adminImageUploader,
@@ -136,6 +137,48 @@ export function mediaView({ shell, identity }) {
     }
   }
 
+  /**
+   * Gives every image uploaded before watermarks existed its watermarked copy. The copy is drawn here, in the browser, and is only ever
+   * served when someone opens the image link directly (docs/image-protection.md). Safe to run again: it just replaces the copies.
+   */
+  async function protectAll(button) {
+    const ok = await confirmDialog({
+      title: "Add watermarked copies to existing images?",
+      confirmLabel: "Start",
+      body: el("p", { text: "Each image is downloaded, a watermarked copy is made in this browser and uploaded next to it. Nothing on the storefront changes. Keep this tab open until it finishes." }),
+    });
+    if (!ok) return;
+    button.disabled = true;
+    let done = 0;
+    let failed = 0;
+    try {
+      for (let page = 1; ; page++) {
+        const data = await api.get(`/media${qs({ page, pageSize: 100 })}`);
+        for (const row of data.media) {
+          try {
+            const res = await fetch(`${IMAGE_BASE}/${row.r2Key}`, { cache: "no-store" });
+            const twin = res.ok ? await watermarkBlob(await res.blob()) : null;
+            if (!twin) throw new Error("no copy");
+            const form = new FormData();
+            form.append("watermark", new File([twin], "wm.webp", { type: "image/webp" }));
+            await api.putUpload(`/media/${row.id}/watermark`, form);
+            done++;
+          } catch {
+            failed++;
+          }
+          button.textContent = `Protecting… ${done + failed}`;
+        }
+        if (page >= (data.page?.totalPages || 1)) break;
+      }
+      toast(`Watermarked copies: ${done} made${failed ? `, ${failed} could not be made` : ""}`, failed ? "error" : "success", 8000);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Protect existing images";
+    }
+  }
+
   return {
     start() {
       host = el("div", { class: "list" });
@@ -143,6 +186,7 @@ export function mediaView({ shell, identity }) {
         el("div", { class: "list-panel" },
           el("div", { class: "list-head" },
             el("h2", { class: "list-title", text: "Uploaded images" }),
+            can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Protect existing images", onclick: (e) => protectAll(e.currentTarget) }) : null,
             can("media:write") ? adminImageUploader({
               onUploaded: () => { toast("Image uploaded", "success"); load(); },
             }) : null),

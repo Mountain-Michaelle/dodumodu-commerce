@@ -153,3 +153,27 @@ test("a hostile filename cannot escape the key prefix", async () => {
   assert.match(result.key, /^uploads\/[^/]+$/);
   assert.ok(!safeStorageName("../../evil").includes("/"));
 });
+/* The watermarked twin: stored beside the image, only when it really is a small WebP, never able to fail an upload. */
+import { watermarkKeyFor } from "./mediaService";
+
+function bucket() {
+  const puts: Record<string, string> = {};
+  return { puts, env: { MEDIA_BUCKET: { put: async (k: string, _b: unknown, o: { httpMetadata: { contentType: string } }) => { puts[k] = o.httpMetadata.contentType; } } } as never };
+}
+
+test("the twin's key is the image's key with .wm.webp, whatever its extension", () => {
+  assert.equal(watermarkKeyFor("uploads/1-abc-photo.jpg"), "uploads/1-abc-photo.wm.webp");
+  assert.equal(watermarkKeyFor("uploads/1-abc-photo.webp"), "uploads/1-abc-photo.wm.webp");
+  assert.equal(watermarkKeyFor("uploads/noext"), "uploads/noext.wm.webp");
+});
+
+test("a WebP twin is stored under the twin key; anything else, or nothing, is ignored without throwing", async () => {
+  const b = bucket();
+  assert.equal(await mediaService.storeWatermark(b.env, "uploads/a.jpg", fileOf(webpLossyBytes(120, 80), "wm.webp", "image/webp")), true);
+  assert.deepEqual(b.puts, { "uploads/a.wm.webp": "image/webp" });
+  const c = bucket();
+  assert.equal(await mediaService.storeWatermark(c.env, "uploads/a.jpg", fileOf(pngBytes(120, 80), "wm.png", "image/png")), false, "not a WebP");
+  assert.equal(await mediaService.storeWatermark(c.env, "uploads/a.jpg", null), false);
+  assert.equal(await mediaService.storeWatermark(c.env, "uploads/a.jpg", fileOf(new Uint8Array(0), "e.webp", "image/webp")), false, "empty");
+  assert.deepEqual(c.puts, {});
+});
