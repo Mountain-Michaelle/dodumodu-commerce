@@ -13,7 +13,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-img { max-width: 100%; display: block; }
+img { max-width: 100%; display: block; pointer-events: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+/* Image shield: see chrome.css. */
 
 h1, h2, h3, p { margin: 0 0 var(--space-3) 0; }
 

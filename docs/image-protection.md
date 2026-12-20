@@ -2,11 +2,12 @@
 
 Nothing here is real security (a screenshot always works). Two layers:
 
-1. **On the page** (no setup, no script, no extra download): each photo has a clear layer over it (a CSS `::after` on its frame, in `carousel.css` and `chrome.css`).
-   A right-click, long-press or drag lands on the frame, not the picture, so the browser offers no "Save image", "Copy image" or "Open image in new tab" for it.
-   The normal menu (including **Inspect**) still works, and nothing is disabled or blocked. Photos also cannot be dragged out (`-webkit-user-drag`).
-   Covered: product gallery, home hero, product cards, blog cover, blog cards, blog pictures (a caption stays above the layer, so its links still work). Not covered:
-   video thumbnails (they are links) and testimonial photos (the layer would block selecting the text beside them).
+1. **On the page** (no setup, no script, no extra download): **every** `<img>` on the storefront and blog takes no touch, click or drag of its own
+   (`pointer-events: none`, no iOS callout, no selection, no drag, in `base.css` and `chrome.css`), so a right-click or long-press lands on the frame around the photo and the
+   browser offers no "Save image", "Copy image" or "Open image in new tab" for the picture. This covers every image whatever its size, frame or place (gallery, testimonials,
+   cards, blog pictures, pictures with no frame at all). The normal menu (including **Inspect**) still works and nothing is blocked. Links still work: a click on a photo inside a
+   link goes to the link. On top of that, product gallery slides, the hero, cards, the blog cover and blog pictures have a clear layer over them (`::after`) for browsers that look
+   through `pointer-events` when you long-press. Only the admin console is excluded (it needs to click its pictures).
 2. **When the image link is opened directly** (this page): the visitor sees a copy with a translucent **"dodumo stores"** watermark tiled over most of the picture
    (rows alternate forward and upside-down). The storefront never loads that copy, so a normal page view is exactly as before.
 

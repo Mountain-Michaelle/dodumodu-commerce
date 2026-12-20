@@ -26,8 +26,9 @@ body {
   font: 16px/1.55 var(--font-body);
   -webkit-font-smoothing: antialiased;
 }
-img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; }
-/* Image shield: a clear layer over each photo, so right-click, long-press and drag land on the frame, not the picture (no "Save image" for it; Inspect
+img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; pointer-events: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* Image shield (two parts): every <img> takes no touch, click or drag of its own (the rule on `img` above), so there is no "Save image" / "Copy image" for the picture whatever its frame or size;
+   and a clear layer over each photo, so right-click, long-press and drag land on the frame, not the picture (no "Save image" for it; Inspect
    still works, and a link opened from there meets the watermark rule). Costs no request and no script. Frames with their own links or captions are left out. */
 .card-media::after, .hero-media::after, .pcard-media::after, .cover-box::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
 .prose figure { position: relative; }
