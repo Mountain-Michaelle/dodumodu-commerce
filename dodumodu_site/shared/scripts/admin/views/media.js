@@ -49,6 +49,13 @@ function lockIcon() {
 }
 
 /**
+ * The live link for an image: its public address, opened in a new tab, so an operator sees exactly what a visitor who opens the link sees
+ * (the watermarked copy for a protected image, the clean one for an open image). The `?view=1` keeps the browser's own cached copy of the
+ * normal address (loaded earlier as a page picture, and cached for a year) from being shown instead; the image server ignores it.
+ */
+const liveUrl = (imageBase, key) => `${imageBase}/${key}?view=1`;
+
+/**
  * Loads an image the way the storefront does (an <img>, so the Cloudflare rule treats it as an on-site view and returns the CLEAN file,
  * not the watermarked copy) and hands back a canvas-made blob. fetch() would be answered with the watermarked copy and the new copy
  * would be a watermark drawn over a watermark. The `?pc=1` keeps the browser's own cached copy of the normal address out of it.
@@ -216,12 +223,18 @@ export function mediaView({ shell, identity }) {
               onchange: (e) => { if (e.currentTarget.checked) selected.set(row.id, row); else selected.delete(row.id); renderBar(); markRows(); },
             }),
           } : null,
-          { label: "Preview", className: "col-thumb", render: ({ row }) => el("span", { class: "thumb-wrap" },
+          { label: "Preview", className: "col-thumb", render: ({ row }) => el("a", {
+            class: "thumb-wrap thumb-link", href: liveUrl(IMAGE_BASE, row.r2Key), target: "_blank", rel: "noopener",
+            "aria-label": `Open ${row.r2Key} in a new tab`, title: "Open the live image in a new tab",
+          },
             el("img", { class: "thumb", src: `${IMAGE_BASE}/${row.r2Key}`, alt: "", loading: "lazy", width: 48, height: 48 }),
             row.isProtected ? el("span", { class: "lock-badge", title: "Protected" }, lockIcon()) : null) },
           // One cell for what the file is: its key (one line, full text on hover) and the facts an operator scans for underneath.
           { label: "Image", className: "col-image", render: ({ row }) => el("div", { class: "cell-image" },
-            el("code", { class: "reference cell-key", title: row.r2Key, text: row.r2Key }),
+            el("a", {
+              class: "cell-link", href: liveUrl(IMAGE_BASE, row.r2Key), target: "_blank", rel: "noopener",
+              title: `${row.r2Key} — open the live image in a new tab`,
+            }, el("code", { class: "reference cell-key", text: row.r2Key })),
             el("span", { class: "cell-meta", text: [row.contentType && row.contentType.replace("image/", "").toUpperCase(), row.width && row.height ? `${row.width}×${row.height}` : null, formatBytes(row.byteSize)].filter(Boolean).join(" · ") })) },
           { label: "Protection", render: ({ row }) => el("span", { class: row.isProtected ? "protect-chip is-protected" : "protect-chip", text: row.isProtected ? "Protected" : "Open" }) },
           // In use + WHO uses it, together. "In use" alone makes an operator open every product to find out; this names the attachment

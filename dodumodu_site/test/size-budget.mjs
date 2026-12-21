@@ -229,7 +229,8 @@ if (eagerTurnstile) {
 // framework that fits gzipped is still a heavy download on a LAN.
 // 304 KB (was 300): the watermark drawing for uploads and the "Protect existing images" backfill (~2 KB raw, admin only; no customer file changed).
 // 308 KB (was 304): choosing images to protect or leave open on the Media page (checkboxes, padlock badge, bulk actions; ~1.5 KB raw, admin only).
-const ADMIN_BUDGET = 308 * 1024;
+// 312 KB (was 308): support email / phone fields in the page editor and live links on the Media page (~1.5 KB raw, admin only).
+const ADMIN_BUDGET = 312 * 1024;
 
 const adminCss = files.find((f) => /^admin\..*\.min\.css$/.test(f));
 const adminJs = files.find((f) => /^admin\..*\.min\.js$/.test(f));
