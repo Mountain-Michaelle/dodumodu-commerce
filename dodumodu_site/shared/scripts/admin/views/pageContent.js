@@ -5,6 +5,7 @@ import {
   openModal, errorState,
 } from "../ui.js";
 import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
+import { splitFooterLinks, joinFooterLinks, contactProblem } from "../footerContacts.js";
 import {
   normalizeStorefront, SECTION_IDS, SECTION_LABELS,
   CTA_ALIGNMENTS, CTA_BACKGROUNDS, CTA_FONT_SIZES, DEFAULT_TRUST_BADGES,
@@ -76,7 +77,9 @@ export function openPageContentEditor(product, { onPublish } = {}) {
     const steps = listEditor(content.howToUse || [], stepFields, { addLabel: "Add step", max: 12 });
     const faqs = listEditor(content.faq || [], faqFields, { addLabel: "Add question", max: 20 });
     const badges = listEditor((content.trustBadges || []).length ? content.trustBadges : DEFAULT_TRUST_BADGES, badgeFields, { addLabel: "Add trust badge", max: 8 });
-    const footerLinks = listEditor(storefront.footer.links, footerLinkFields, { addLabel: "Add footer link", max: 10 });
+    // Support email and phone are plain fields; the list below holds the other footer links (see footerContacts.js).
+    const contacts = splitFooterLinks(storefront.footer.links);
+    const footerLinks = listEditor(contacts.others, footerLinkFields, { addLabel: "Add footer link", max: 8 });
 
     const titleField = (key, label) => adminField({ name: `title_${key}`, label, value: titles[key] || "" });
     const ctaFields = (key) => {
@@ -146,7 +149,16 @@ export function openPageContentEditor(product, { onPublish } = {}) {
       group("Footer", [grid([
         adminField({ name: "footer_copyright", label: "Copyright", value: storefront.footer.copyright }),
         adminField({ name: "footer_text", label: "Additional descriptive or legal text", type: "textarea", rows: 4, value: storefront.footer.text }),
-      ]), el("p", { class: "hint", text: "Allowed destinations: anchors (#faq), tel: and mailto:. This page is a lead funnel, so links cannot leave it (a \"/\" link stays on this page)." }), footerLinks.node]),
+      ]),
+      el("h4", { class: "detail-heading", text: "Customer support" }),
+      grid([
+        adminField({ name: "footer_supportEmail", label: "Support email", value: contacts.email, type: "email", autocomplete: "off",
+          placeholder: "support@dodumo.com", hint: "Shown in the footer as an email link. Leave blank to hide it." }),
+        adminField({ name: "footer_supportPhone", label: "Support phone", value: contacts.phone, autocomplete: "off",
+          placeholder: "+2348012345678", hint: "Shown in the footer as a call link. Leave blank to hide it." }),
+      ]),
+      el("h4", { class: "detail-heading", text: "Other footer links" }),
+      el("p", { class: "hint", text: "Allowed destinations: anchors (#faq). This page is a lead funnel, so links cannot leave it." }), footerLinks.node]),
       saveBar({
         saveLabel: "Save draft", onCancel: () => modal.close(),
         secondaryLabel: onPublish ? "Save & publish" : "", onSecondary: onPublish ? () => save(true) : null,
@@ -172,7 +184,11 @@ export function openPageContentEditor(product, { onPublish } = {}) {
           for (const key of labelKeys) storefront.order.labels[key] = values[`order_label_${key}`];
           storefront.footer.copyright = values.footer_copyright;
           storefront.footer.text = values.footer_text;
-          storefront.footer.links = footerLinks.getValue();
+          const problem = contactProblem({ email: values.footer_supportEmail, phone: values.footer_supportPhone });
+          if (problem) { toast(problem, "error", 7000); return; }
+          storefront.footer.links = joinFooterLinks({
+            ...contacts, others: footerLinks.getValue(), email: values.footer_supportEmail, phone: values.footer_supportPhone,
+          });
           const sectionTitles = Object.fromEntries(SECTION_TITLE_KEYS.map((key) => [key, values[`title_${key}`]]));
           try {
             await api.put(`/products/${product.id}/page`, {

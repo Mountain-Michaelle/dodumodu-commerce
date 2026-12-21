@@ -40,6 +40,11 @@ assert.equal(badges()[0].querySelector("svg").getAttribute("aria-hidden"), "true
 const chips = [...document.querySelectorAll(".protect-chip")].map((c) => c.textContent);
 assert.deepEqual(chips, ["Protected", "Open", "Open"], "words say the same thing the badge does");
 
+// Every image has a live link (preview and key) that opens its public address in a new tab, past the browser's cached copy.
+const links = [...document.querySelectorAll("a.thumb-link, a.cell-link")];
+assert.equal(links.length, 6, "a preview link and a key link for each of the 3 images");
+assert.ok(links.every((a) => a.target === "_blank" && /noopener/.test(a.rel) && /\/uploads\/[a-z]\.webp\?view=1$/.test(a.getAttribute("href"))), links.map((a) => a.href).join(" "));
+
 const boxes = () => [...document.querySelectorAll("input[data-select-id]")];
 assert.equal(boxes().length, 3, "every row can be ticked");
 assert.equal(document.querySelector(".select-bar").hidden, true, "the action bar is hidden until something is ticked");

@@ -26,6 +26,12 @@ Protected images show a dark padlock badge on the thumbnail and a **Protected** 
 - Protecting reads the image through an `<img>` (so the rule hands the browser the clean file, not the watermark) and needs your image domain to send CORS
   headers for the console's origin (R2 -> bucket -> Settings -> CORS Policy).
 
+**Live links:** on the Media page the preview and the file name are links that open the image's public address in a new tab (`?view=1` is added so the
+browser's own cached copy of the plain address, kept for a year, is not shown instead). What opens is what a visitor opening the link sees: the
+watermarked copy for a protected image, the clean one for an open image.
+If you test by right-clicking a picture on a page and choosing "Open image in new tab", your browser can show its cached clean copy; use the live link,
+a private window, or another device.
+
 ## How the watermarked copy is made and stored
 
 - When you upload an image in the console, the browser also draws a small WebP copy (max 1200 px, about 50-80 KB) with the watermark and sends it
