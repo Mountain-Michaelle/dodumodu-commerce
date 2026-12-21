@@ -12,16 +12,23 @@ export const r2Client = {
    * exactly the round trip this project is trying to remove for a customer on a
    * weak Nigerian connection.
    */
-  async putObject(env: Env, key: string, body: ReadableStream | ArrayBuffer, contentType: string) {
+  async putObject(env: Env, key: string, body: ReadableStream | ArrayBuffer, contentType: string, cacheControl?: string) {
     await env.MEDIA_BUCKET.put(key, body, {
       httpMetadata: {
         contentType,
         // `immutable` is the load-bearing word: it tells caches not to revalidate
         // even on reload, which is safe only because the key is unique per upload.
-        cacheControl: "public, max-age=31536000, immutable",
+        cacheControl: cacheControl ?? "public, max-age=31536000, immutable",
       },
     });
     return key;
+  },
+
+  /** The bytes and type of a stored object, or null when it is not there. */
+  async getObjectBytes(env: Env, key: string): Promise<{ bytes: ArrayBuffer; contentType: string } | null> {
+    const object = await env.MEDIA_BUCKET.get(key);
+    if (!object) return null;
+    return { bytes: await object.arrayBuffer(), contentType: object.httpMetadata?.contentType ?? "application/octet-stream" };
   },
 
   async deleteObject(env: Env, key: string) {

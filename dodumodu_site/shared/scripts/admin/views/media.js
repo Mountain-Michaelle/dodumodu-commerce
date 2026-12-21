@@ -23,6 +23,53 @@ function referenceLabel(ref) {
   const id = Number.isFinite(ref?.ownerId) ? ` #${ref.ownerId}` : "";
   return `${source}${id}`;
 }
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * The "protected" padlock: a closed lock, drawn as SVG (no image request, no font), white on a dark disc so it reads on any photo.
+ * Built with createElementNS because el() makes HTML elements. aria-hidden: the words next to it carry the meaning.
+ */
+function lockIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "lock-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const shackle = document.createElementNS(SVG_NS, "path");
+  shackle.setAttribute("d", "M8 11V8a4 4 0 0 1 8 0v3");
+  shackle.setAttribute("class", "lock-shackle");
+  const body = document.createElementNS(SVG_NS, "rect");
+  body.setAttribute("x", "5"); body.setAttribute("y", "11"); body.setAttribute("width", "14"); body.setAttribute("height", "10");
+  body.setAttribute("rx", "2.5"); body.setAttribute("class", "lock-body");
+  const keyhole = document.createElementNS(SVG_NS, "circle");
+  keyhole.setAttribute("cx", "12"); keyhole.setAttribute("cy", "16"); keyhole.setAttribute("r", "1.6"); keyhole.setAttribute("class", "lock-hole");
+  svg.append(shackle, body, keyhole);
+  return svg;
+}
+
+/**
+ * Loads an image the way the storefront does (an <img>, so the Cloudflare rule treats it as an on-site view and returns the CLEAN file,
+ * not the watermarked copy) and hands back a canvas-made blob. fetch() would be answered with the watermarked copy and the new copy
+ * would be a watermark drawn over a watermark. The `?pc=1` keeps the browser's own cached copy of the normal address out of it.
+ */
+function loadOriginal(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { reject(new Error("no canvas")); return; }
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no blob"))), "image/png");
+    };
+    img.onerror = () => reject(new Error("image not readable"));
+    img.src = `${url}${url.includes("?") ? "&" : "?"}pc=1`;
+  });
+}
 //
 // The interesting rule is that an image in use cannot be deleted. Deleting an
 // object a live product page still references leaves a broken image on a page
@@ -35,8 +82,12 @@ const IMAGE_BASE = (typeof window !== "undefined" && window.IMAGE_DELIVERY_BASE)
 
 export function mediaView({ shell, identity }) {
   const state = { page: 1, pageSize: 50, q: "", filter: "" };
+  // The images ticked for Protect / Open. Kept across pages and searches until cleared, so a selection can be built up.
+  const selected = new Map();
   let host;
   let ui;
+  let bar;
+  let lastRows = [];
 
   const can = (permission) => (identity?.permissions || []).includes(permission);
 
@@ -52,7 +103,74 @@ export function mediaView({ shell, identity }) {
     }
   }
 
+  function renderBar() {
+    if (!bar) return;
+    const count = selected.size;
+    const busy = bar.dataset.busy === "1";
+    bar.replaceChildren(
+      el("span", { class: "select-count", text: count ? `${count} selected` : "Tick images to protect them or leave them open" }),
+      el("button", { type: "button", class: "btn secondary", text: "Select this page", disabled: busy, onclick: () => {
+        for (const row of lastRows) selected.set(row.id, row);
+        renderBar(); markRows();
+      } }),
+      count ? el("button", { type: "button", class: "btn", text: "Protect selected", disabled: busy, onclick: (e) => changeProtection(true, e.currentTarget) }) : null,
+      count ? el("button", { type: "button", class: "btn secondary", text: "Leave selected open", disabled: busy, onclick: (e) => changeProtection(false, e.currentTarget) }) : null,
+      count ? el("button", { type: "button", class: "btn secondary", text: "Clear", disabled: busy, onclick: () => { selected.clear(); renderBar(); markRows(); } }) : null);
+  }
+
+  /** Ticks the boxes that match the selection without re-rendering (and so without losing the scroll position). */
+  function markRows() {
+    for (const box of host.querySelectorAll("input[data-select-id]")) box.checked = selected.has(Number(box.dataset.selectId));
+  }
+
+  /**
+   * Protects (draws the watermarked copy here in the browser and uploads it) or opens (the server makes a plain copy) every selected image,
+   * one at a time so a slow connection is never asked for many large images at once. A failure on one image never stops the rest.
+   */
+  async function changeProtection(protect, button) {
+    const rows = Array.from(selected.values());
+    const ok = await confirmDialog({
+      title: protect ? `Protect ${rows.length} image${rows.length === 1 ? "" : "s"}?` : `Leave ${rows.length} image${rows.length === 1 ? "" : "s"} open?`,
+      confirmLabel: protect ? "Protect" : "Leave open",
+      body: el("p", { text: protect
+        ? "Opening the image link directly will show a copy with the \u201cdodumo stores\u201d watermark. Pages on your storefront are not affected. Keep this tab open until it finishes."
+        : "Opening the image link directly will show the clean image. Pages on your storefront are not affected." }),
+    });
+    if (!ok) return;
+    bar.dataset.busy = "1";
+    renderBar();
+    let done = 0;
+    let failed = 0;
+    try {
+      for (const row of rows) {
+        try {
+          const form = new FormData();
+          form.append("protected", protect ? "true" : "false");
+          if (protect) {
+            const twin = await watermarkBlob(await loadOriginal(`${IMAGE_BASE}/${row.r2Key}`));
+            if (!twin) throw new Error("no copy");
+            form.append("watermark", new File([twin], "wm.webp", { type: "image/webp" }));
+          }
+          await api.putUpload(`/media/${row.id}/protection`, form);
+          selected.delete(row.id);
+          done++;
+        } catch {
+          failed++;
+        }
+        button.textContent = `Working… ${done + failed}/${rows.length}`;
+      }
+      toast(`${protect ? "Protected" : "Left open"}: ${done}${failed ? `, ${failed} could not be changed (still selected)` : ""}`, failed ? "error" : "success", 8000);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      bar.dataset.busy = "0";
+      load();
+    }
+  }
+
   function render({ media, page }) {
+    lastRows = media;
+    renderBar();
     ui.results(
       el("div", { class: "list-summary" }, resultCount({ page, noun: "image" })),
       adminTable({
@@ -60,9 +178,15 @@ export function mediaView({ shell, identity }) {
         rows: media,
         rowKey: (row) => row.id,
         columns: [
-          { label: "Preview", className: "col-thumb", render: ({ row }) => el("img", {
-            class: "thumb", src: `${IMAGE_BASE}/${row.r2Key}`, alt: "", loading: "lazy", width: 48, height: 48,
-          }) },
+          can("media:write") ? { label: "Select", className: "col-check", render: ({ row }) => el("input", {
+            type: "checkbox", class: "checkbox", "aria-label": `Select ${row.r2Key}`, dataset: { selectId: String(row.id) },
+            checked: selected.has(row.id),
+            onchange: (e) => { if (e.currentTarget.checked) selected.set(row.id, row); else selected.delete(row.id); renderBar(); },
+          }) } : null,
+          { label: "Preview", className: "col-thumb", render: ({ row }) => el("span", { class: "thumb-wrap" },
+            el("img", { class: "thumb", src: `${IMAGE_BASE}/${row.r2Key}`, alt: "", loading: "lazy", width: 48, height: 48 }),
+            row.isProtected ? el("span", { class: "lock-badge", title: "Protected" }, lockIcon()) : null) },
+          { label: "Protection", render: ({ row }) => el("span", { class: row.isProtected ? "protect-chip is-protected" : "protect-chip", text: row.isProtected ? "Protected" : "Open" }) },
           { label: "Storage key", render: ({ row }) => el("code", { class: "reference", text: row.r2Key }) },
           { label: "Type", render: ({ row }) => el("span", { class: "muted", text: row.contentType || "—" }) },
           { label: "Size", className: "col-num", render: ({ row }) => formatBytes(row.byteSize) },
@@ -89,7 +213,7 @@ export function mediaView({ shell, identity }) {
               ? [{ label: "Delete", danger: true, onSelect: () => remove(row) }]
               : [],
           ) },
-        ],
+        ].filter(Boolean),
       }),
       adminPagination({
         page,
@@ -137,48 +261,6 @@ export function mediaView({ shell, identity }) {
     }
   }
 
-  /**
-   * Gives every image uploaded before watermarks existed its watermarked copy. The copy is drawn here, in the browser, and is only ever
-   * served when someone opens the image link directly (docs/image-protection.md). Safe to run again: it just replaces the copies.
-   */
-  async function protectAll(button) {
-    const ok = await confirmDialog({
-      title: "Add watermarked copies to existing images?",
-      confirmLabel: "Start",
-      body: el("p", { text: "Each image is downloaded, a watermarked copy is made in this browser and uploaded next to it. Nothing on the storefront changes. Keep this tab open until it finishes." }),
-    });
-    if (!ok) return;
-    button.disabled = true;
-    let done = 0;
-    let failed = 0;
-    try {
-      for (let page = 1; ; page++) {
-        const data = await api.get(`/media${qs({ page, pageSize: 100 })}`);
-        for (const row of data.media) {
-          try {
-            const res = await fetch(`${IMAGE_BASE}/${row.r2Key}`, { cache: "no-store" });
-            const twin = res.ok ? await watermarkBlob(await res.blob()) : null;
-            if (!twin) throw new Error("no copy");
-            const form = new FormData();
-            form.append("watermark", new File([twin], "wm.webp", { type: "image/webp" }));
-            await api.putUpload(`/media/${row.id}/watermark`, form);
-            done++;
-          } catch {
-            failed++;
-          }
-          button.textContent = `Protecting… ${done + failed}`;
-        }
-        if (page >= (data.page?.totalPages || 1)) break;
-      }
-      toast(`Watermarked copies: ${done} made${failed ? `, ${failed} could not be made` : ""}`, failed ? "error" : "success", 8000);
-    } catch (err) {
-      toastError(err);
-    } finally {
-      button.disabled = false;
-      button.textContent = "Protect existing images";
-    }
-  }
-
   /** Asks the image domain for the newest image the way a direct open does, and says whether the Cloudflare rule is turning it into the watermarked copy. */
   async function checkProtection(button) {
     button.disabled = true;
@@ -206,12 +288,13 @@ export function mediaView({ shell, identity }) {
         el("div", { class: "list-panel" },
           el("div", { class: "list-head" },
             el("h2", { class: "list-title", text: "Uploaded images" }),
-            can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Protect existing images", onclick: (e) => protectAll(e.currentTarget) }) : null,
             can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Check protection", onclick: (e) => checkProtection(e.currentTarget) }) : null,
             can("media:write") ? adminImageUploader({
               onUploaded: () => { toast("Image uploaded", "success"); load(); },
             }) : null),
+          can("media:write") ? (bar = el("div", { class: "select-bar", role: "toolbar", "aria-label": "Image protection" })) : null,
           host));
+      renderBar();
       // Built once. Rebuilding these on every render() is what closed the search
       // box after each pause.
       ui = listScaffold(host);

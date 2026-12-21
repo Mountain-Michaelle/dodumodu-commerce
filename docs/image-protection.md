@@ -12,6 +12,20 @@ Nothing here is real security (a screenshot always works). Two layers:
 **Limit:** someone who opens Inspect, finds the picture's address and opens it hits layer 2 and gets the watermarked copy. Someone who reads the Network tab sees the
 clean file the page downloaded, and a screenshot is always possible; no website can prevent those.
 
+## Choosing which images are protected
+
+Media page -> tick images -> **Protect selected** or **Leave selected open** (**Select this page** ticks the whole page; the selection survives paging and search until **Clear**).
+Protected images show a dark padlock badge on the thumbnail and a **Protected** label; the rest say **Open**.
+
+- **New uploads are open by default.** (Pass `protectNew: true` to `adminImageUploader` to make a screen protect its uploads instead.)
+- The Cloudflare rule cannot tell which images are protected, so it sends EVERY direct open to the twin (`key.wm.webp`). What differs is what the twin holds:
+  protected = the watermarked copy drawn in your browser; open = a plain copy of the image made by the server. An open image therefore costs one extra
+  stored file the size of the image. Switching an image either way rewrites its twin (cached for an hour, not a year, so a change shows within an hour).
+- **After this release:** every existing image shows **Open** until you choose. Images that already had a watermarked copy keep serving it until you
+  choose; images with no copy at all give a 404 on a direct open. Select them all, then Protect or Leave open, once.
+- Protecting reads the image through an `<img>` (so the rule hands the browser the clean file, not the watermark) and needs your image domain to send CORS
+  headers for the console's origin (R2 -> bucket -> Settings -> CORS Policy).
+
 ## How the watermarked copy is made and stored
 
 - When you upload an image in the console, the browser also draws a small WebP copy (max 1200 px, about 50-80 KB) with the watermark and sends it
@@ -19,8 +33,7 @@ clean file the page downloaded, and a screenshot is always possible; no website 
   `uploads/1700-abc-photo.webp` -> `uploads/1700-abc-photo.wm.webp`.
 - Nothing is drawn on the server, so no Worker CPU is used. A bad or missing copy never fails an upload (that image just is not protected yet).
 - Deleting an image deletes its copy.
-- **Existing images:** Media page -> **Protect existing images**. It makes the copies in your browser (keep the tab open; safe to run again).
-  This needs the console to be allowed to read the images (same-origin `/media`, or CORS on your image domain); the result says how many could not be made.
+- **Existing images:** tick them on the Media page and choose Protect or Leave open (see above); the copies are made in your browser, one at a time (keep the tab open).
 
 ## The one Cloudflare rule you add (nothing runs in your Worker)
 
@@ -76,7 +89,7 @@ wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${
 ### Things to know
 
 - **Nothing shows until three things are true:** this release is deployed, the image has its copy (new uploads get one; older ones need **Protect existing images**), and the rule above is added. If a link shows no watermark, **Check protection** tells you which one is missing.
-- **Do the backfill first.** An image with no copy gets a 404 when opened directly (it never breaks the storefront, which loads the clean file).
+- **Give every image a twin first** (select all, Protect or Leave open). An image with no twin gets a 404 when opened directly (it never breaks the storefront, which loads the clean file).
 - **Spoofable by design.** Anyone can fake headers, or screenshot the page. This removes the easy copies, not the determined ones.
 - **Not covered:** direct visits to `/cdn-cgi/image/...` transform URLs and resized `.wNNN` derivative files (this console does not create those).
 - **Untested end-to-end here.** The rule runs on Cloudflare and cannot be exercised from the build; after adding it, open an image link in a new tab (watermark

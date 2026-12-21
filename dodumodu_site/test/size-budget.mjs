@@ -228,7 +228,8 @@ if (eagerTurnstile) {
 // framework. The RAW total is the number checked - the strictest reading, since a
 // framework that fits gzipped is still a heavy download on a LAN.
 // 304 KB (was 300): the watermark drawing for uploads and the "Protect existing images" backfill (~2 KB raw, admin only; no customer file changed).
-const ADMIN_BUDGET = 304 * 1024;
+// 308 KB (was 304): choosing images to protect or leave open on the Media page (checkboxes, padlock badge, bulk actions; ~1.5 KB raw, admin only).
+const ADMIN_BUDGET = 308 * 1024;
 
 const adminCss = files.find((f) => /^admin\..*\.min\.css$/.test(f));
 const adminJs = files.find((f) => /^admin\..*\.min\.js$/.test(f));

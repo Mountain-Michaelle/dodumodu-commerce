@@ -47,6 +47,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   rule("GET", "media", "media.view"),
   rule("POST", "media", "media.add"),
   rule("PUT", `media/${ID}/watermark`, "media.add"),
+  rule("PUT", `media/${ID}/protection`, "media.add"),
   rule("DELETE", `media/${ID}`, "media.delete"),
   // blog (deleting an article or a category, and the manual rebuild, are deliberately unlisted: administrator-only)
   rule("GET", "blog", "blog.view"),

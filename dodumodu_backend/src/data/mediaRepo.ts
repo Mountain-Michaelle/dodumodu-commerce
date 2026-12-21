@@ -209,6 +209,11 @@ export const mediaRepo = {
    * the same key twice is treated as what it is - the same object reported twice -
    * and the row that is already there comes back rather than a duplicate.
    */
+  /** Records whether the image's twin is the watermarked copy (true) or a plain copy (false). */
+  async setProtected(db: Db, id: number, isProtected: boolean): Promise<void> {
+    await db.update(media).set({ isProtected }).where(eq(media.id, id));
+  },
+
   async register(db: Db, input: typeof media.$inferInsert): Promise<{ row: MediaRow; created: boolean }> {
     const inserted = await db.insert(media).values(input)
       .onConflictDoNothing({ target: media.r2Key })
