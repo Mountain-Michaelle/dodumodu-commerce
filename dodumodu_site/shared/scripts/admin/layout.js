@@ -34,6 +34,7 @@ export const NAV = [
   { group: "Settings", items: [
     { id: "discounts", label: "Discount tiers" },
     { id: "payment", label: "Payment rules" },
+    { id: "background", label: "Background jobs" },
   ] },
 ];
 
@@ -48,6 +49,7 @@ const TITLES = {
   pages: ["Product pages", "The copy a published page is built from."],
   discounts: ["Discount tiers", "Quantity discounts, applied to the next order."],
   payment: ["Payment rules", "Which states may pay on delivery, and up to how much."],
+  background: ["Background jobs", "Pause the five-minute background run during a busy period."],
   shadow: ["Abuse (shadow)", "What the automatic checks would have done. Nothing here blocks anyone."],
   blocks: ["Blocked", "Addresses and devices currently being refused, and why."],
   users: ["Users & access", "Who can sign in, what each person may do, and every access change."],

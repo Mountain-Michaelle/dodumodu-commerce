@@ -137,6 +137,80 @@ export function discountsView({ shell }) {
   };
 }
 
+/**
+ * Settings -> Background jobs: the on/off switch for the Worker's five-minute run (payment reconciliation and the page rebuild after a new
+ * deploy). Pausing it spares the Worker request and lets the database sleep during a paid campaign. Card states are plain words, and the
+ * consequence of pausing is stated before the button, not after.
+ */
+export function backgroundJobsView({ shell }) {
+  let host;
+  const HOURS = [
+    { value: "24", label: "For 24 hours" }, { value: "72", label: "For 3 days" },
+    { value: "168", label: "For 7 days" }, { value: "", label: "Until I turn it back on" },
+  ];
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+  async function load() {
+    mount(host, el("div", { class: "table-state" },
+      el("div", { class: "spinner", "aria-hidden": "true" }), el("p", { class: "muted", text: "Loading…" })));
+    try {
+      const { backgroundJobs } = await api.get("/background-jobs");
+      render(backgroundJobs);
+    } catch (err) {
+      mount(host, errorState(err, load));
+    }
+  }
+
+  async function change(body, done) {
+    try {
+      await api.put("/background-jobs", body);
+      toast(done, "success", 6000);
+      load();
+    } catch (err) {
+      toastError(err);
+    }
+  }
+
+  function render(state) {
+    const duration = el("select", { class: "select", name: "hours", "aria-label": "How long to pause" },
+      HOURS.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === "72" })));
+    mount(host,
+      el("div", { class: "job-status" },
+        el("span", { class: state.paused ? "protect-chip" : "protect-chip is-protected", text: state.paused ? "Paused" : "Running" }),
+        el("span", { class: "muted", text: state.paused
+          ? `${state.until ? `Resumes by itself ${when(state.until)}.` : "Stays paused until you turn it back on."}${state.pausedBy ? ` Paused by ${state.pausedBy}.` : ""}`
+          : "Runs every 5 minutes." })),
+      el("div", { class: "job-explain" },
+        el("p", { text: "What it does each run:" }),
+        el("ul", {},
+          el("li", { text: "Checks payments that are still pending and settles any the payment provider has already confirmed." }),
+          el("li", { text: "After a new version of the site is deployed, rebuilds every published page once." }))),
+      el("p", { class: "form-note" }, state.paused
+        ? "While paused: new orders and payments still work and payment confirmations from Paystack and OPay are still received. Only the safety-net re-check of stuck payments and the rebuild after a deploy wait. Resume before you deploy a new version, and after a campaign so a missed payment confirmation is caught."
+        : "Pausing is for busy periods such as an ads campaign. While paused, new orders and payments still work and payment confirmations are still received. Only the safety-net re-check of stuck payments and the rebuild after a deploy wait."),
+      state.paused
+        ? el("div", { class: "job-actions" },
+          el("button", { class: "button button-primary", type: "button", text: "Resume now", onclick: () => change({ paused: false }, "Background jobs are running again.") }))
+        : el("div", { class: "job-actions" },
+          duration,
+          el("button", { class: "button", type: "button", text: "Pause background jobs", onclick: () => {
+            const hours = duration.value ? Number(duration.value) : null;
+            change({ paused: true, hours }, hours ? `Paused for ${hours >= 48 ? `${hours / 24} days` : `${hours} hours`}. It resumes by itself.` : "Paused until you turn it back on.");
+          } })));
+  }
+
+  return {
+    start() {
+      host = el("div");
+      mount(shell.content,
+        el("div", { class: "list-panel" },
+          el("div", { class: "list-head" }, el("h2", { class: "list-title", text: "Background jobs" })),
+          el("div", { class: "panel-body" }, host)));
+      load();
+    },
+  };
+}
+
 export function paymentView({ shell }) {
   let host;
 
