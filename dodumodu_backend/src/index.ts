@@ -11,6 +11,7 @@ import { createDb, registerDbDriver } from "./db";
 import { neonDriver } from "./dbDrivers/neon";
 import { app } from "./app";
 import { internalRebuildTick } from "./services/internalRebuildService";
+import { isPaused } from "./services/backgroundJobsService";
 import type { Env } from "./env";
 
 registerDbDriver(neonDriver);
@@ -56,6 +57,14 @@ export default {
     context: { waitUntil(promise: Promise<unknown>): void },
   ) {
     // Two independent jobs share the 5-minute cron; one failing or being skipped never affects the other.
-    context.waitUntil(Promise.all([paymentJobs(env), internalRebuild(env)]));
+    // The operator can pause BOTH from the console (Settings -> Background jobs): the run then ends after one KV read, without touching the
+    // database. A switch that cannot be read means "run" (isPaused fails open).
+    context.waitUntil((async () => {
+      if (await isPaused(env)) {
+        console.info(JSON.stringify({ event: "background_jobs_paused_skip" }));
+        return;
+      }
+      await Promise.all([paymentJobs(env), internalRebuild(env)]);
+    })());
   },
 };

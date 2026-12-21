@@ -26,6 +26,7 @@ import {
 } from "../validation/adminSchema";
 import { discountTiersRepo } from "../data/discountTiersRepo";
 import { paymentRulesRepo } from "../data/paymentRulesRepo";
+import * as backgroundJobs from "../services/backgroundJobsService";
 import { codPolicyService } from "../services/codPolicyService";
 import { orderCrmService } from "../services/orderCrmService";
 import {
@@ -39,7 +40,7 @@ import {
   rewriteAdminJs,
 } from "../config/adminBase";
 import { parseListQuery, pageMeta } from "../shared/listQuery";
-import { requirePermissionOf, type AdminContext } from "./admin/helpers";
+import { requirePermissionOf, readBody, actorOf, type AdminContext } from "./admin/helpers";
 import { mayCall, legacyFromGrants } from "../auth/route-access";
 import { categoryRoutes } from "./admin/categories";
 import { productRoutes } from "./admin/products";
@@ -574,6 +575,22 @@ adminRoute.put("/discount-tiers", async (c) => {
 // largest quantity still eligible. Singleton row, so PUT is an update, not a
 // replace. GET returns exactly what page-data publishes, so the admin can see
 // the rules as the customer's form sees them.
+// The on/off switch for the five-minute background run (src/services/backgroundJobsService.ts). Administrators only: pausing it stops payment
+// reconciliation, so it is never grantable (default-deny route table; listed in route-access.test.ts ADMIN_ONLY on purpose).
+adminRoute.get("/background-jobs", async (c) => c.json({ backgroundJobs: await backgroundJobs.readState(c.env) }));
+adminRoute.put("/background-jobs", async (c) => {
+  const body = await readBody(c, z.object({
+    paused: z.boolean(),
+    // Pause for this many hours; omit or null for "until I resume".
+    hours: z.number().int().min(1).max(backgroundJobs.MAX_PAUSE_HOURS).nullable().optional(),
+  }));
+  const state = body.paused
+    ? await backgroundJobs.pause(c.env, { hours: body.hours ?? null, by: actorOf(c) })
+    : await backgroundJobs.resume(c.env);
+  console.info(JSON.stringify({ event: body.paused ? "background_jobs_paused" : "background_jobs_resumed", by: actorOf(c), until: state.until }));
+  return c.json({ backgroundJobs: state });
+});
+
 adminRoute.get("/payment-rules", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const rules = await paymentRulesRepo.get(db);

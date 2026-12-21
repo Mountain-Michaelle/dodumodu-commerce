@@ -94,7 +94,7 @@ const count = (s, needle) => s.split(needle).length - 1;
 const LEGACY_NAV = [
   ['{id:"media",label:"Media"}', '{id:"media",label:"Media",perm:"media.view"}'],
   ['{id:"blocks",label:"Blocked"}', '{id:"blocks",label:"Blocked",perm:"blocks.manage"}'],
-  ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"}'],
+  ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"},{id:"background",label:"Background jobs"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"},{id:"background",label:"Background jobs",perm:"settings.manage"}'],
   ['e("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(h=>e("div",{class:"nav-group"},e("h2",{class:"nav-group-title",text:h.group}),e("ul",{class:"nav-list"},h.items.map(f=>{',
    'e("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(h=>({...h,items:h.items.filter(f=>__aaAllowed(t,f))})).filter(h=>h.items.length).map(h=>e("div",{class:"nav-group"},e("h2",{class:"nav-group-title",text:h.group}),e("ul",{class:"nav-list"},h.items.map(f=>{'],
   ['{content:r,toolbar:u,titleFor(h){',
@@ -134,7 +134,7 @@ export function gateNav(js) {
   const steps = [
     ['{id:"media",label:"Media"}', '{id:"media",label:"Media",perm:"media.view"}'],
     ['{id:"blocks",label:"Blocked"}', '{id:"blocks",label:"Blocked",perm:"blocks.manage"}'],
-    ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"}'],
+    ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"},{id:"background",label:"Background jobs"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"},{id:"background",label:"Background jobs",perm:"settings.manage"}'],
     ...(sidebar ? [[sidebar[0], sidebar[0].replace(`${list}.map(${sidebar[2]}=>${sidebar[1]}(`, `${list}.map(${sidebar[2]}=>({...${sidebar[2]},items:${sidebar[2]}.items.filter(__aaI=>__aaAllowed(${ident},__aaI))})).filter(${sidebar[2]}=>${sidebar[2]}.items.length).map(${sidebar[2]}=>${sidebar[1]}(`)]] : []),
     [routeFrom, `{isHidden:h=>{try{let f=${list}.flatMap(g=>g.items).find(g=>g.id===h);return!!f&&!__aaAllowed(${ident},f)}catch{return!1}},firstVisible:()=>{try{let f=${list}.flatMap(g=>g.items).find(g=>__aaAllowed(${ident},g));return f&&f.id}catch{return void 0}},content:${content},toolbar:${toolbar},titleFor(${titleArg}){`],
     [`var ${list}=[{group:"Catalogue"`, `function __aaAllowed(i,f){try{return!f.perm||!i||i.role==="admin"||!Array.isArray(i.v2perms)||i.v2perms.includes(f.perm)}catch{return!0}}var ${list}=[{group:"Catalogue"`],

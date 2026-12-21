@@ -22,6 +22,7 @@ const ADMIN_ONLY = new Set([
   "GET /abuse/summary", "GET /abuse/held", "POST /abuse/held/1/release", "POST /abuse/held/1/dismiss",
   "GET /abuse/rpf", "POST /abuse/rpf/1/block", "POST /abuse/rpf/1/dismiss",
   "GET /discount-tiers", "PUT /discount-tiers", "GET /payment-rules", "PUT /payment-rules",
+  "GET /background-jobs", "PUT /background-jobs", // pausing the 5-minute run stops payment reconciliation: administrators only
   // anything that publishes or deploys the storefront
   "POST /products/1/publish", "GET /products/1/status", "POST /products/1/redeploy", "GET /products/1/publishes",
   "DELETE /blog/1", "DELETE /blog/groups/1", "POST /blog/rebuild",   // deleting an article/category and the manual rebuild

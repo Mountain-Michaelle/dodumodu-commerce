@@ -230,7 +230,8 @@ if (eagerTurnstile) {
 // 304 KB (was 300): the watermark drawing for uploads and the "Protect existing images" backfill (~2 KB raw, admin only; no customer file changed).
 // 308 KB (was 304): choosing images to protect or leave open on the Media page (checkboxes, padlock badge, bulk actions; ~1.5 KB raw, admin only).
 // 312 KB (was 308): support email / phone fields in the page editor and live links on the Media page (~1.5 KB raw, admin only).
-const ADMIN_BUDGET = 312 * 1024;
+// 316 KB (was 312): the Background jobs settings screen (pause / resume the 5-minute run; ~1.5 KB raw, admin only).
+const ADMIN_BUDGET = 316 * 1024;
 
 const adminCss = files.find((f) => /^admin\..*\.min\.css$/.test(f));
 const adminJs = files.find((f) => /^admin\..*\.min\.js$/.test(f));

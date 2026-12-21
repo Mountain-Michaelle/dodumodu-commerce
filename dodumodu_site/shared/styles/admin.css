@@ -811,6 +811,10 @@ p:last-child { margin-bottom: 0; }
 .select-bar[hidden] { display: none; }
 .select-count { font-size: .875rem; font-weight: 600; color: var(--primary); }
 .select-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
+.job-status { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: 1rem; }
+.job-explain { font-size: .875rem; margin-bottom: .75rem; }
+.job-explain ul { margin: .25rem 0 0 1.25rem; }
+.job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
 .list-heading { min-width: 0; flex: 1 1 18rem; }
 .list-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
 .list-hint { margin-top: .125rem; font-size: .8125rem; max-width: 46ch; }
