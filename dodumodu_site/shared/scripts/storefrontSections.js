@@ -28,6 +28,10 @@ const cta = (description, buttonText, note) => ({
   alignment: 'center', background: 'none', fontSize: 'default',
 });
 
+/** Where customer questions go. The footer's old "Home" link (which on a funnel page only reloaded the same page) is shown as this email link. */
+export const SUPPORT_EMAIL = 'support@dodumo.com';
+export const SUPPORT_EMAIL_LABEL = 'Email us';
+
 export const DEFAULT_STOREFRONT = {
   sections: {
     gallery: section(10), summary: section(20), benefits: section(30),
@@ -66,7 +70,7 @@ export const DEFAULT_STOREFRONT = {
     copyright: '© 2026 DODUMODU Skincare. All rights reserved.',
     text: 'Pay on delivery in Lagos, Ogun, Enugu & Abuja.',
     links: [
-      { label: 'Home', href: '/' },
+      { label: SUPPORT_EMAIL_LABEL, href: `mailto:${SUPPORT_EMAIL}` },
       { label: 'Order', href: '#order-form' },
       { label: 'Customer Support', href: 'tel:+2348000000000' },
     ],

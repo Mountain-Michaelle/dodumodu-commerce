@@ -103,31 +103,50 @@ export function mediaView({ shell, identity }) {
     }
   }
 
+  /**
+   * The action bar only exists while something is ticked (the usual pattern: controls that act on a selection appear with the
+   * selection). While images are being changed it shows progress and nothing can be pressed.
+   */
   function renderBar() {
     if (!bar) return;
     const count = selected.size;
-    const busy = bar.dataset.busy === "1";
+    const working = bar.dataset.busy === "1";
+    bar.hidden = count === 0 && !working;
+    if (bar.hidden) { bar.replaceChildren(); syncSelectAll(); return; }
     bar.replaceChildren(
-      el("span", { class: "select-count", text: count ? `${count} selected` : "Tick images to protect them or leave them open" }),
-      el("button", { type: "button", class: "btn secondary", text: "Select this page", disabled: busy, onclick: () => {
-        for (const row of lastRows) selected.set(row.id, row);
-        renderBar(); markRows();
-      } }),
-      count ? el("button", { type: "button", class: "btn", text: "Protect selected", disabled: busy, onclick: (e) => changeProtection(true, e.currentTarget) }) : null,
-      count ? el("button", { type: "button", class: "btn secondary", text: "Leave selected open", disabled: busy, onclick: (e) => changeProtection(false, e.currentTarget) }) : null,
-      count ? el("button", { type: "button", class: "btn secondary", text: "Clear", disabled: busy, onclick: () => { selected.clear(); renderBar(); markRows(); } }) : null);
+      el("span", { class: "select-count", role: "status", text: working ? (bar.dataset.progress || "Working…") : `${count} selected` }),
+      el("div", { class: "select-actions" },
+        el("button", { type: "button", class: "button button-small button-primary", disabled: working, onclick: () => changeProtection(true) }, "Protect"),
+        el("button", { type: "button", class: "button button-small", disabled: working, onclick: () => changeProtection(false) }, "Leave open"),
+        el("button", { type: "button", class: "button button-small button-link", disabled: working, onclick: () => { selected.clear(); renderBar(); markRows(); } }, "Clear")));
+    syncSelectAll();
   }
 
-  /** Ticks the boxes that match the selection without re-rendering (and so without losing the scroll position). */
+  /** The heading checkbox: ticked when the whole page is, "mixed" when only some of it is. */
+  function syncSelectAll() {
+    const box = host && host.querySelector("input[data-select-all]");
+    if (!box) return;
+    const ticked = lastRows.filter((row) => selected.has(row.id)).length;
+    box.checked = lastRows.length > 0 && ticked === lastRows.length;
+    box.indeterminate = ticked > 0 && ticked < lastRows.length;
+  }
+
+  /** Ticks the boxes and highlights the rows that match the selection without re-rendering (so scroll position and focus stay). */
   function markRows() {
-    for (const box of host.querySelectorAll("input[data-select-id]")) box.checked = selected.has(Number(box.dataset.selectId));
+    for (const box of host.querySelectorAll("input[data-select-id]")) {
+      const on = selected.has(Number(box.dataset.selectId));
+      box.checked = on;
+      const tr = box.closest("tr");
+      if (tr) tr.classList.toggle("is-selected", on);
+    }
+    syncSelectAll();
   }
 
   /**
    * Protects (draws the watermarked copy here in the browser and uploads it) or opens (the server makes a plain copy) every selected image,
    * one at a time so a slow connection is never asked for many large images at once. A failure on one image never stops the rest.
    */
-  async function changeProtection(protect, button) {
+  async function changeProtection(protect) {
     const rows = Array.from(selected.values());
     const ok = await confirmDialog({
       title: protect ? `Protect ${rows.length} image${rows.length === 1 ? "" : "s"}?` : `Leave ${rows.length} image${rows.length === 1 ? "" : "s"} open?`,
@@ -138,6 +157,7 @@ export function mediaView({ shell, identity }) {
     });
     if (!ok) return;
     bar.dataset.busy = "1";
+    bar.dataset.progress = `${protect ? "Protecting" : "Opening"} 0 of ${rows.length}…`;
     renderBar();
     let done = 0;
     let failed = 0;
@@ -157,57 +177,66 @@ export function mediaView({ shell, identity }) {
         } catch {
           failed++;
         }
-        button.textContent = `Working… ${done + failed}/${rows.length}`;
+        bar.dataset.progress = `${protect ? "Protecting" : "Opening"} ${done + failed} of ${rows.length}…`;
+        renderBar();
       }
       toast(`${protect ? "Protected" : "Left open"}: ${done}${failed ? `, ${failed} could not be changed (still selected)` : ""}`, failed ? "error" : "success", 8000);
     } catch (err) {
       toastError(err);
     } finally {
       bar.dataset.busy = "0";
+      bar.dataset.progress = "";
+      renderBar();
       load();
     }
   }
 
   function render({ media, page }) {
     lastRows = media;
-    renderBar();
     ui.results(
       el("div", { class: "list-summary" }, resultCount({ page, noun: "image" })),
       adminTable({
         caption: "Media",
         rows: media,
         rowKey: (row) => row.id,
+        rowClass: (row) => (selected.has(row.id) ? "is-selected" : ""),
         columns: [
-          can("media:write") ? { label: "Select", className: "col-check", render: ({ row }) => el("input", {
-            type: "checkbox", class: "checkbox", "aria-label": `Select ${row.r2Key}`, dataset: { selectId: String(row.id) },
-            checked: selected.has(row.id),
-            onchange: (e) => { if (e.currentTarget.checked) selected.set(row.id, row); else selected.delete(row.id); renderBar(); },
-          }) } : null,
+          can("media:write") ? {
+            label: "Select", className: "col-check",
+            headRender: () => el("input", {
+              type: "checkbox", class: "checkbox", "aria-label": "Select every image on this page", dataset: { selectAll: "1" },
+              onchange: (e) => {
+                for (const row of lastRows) { if (e.currentTarget.checked) selected.set(row.id, row); else selected.delete(row.id); }
+                renderBar(); markRows();
+              },
+            }),
+            render: ({ row }) => el("input", {
+              type: "checkbox", class: "checkbox", "aria-label": `Select ${row.r2Key}`, dataset: { selectId: String(row.id) },
+              checked: selected.has(row.id),
+              onchange: (e) => { if (e.currentTarget.checked) selected.set(row.id, row); else selected.delete(row.id); renderBar(); markRows(); },
+            }),
+          } : null,
           { label: "Preview", className: "col-thumb", render: ({ row }) => el("span", { class: "thumb-wrap" },
             el("img", { class: "thumb", src: `${IMAGE_BASE}/${row.r2Key}`, alt: "", loading: "lazy", width: 48, height: 48 }),
             row.isProtected ? el("span", { class: "lock-badge", title: "Protected" }, lockIcon()) : null) },
+          // One cell for what the file is: its key (one line, full text on hover) and the facts an operator scans for underneath.
+          { label: "Image", className: "col-image", render: ({ row }) => el("div", { class: "cell-image" },
+            el("code", { class: "reference cell-key", title: row.r2Key, text: row.r2Key }),
+            el("span", { class: "cell-meta", text: [row.contentType && row.contentType.replace("image/", "").toUpperCase(), row.width && row.height ? `${row.width}×${row.height}` : null, formatBytes(row.byteSize)].filter(Boolean).join(" · ") })) },
           { label: "Protection", render: ({ row }) => el("span", { class: row.isProtected ? "protect-chip is-protected" : "protect-chip", text: row.isProtected ? "Protected" : "Open" }) },
-          { label: "Storage key", render: ({ row }) => el("code", { class: "reference", text: row.r2Key }) },
-          { label: "Type", render: ({ row }) => el("span", { class: "muted", text: row.contentType || "—" }) },
-          { label: "Size", className: "col-num", render: ({ row }) => formatBytes(row.byteSize) },
-          { label: "Dimensions", className: "col-num", render: ({ row }) => (row.width && row.height ? `${row.width}×${row.height}` : "—") },
-          { label: "In use", render: ({ row }) => statusBadge(row.inUse ? "active" : "unused", row.inUse ? "In use" : "Unused") },
-          // WHO uses it. "In use" alone makes an operator open every product to
-          // find out; this names the attachment the server already resolved, and
-          // it is the same data the delete refusal cites, so the two agree.
+          // In use + WHO uses it, together. "In use" alone makes an operator open every product to find out; this names the attachment
+          // the server already resolved, the same data the delete refusal cites, so the two agree.
           {
             label: "Used by",
             render: ({ row }) => {
               const used = Array.isArray(row.usedBy) ? row.usedBy : [];
-              if (used.length === 0) return el("span", { class: "muted", text: "—" });
-              const shown = used.slice(0, 3).map((ref) => el("span", { class: "chip", text: referenceLabel(ref) }));
-              if (used.length > 3) {
-                shown.push(el("span", { class: "chip muted", text: `+${used.length - 3} more` }));
-              }
+              if (used.length === 0) return statusBadge("unused", "Unused");
+              const shown = used.slice(0, 2).map((ref) => el("span", { class: "chip", text: referenceLabel(ref) }));
+              if (used.length > 2) shown.push(el("span", { class: "chip muted", text: `+${used.length - 2} more` }));
               return el("div", { class: "chips" }, shown);
             },
           },
-          { label: "Uploaded", className: "col-when", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.createdAt) }) },
+          { label: "Uploaded", className: "col-when", render: ({ row }) => el("span", { class: "nowrap muted", text: formatDateTime(row.createdAt) }) },
           { label: "Actions", className: "col-actions", render: ({ row }) => actionButtons(
             can("media:write")
               ? [{ label: "Delete", danger: true, onSelect: () => remove(row) }]
@@ -220,6 +249,7 @@ export function mediaView({ shell, identity }) {
         onPage: (n) => { state.page = n; load(); },
         onPageSize: (n) => { state.pageSize = n; state.page = 1; load(); },
       }));
+    renderBar();
   }
 
   /**
@@ -290,11 +320,14 @@ export function mediaView({ shell, identity }) {
       mount(shell.content,
         el("div", { class: "list-panel" },
           el("div", { class: "list-head" },
-            el("h2", { class: "list-title", text: "Uploaded images" }),
-            can("media:write") ? el("button", { type: "button", class: "btn secondary", text: "Check protection", onclick: (e) => checkProtection(e.currentTarget) }) : null,
+            el("div", { class: "list-heading" },
+              el("h2", { class: "list-title", text: "Uploaded images" }),
+              can("media:write") ? el("p", { class: "muted list-hint", text: "Protected images show a watermarked copy when their link is opened directly. Tick images to change them." }) : null),
+                        el("div", { class: "list-head-actions" },
+            can("media:write") ? el("button", { type: "button", class: "button button-small", text: "Check protection", onclick: (e) => checkProtection(e.currentTarget) }) : null,
             can("media:write") ? adminImageUploader({
               onUploaded: () => { toast("Image uploaded", "success"); load(); },
-            }) : null),
+            }) : null)),
           can("media:write") ? (bar = el("div", { class: "select-bar", role: "toolbar", "aria-label": "Image protection" })) : null,
           host));
       renderBar();

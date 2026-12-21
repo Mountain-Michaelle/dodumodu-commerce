@@ -11,7 +11,7 @@
 // would not also request (the browser then reuses the already-downloaded first photo).
 import { imageUrl, srcsetFor, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS } from '../../dodumodu_site/shared/scripts/imageUrls.js'
 import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/sectionTitles.js'
-import { normalizeStorefront, isSafeFooterHref } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
+import { normalizeStorefront, isSafeFooterHref, SUPPORT_EMAIL, SUPPORT_EMAIL_LABEL } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
@@ -321,9 +321,20 @@ function footerIcon(target, label) {
 }
 
 function footerLinks(storefront, orderEnabled, home) {
-  return storefront.footer.links.flatMap((link) => {
-    const label = link.label.trim()
-    const href = String(link.href ?? '').trim()
+  const supportHref = `mailto:${SUPPORT_EMAIL}`
+  const saved = storefront.footer.links.map((link) => ({ label: link.label.trim(), href: String(link.href ?? '').trim() }))
+  // A saved "Home" link ("/") only reloads this same page on a funnel page, so it is shown as the support email link instead (once:
+  // not at all if the footer already has that email link). Pages saved before this change are fixed on their next build.
+  const hasSupport = saved.some((link) => link.href.toLowerCase() === supportHref)
+  let supportShown = hasSupport
+  return saved.map((link) => {
+    if (link.href !== '/') return link
+    if (supportShown) return { label: '', href: '' }
+    supportShown = true
+    return { label: SUPPORT_EMAIL_LABEL, href: supportHref }
+  }).flatMap((link) => {
+    const label = link.label
+    const href = link.href
     if (!label || !isSafeFooterHref(href)) return []
     if (href === '#order-form' && !orderEnabled) return []
     const target = href.startsWith('/') ? (href === '/' ? home : '') : /^(#|tel:|mailto:)/i.test(href) ? href : ''
