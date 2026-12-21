@@ -84,11 +84,11 @@ wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${
 
 **SEO check after adding it:** Search Console -> URL Inspection -> a product page -> Test live URL -> View tested page; the screenshot and images should load normally.
 
-**Check it:** Media page -> **Check protection** says whether the rule is turning a direct fetch into the watermarked copy.
+**Check it:** Media page -> **Check protection** (it tests a protected image) says whether the rule is turning a direct fetch into the watermarked copy.
 
 ### Things to know
 
-- **Nothing shows until three things are true:** this release is deployed, the image has its copy (new uploads get one; older ones need **Protect existing images**), and the rule above is added. If a link shows no watermark, **Check protection** tells you which one is missing.
+- **Nothing shows until three things are true:** this release is deployed, the image has its copy (new uploads get one; older ones need Protect or Leave open on the Media page), and the rule above is added. If a link shows no watermark, **Check protection** tells you which one is missing.
 - **Give every image a twin first** (select all, Protect or Leave open). An image with no twin gets a 404 when opened directly (it never breaks the storefront, which loads the clean file).
 - **Spoofable by design.** Anyone can fake headers, or screenshot the page. This removes the easy copies, not the determined ones.
 - **Not covered:** direct visits to `/cdn-cgi/image/...` transform URLs and resized `.wNNN` derivative files (this console does not create those).

@@ -265,13 +265,16 @@ export function mediaView({ shell, identity }) {
   async function checkProtection(button) {
     button.disabled = true;
     try {
-      const { media } = await api.get(`/media${qs({ page: 1, pageSize: 1 })}`);
-      const key = media && media[0] && media[0].r2Key;
-      if (!key) { toast("Upload an image first", "error"); return; }
+      // An OPEN image's twin is a plain copy, which is exactly what a direct open returns with or without the rule, so only a protected
+      // image can show whether the rule is working.
+      const { media } = await api.get(`/media${qs({ page: 1, pageSize: 50 })}`);
+      const pick = (media || []).find((row) => row.isProtected);
+      const key = pick && pick.r2Key;
+      if (!key) { toast("Protect an image first (tick one, then Protect selected), then check.", "error", 9000); return; }
       const copyKey = `${key.replace(/\.[^./]+$/, "")}.wm.webp`;
       const [plain, copy] = await Promise.all(
         [key, copyKey].map((k) => fetch(`${IMAGE_BASE}/${k}`, { cache: "no-store" }).then(async (r) => ({ ok: r.ok, size: r.ok ? (await r.blob()).size : 0 }))));
-      if (!copy.ok) toast("This image has no watermarked copy yet. Use “Protect existing images”.", "error", 9000);
+      if (!copy.ok) toast("This image has no watermarked copy yet. Tick it and choose Protect selected.", "error", 9000);
       else if (plain.ok && plain.size === copy.size) toast("Protection is on: a direct open of the image link returns the watermarked copy.", "success", 9000);
       else toast("The watermarked copy exists, but the Cloudflare rule is not turning direct opens into it yet. See docs/image-protection.md.", "error", 12000);
     } catch (err) {
