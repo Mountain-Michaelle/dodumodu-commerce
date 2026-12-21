@@ -42,27 +42,35 @@ assert.deepEqual(chips, ["Protected", "Open", "Open"], "words say the same thing
 
 const boxes = () => [...document.querySelectorAll("input[data-select-id]")];
 assert.equal(boxes().length, 3, "every row can be ticked");
-assert.match(document.querySelector(".select-bar").textContent, /Tick images/);
-assert.ok(![...document.querySelectorAll(".select-bar button")].some((b) => /Protect selected/.test(b.textContent)), "no bulk buttons until something is ticked");
+assert.equal(document.querySelector(".select-bar").hidden, true, "the action bar is hidden until something is ticked");
+assert.equal(document.querySelectorAll(".select-bar button").length, 0);
+assert.ok(document.querySelector("th input[data-select-all]"), "the heading has a select-all checkbox");
+assert.ok([...document.querySelectorAll("button")].every((b) => !/\bbtn\b/.test(b.className)), "buttons use the admin's own button classes");
 
 boxes()[1].checked = true; boxes()[1].dispatchEvent(new dom.window.Event("change"));
 boxes()[2].checked = true; boxes()[2].dispatchEvent(new dom.window.Event("change"));
 const bar = () => document.querySelector(".select-bar");
 assert.match(bar().textContent, /2 selected/);
 const labels = () => [...bar().querySelectorAll("button")].map((b) => b.textContent);
-assert.ok(labels().includes("Protect selected") && labels().includes("Leave selected open") && labels().includes("Clear"), labels().join("|"));
+assert.equal(bar().hidden, false);
+assert.deepEqual(labels(), ["Protect", "Leave open", "Clear"]);
+assert.ok(boxes()[1].closest("tr").classList.contains("is-selected") && !boxes()[0].closest("tr").classList.contains("is-selected"), "ticked rows are highlighted");
+const all = () => document.querySelector("th input[data-select-all]");
+assert.equal(all().indeterminate, true, "some of the page ticked shows the mixed state");
 
 [...bar().querySelectorAll("button")].find((b) => b.textContent === "Clear").click();
-assert.match(bar().textContent, /Tick images/, "Clear empties the selection");
+assert.equal(bar().hidden, true, "Clear empties the selection and hides the bar");
 assert.ok(boxes().every((b) => !b.checked), "and unticks the boxes");
 
 // Select this page, then leave open: the server is asked once per image, protected=false, and never sent a watermark.
-[...bar().querySelectorAll("button")].find((b) => b.textContent === "Select this page").click();
+all().checked = true; all().dispatchEvent(new dom.window.Event("change"));
 assert.match(bar().textContent, /3 selected/);
-[...bar().querySelectorAll("button")].find((b) => b.textContent === "Leave selected open").click();
+assert.equal(all().indeterminate, false);
+[...bar().querySelectorAll("button")].find((b) => b.textContent === "Leave open").click();
 await settle();
 [...document.querySelectorAll("dialog button, [role=dialog] button, .modal button")].find((b) => b.textContent === "Leave open")?.click();
 await settle();
+assert.equal(bar().hidden, true, "after the change the selection is empty");
 assert.deepEqual(sent.map((s) => s[0]), ["/media/1/protection", "/media/2/protection", "/media/3/protection"]);
 assert.ok(sent.every((s) => s[1] === "false"), "leaving open sends protected=false");
 

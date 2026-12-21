@@ -14,7 +14,7 @@ clean file the page downloaded, and a screenshot is always possible; no website 
 
 ## Choosing which images are protected
 
-Media page -> tick images -> **Protect selected** or **Leave selected open** (**Select this page** ticks the whole page; the selection survives paging and search until **Clear**).
+Media page -> tick images (or the heading checkbox for the whole page) -> the bar that appears shows **Protect** / **Leave open** / **Clear**. The selection survives paging and search until cleared.
 Protected images show a dark padlock badge on the thumbnail and a **Protected** label; the rest say **Open**.
 
 - **New uploads are open by default.** (Pass `protectNew: true` to `adminImageUploader` to make a screen protect its uploads instead.)
@@ -89,7 +89,7 @@ wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${
 ### Things to know
 
 - **Nothing shows until three things are true:** this release is deployed, the image has its copy (new uploads get one; older ones need Protect or Leave open on the Media page), and the rule above is added. If a link shows no watermark, **Check protection** tells you which one is missing.
-- **Give every image a twin first** (select all, Protect or Leave open). An image with no twin gets a 404 when opened directly (it never breaks the storefront, which loads the clean file).
+- **Give every image a twin first** (tick the heading checkbox on each page, then Protect or Leave open). An image with no twin gets a 404 when opened directly (it never breaks the storefront, which loads the clean file).
 - **Spoofable by design.** Anyone can fake headers, or screenshot the page. This removes the easy copies, not the determined ones.
 - **Not covered:** direct visits to `/cdn-cgi/image/...` transform URLs and resized `.wNNN` derivative files (this console does not create those).
 - **Untested end-to-end here.** The rule runs on Cloudflare and cannot be exercised from the build; after adding it, open an image link in a new tab (watermark

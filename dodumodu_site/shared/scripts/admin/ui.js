@@ -459,9 +459,11 @@ export function adminTable({ columns, rows, rowKey, onRowClick, empty, loading, 
       el("p", { class: "muted", text: "Try a different search or filter." }));
   }
 
-  const head = el("tr", {}, columns.map((column) => el("th", {
-    class: column.className || "", scope: "col", text: column.label,
-  })));
+  // A column may supply `headRender` to put a control (a select-all checkbox) in its heading; otherwise the heading is its label.
+  const head = el("tr", {}, columns.map((column) => el("th", column.headRender
+    ? { class: column.className || "", scope: "col" }
+    : { class: column.className || "", scope: "col", text: column.label },
+  column.headRender ? column.headRender() : null)));
 
   const body = el("tbody", {}, rows.map((row, index) => {
     const tr = el("tr", {
