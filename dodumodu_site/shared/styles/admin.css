@@ -786,6 +786,29 @@ p:last-child { margin-bottom: 0; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-alt);
 }
 
+/* Protected images: a dark disc with a white padlock on the thumbnail's corner (contrast holds on light or dark photos), plus words in its own column. */
+.thumb-wrap { position: relative; display: inline-block; line-height: 0; }
+.lock-badge {
+  position: absolute; right: -.375rem; bottom: -.375rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.25rem; height: 1.25rem; border-radius: 50%;
+  background: #0f172a; box-shadow: 0 0 0 2px var(--surface);
+}
+.lock-icon { width: .75rem; height: .75rem; display: block; }
+.lock-shackle { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+.lock-body { fill: #fff; }
+.lock-hole { fill: #0f172a; }
+.protect-chip {
+  display: inline-block; padding: .125rem .5rem; border-radius: 999px; font-size: .75rem; font-weight: 600;
+  background: var(--surface-alt); color: var(--text-muted); border: 1px solid var(--border);
+}
+.protect-chip.is-protected { background: #0f172a; color: #fff; border-color: #0f172a; }
+.select-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding: .5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface-alt);
+}
+.select-count { margin-right: auto; font-size: .875rem; color: var(--text-muted); }
+
 .table-state { padding: 3rem 1.5rem; text-align: center; }
 .table-state-title { font-weight: 600; margin-bottom: .25rem; }
 .table-state-error .table-state-title { color: var(--danger); }

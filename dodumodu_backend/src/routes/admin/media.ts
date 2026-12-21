@@ -116,6 +116,21 @@ export function mediaRoutes() {
     ));
   });
 
+  // Protect or open ONE image. `protected=true` needs the watermarked copy the console drew; `protected=false` needs nothing (the server copies the image).
+  route.put("/:id/protection", async (c) => {
+    requirePermissionOf(c, PERMISSIONS.mediaWrite);
+    const form = await c.req.formData().catch(() => null);
+    const wanted = form?.get("protected");
+    if (wanted !== "true" && wanted !== "false") {
+      return c.json({ error: { code: "VALIDATION_ERROR", message: "Say protected=true or protected=false" } }, 400);
+    }
+    const twin = form?.get("watermark");
+    return c.json(await mediaService.setProtection(
+      createDb(c.env.DATABASE_URL), c.env, Number(c.req.param("id")),
+      { protect: wanted === "true", twin: twin && typeof twin !== "string" ? (twin as File) : null },
+    ));
+  });
+
   route.delete("/:id", async (c) => {
     requirePermissionOf(c, PERMISSIONS.mediaWrite);
     // Refused while anything still points at the key; the service says what, so

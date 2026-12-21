@@ -541,6 +541,8 @@ export const media = pgTable("media", {
   height: integer("height"),
   productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
   uploadedBy: text("uploaded_by").notNull().default(""),
+  // true: the twin (key.wm.webp) is the watermarked copy. false: the twin is a plain copy, so a direct open shows the clean image.
+  isProtected: boolean("is_protected").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

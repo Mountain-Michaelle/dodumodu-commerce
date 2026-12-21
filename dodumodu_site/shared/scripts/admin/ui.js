@@ -1265,7 +1265,8 @@ const EXTENSION_FOR_TYPE = {
  * the caller, because "did my upload work" is the question at this exact moment -
  * and a failed upload that says nothing is worse than no uploader at all.
  */
-export function adminImageUploader({ productId, onUploaded, accept = "image/jpeg,image/png,image/webp,image/avif", onError, max = 1, label = "Choose image…" }) {
+export function adminImageUploader({ productId, onUploaded, accept = "image/jpeg,image/png,image/webp,image/avif", onError, max = 1, label = "Choose image…", protectNew = false }) {
+  // protectNew: draw and send the watermarked copy with the upload (the image is then protected). Default false: new images are open until chosen on the Media page.
   // max > 1 lets the operator pick several files in one go (each is resized and uploaded in turn); extra files beyond max are ignored with a note.
   const input = el("input", { type: "file", accept, class: "sr-only", multiple: max > 1 });
   const status = el("span", { class: "upload-status", role: "status" });
@@ -1289,7 +1290,7 @@ export function adminImageUploader({ productId, onUploaded, accept = "image/jpeg
       if (sha256) form.append("sha256", sha256);
       form.append("file", new File([blob], `${base}.${extension}`, { type }));
       // The copy shown only when the image link is opened directly. A failure here never stops the upload.
-      const twin = await watermarkBlob(blob).catch(() => null);
+      const twin = protectNew ? await watermarkBlob(blob).catch(() => null) : null;
       if (twin) form.append("watermark", new File([twin], `${base}.wm.webp`, { type: "image/webp" }));
       if (productId) form.append("productId", String(productId));
       form.append("width", String(width ?? ""));

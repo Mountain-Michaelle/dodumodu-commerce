@@ -69,6 +69,12 @@ export function watermarkKeyFor(key: string): string {
   return `${key.replace(/\.[^./]+$/, "")}.wm.webp`;
 }
 
+/**
+ * A twin is rewritten when an image is protected or opened, so it must not carry the one-year `immutable` header the image itself has:
+ * browsers and the Cloudflare edge would keep showing the old twin. An hour is the longest a change can take to show.
+ */
+const TWIN_CACHE_CONTROL = "public, max-age=3600";
+
 /** A twin is only ever a small WebP drawn by the admin's browser. */
 const WATERMARK_MAX_BYTES = 600 * 1024;
 
@@ -83,7 +89,7 @@ export const mediaService = {
       if (twin.size <= 0 || twin.size > WATERMARK_MAX_BYTES) return false;
       const header = await headerOf(twin);
       if (sniffImageFormat(header) !== "image/webp") return false;
-      await r2Client.putObject(env, watermarkKeyFor(key), await twin.arrayBuffer(), "image/webp");
+      await r2Client.putObject(env, watermarkKeyFor(key), await twin.arrayBuffer(), "image/webp", TWIN_CACHE_CONTROL);
       return true;
     } catch (err) {
       console.error(JSON.stringify({ event: "media_watermark_failed", key, message: err instanceof Error ? err.message : String(err) }));
@@ -91,13 +97,44 @@ export const mediaService = {
     }
   },
 
-  /** Backfill for an image uploaded before twins existed. */
+  /**
+   * Makes the twin a plain copy of the image, so a direct open of the link shows the clean image. The Cloudflare rule sends EVERY direct
+   * open to the twin (it cannot tell which images are protected), so an open image still needs one. Returns false when the image
+   * itself is missing from storage.
+   */
+  async storeOpenCopy(env: Env, key: string): Promise<boolean> {
+    try {
+      const original = await r2Client.getObjectBytes(env, key);
+      if (!original) return false;
+      await r2Client.putObject(env, watermarkKeyFor(key), original.bytes, original.contentType, TWIN_CACHE_CONTROL);
+      return true;
+    } catch (err) {
+      console.error(JSON.stringify({ event: "media_open_copy_failed", key, message: err instanceof Error ? err.message : String(err) }));
+      return false;
+    }
+  },
+
+  /** Backfill for an image uploaded before twins existed. The image is now protected. */
   async attachWatermark(db: Db, env: Env, id: number, twin: File | null | undefined) {
+    return mediaService.setProtection(db, env, id, { protect: true, twin });
+  },
+
+  /**
+   * Protects an image (its twin becomes the watermarked copy drawn in the admin's browser) or opens it (its twin becomes a plain copy).
+   * The twin is written BEFORE the flag changes, so the badge never says something the stored file does not do.
+   */
+  async setProtection(db: Db, env: Env, id: number, change: { protect: boolean; twin?: File | null }) {
     const row = await mediaRepo.findById(db, id);
     if (!row) throw new NotFoundError("Media", id);
-    const stored = await mediaService.storeWatermark(env, row.r2Key, twin);
-    if (!stored) throw new ValidationError("That watermark copy is not a small WebP image", { watermark: ["Unusable watermark image"] });
-    return { stored: true };
+    if (change.protect) {
+      const stored = await mediaService.storeWatermark(env, row.r2Key, change.twin);
+      if (!stored) throw new ValidationError("That watermark copy is not a small WebP image", { watermark: ["Unusable watermark image"] });
+    } else {
+      const stored = await mediaService.storeOpenCopy(env, row.r2Key);
+      if (!stored) throw new ValidationError("The image itself could not be read from storage", { id: ["Image missing from storage"] });
+    }
+    await mediaRepo.setProtected(db, id, change.protect);
+    return { stored: true, protected: change.protect };
   },
 
   /**
@@ -207,8 +244,12 @@ export const mediaService = {
   ): Promise<{ row: MediaRow; created: boolean }> {
     const { key, format, dimensions } = await mediaService.prepareUpload(file, config);
     await r2Client.putObject(env, key, await file.arrayBuffer(), format);
-    await mediaService.storeWatermark(env, key, options.watermark);
+    // New uploads are OPEN unless the caller sends a watermarked copy: the twin is then a plain copy (or the watermarked one), so the
+    // Cloudflare rule always finds a file. A twin that could not be stored leaves the flag false.
+    const protectedNow = await mediaService.storeWatermark(env, key, options.watermark);
+    if (!protectedNow) await mediaService.storeOpenCopy(env, key);
     return mediaRepo.register(db, {
+      isProtected: protectedNow,
       r2Key: key,
       // The SNIFFED type, not the declared one. Everything downstream - the object
       // metadata, the content type the delivery domain serves - follows from what

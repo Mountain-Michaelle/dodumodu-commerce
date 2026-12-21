@@ -177,3 +177,51 @@ test("a WebP twin is stored under the twin key; anything else, or nothing, is ig
   assert.equal(await mediaService.storeWatermark(c.env, "uploads/a.jpg", fileOf(new Uint8Array(0), "e.webp", "image/webp")), false, "empty");
   assert.deepEqual(c.puts, {});
 });
+
+/* Protect / open: the twin always exists (the Cloudflare rule sends every direct open to it); only what is IN it differs. */
+import { mediaRepo } from "../data/mediaRepo";
+
+function store(objects: Record<string, { type: string; bytes: Uint8Array }>) {
+  const writes: Record<string, { type: string; cache?: string; size: number }> = {};
+  const env = {
+    MEDIA_BUCKET: {
+      get: async (k: string) => (objects[k] ? { arrayBuffer: async () => objects[k].bytes.buffer, httpMetadata: { contentType: objects[k].type } } : null),
+      put: async (k: string, b: ArrayBuffer, o: { httpMetadata: { contentType: string; cacheControl: string } }) => {
+        writes[k] = { type: o.httpMetadata.contentType, cache: o.httpMetadata.cacheControl, size: b.byteLength };
+      },
+    },
+  } as never;
+  return { env, writes };
+}
+
+test("an open image's twin is a plain copy of the image, with the image's own type and a short cache time", async () => {
+  const s = store({ "uploads/a.jpg": { type: "image/jpeg", bytes: jpegBytes(40, 30) } });
+  assert.equal(await mediaService.storeOpenCopy(s.env, "uploads/a.jpg"), true);
+  assert.equal(s.writes["uploads/a.wm.webp"].type, "image/jpeg");
+  assert.equal(s.writes["uploads/a.wm.webp"].size, jpegBytes(40, 30).byteLength);
+  assert.equal(s.writes["uploads/a.wm.webp"].cache, "public, max-age=3600", "a twin changes, so it must not be immutable");
+  assert.equal(await mediaService.storeOpenCopy(s.env, "uploads/missing.jpg"), false);
+});
+
+test("setProtection writes the twin first and only then flips the flag; a bad twin or missing image changes nothing", async () => {
+  const flags: Array<[number, boolean]> = [];
+  const original = { find: mediaRepo.findById, set: mediaRepo.setProtected };
+  mediaRepo.findById = (async (_db: unknown, id: number) => (id === 7 ? { id: 7, r2Key: "uploads/a.jpg" } : null)) as never;
+  mediaRepo.setProtected = (async (_db: unknown, id: number, v: boolean) => { flags.push([id, v]); }) as never;
+  try {
+    const s = store({ "uploads/a.jpg": { type: "image/jpeg", bytes: jpegBytes(40, 30) } });
+    assert.deepEqual(await mediaService.setProtection({} as never, s.env, 7, { protect: false }), { stored: true, protected: false });
+    assert.deepEqual(flags, [[7, false]]);
+    const twin = fileOf(webpLossyBytes(120, 80), "wm.webp", "image/webp");
+    assert.deepEqual(await mediaService.setProtection({} as never, s.env, 7, { protect: true, twin }), { stored: true, protected: true });
+    assert.equal(s.writes["uploads/a.wm.webp"].type, "image/webp");
+    assert.deepEqual(flags, [[7, false], [7, true]]);
+    await assert.rejects(() => mediaService.setProtection({} as never, s.env, 7, { protect: true, twin: null }), /small WebP/);
+    await assert.rejects(() => mediaService.setProtection({} as never, store({}).env, 7, { protect: false }), /could not be read/);
+    await assert.rejects(() => mediaService.setProtection({} as never, s.env, 99, { protect: true, twin }), /not found|Media/i);
+    assert.equal(flags.length, 2, "no failed change touched the flag");
+  } finally {
+    mediaRepo.findById = original.find;
+    mediaRepo.setProtected = original.set;
+  }
+});
