@@ -91,10 +91,13 @@ const count = (s, needle) => s.split(needle).length - 1;
 
 // Earlier builds of this script wrote the sidebar gating with fixed minified names. Undo exactly that text first
 // so a bundle that already carries it is re-patched by gateNav() instead of keeping the fragile version.
+// The "Background jobs" item (Settings) exists only in site builds that have the cron switch; gating it is optional so a console without it still patches.
+const BACKGROUND_NAV = ['{id:"background",label:"Background jobs"}', '{id:"background",label:"Background jobs",perm:"settings.manage"}'];
+
 const LEGACY_NAV = [
   ['{id:"media",label:"Media"}', '{id:"media",label:"Media",perm:"media.view"}'],
   ['{id:"blocks",label:"Blocked"}', '{id:"blocks",label:"Blocked",perm:"blocks.manage"}'],
-  ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"},{id:"background",label:"Background jobs"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"},{id:"background",label:"Background jobs",perm:"settings.manage"}'],
+  ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"}'],
   ['e("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(h=>e("div",{class:"nav-group"},e("h2",{class:"nav-group-title",text:h.group}),e("ul",{class:"nav-list"},h.items.map(f=>{',
    'e("nav",{class:"sidebar-nav","aria-label":"Sections"},Zt.map(h=>({...h,items:h.items.filter(f=>__aaAllowed(t,f))})).filter(h=>h.items.length).map(h=>e("div",{class:"nav-group"},e("h2",{class:"nav-group-title",text:h.group}),e("ul",{class:"nav-list"},h.items.map(f=>{'],
   ['{content:r,toolbar:u,titleFor(h){',
@@ -134,14 +137,17 @@ export function gateNav(js) {
   const steps = [
     ['{id:"media",label:"Media"}', '{id:"media",label:"Media",perm:"media.view"}'],
     ['{id:"blocks",label:"Blocked"}', '{id:"blocks",label:"Blocked",perm:"blocks.manage"}'],
-    ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"},{id:"background",label:"Background jobs"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"},{id:"background",label:"Background jobs",perm:"settings.manage"}'],
+    ['{id:"discounts",label:"Discount tiers"},{id:"payment",label:"Payment rules"}', '{id:"discounts",label:"Discount tiers",perm:"settings.manage"},{id:"payment",label:"Payment rules",perm:"settings.manage"}'],
     ...(sidebar ? [[sidebar[0], sidebar[0].replace(`${list}.map(${sidebar[2]}=>${sidebar[1]}(`, `${list}.map(${sidebar[2]}=>({...${sidebar[2]},items:${sidebar[2]}.items.filter(__aaI=>__aaAllowed(${ident},__aaI))})).filter(${sidebar[2]}=>${sidebar[2]}.items.length).map(${sidebar[2]}=>${sidebar[1]}(`)]] : []),
+    [BACKGROUND_NAV[0], BACKGROUND_NAV[1]],
     [routeFrom, `{isHidden:h=>{try{let f=${list}.flatMap(g=>g.items).find(g=>g.id===h);return!!f&&!__aaAllowed(${ident},f)}catch{return!1}},firstVisible:()=>{try{let f=${list}.flatMap(g=>g.items).find(g=>__aaAllowed(${ident},g));return f&&f.id}catch{return void 0}},content:${content},toolbar:${toolbar},titleFor(${titleArg}){`],
     [`var ${list}=[{group:"Catalogue"`, `function __aaAllowed(i,f){try{return!f.perm||!i||i.role==="admin"||!Array.isArray(i.v2perms)||i.v2perms.includes(f.perm)}catch{return!0}}var ${list}=[{group:"Catalogue"`],
   ];
+  const optional = new Set([BACKGROUND_NAV[0]]);
   let out = js;
   for (const [from, to] of steps) {
     if (out.includes(to)) continue;                                  // already applied
+    if (optional.has(from) && count(out, from) === 0) continue;      // an item this build of the site may not have
     if (count(out, from) !== 1) return null;                         // does not line up: apply nothing
     out = out.replace(from, () => to);
   }
