@@ -62,6 +62,7 @@ import { loadFlow } from "./flows";
 import { orderV2Routes } from "../routes/admin/ordersV2";
 import { recordLoginSuccess, recordRateLimited, recordUserCreated, type EventCtx } from "./security-events";
 import { swallow, swallowNull, logError, logWarn } from "../shared/logger";
+import { reportRateLimited, eventFromContext } from "../services/rateLimitAlerts";
 
 type AppEnv = { Bindings: AuthEnv };
 
@@ -130,6 +131,10 @@ async function notifyRateLimited(c: Context<AppEnv>): Promise<void> {
       email = typeof body.email === "string" ? body.email : null;
     }
     await recordRateLimited(s.db, eventCtx(c), email);
+    // The bell entry above is only for real accounts (so a typist learns nothing); the admin's EMAIL covers every lockout, with the facts.
+    await reportRateLimited(c.env as never, eventFromContext(c as never, "sign_in",
+      "Too many sign-in attempts: the sign-in was locked for this device or network.",
+      { who: email ? `${email} (tried to sign in)` : null }));
   } catch (e) {
     logError("rate_limit_notification_failed", e);   // observing a 429 must never change the 429
   }

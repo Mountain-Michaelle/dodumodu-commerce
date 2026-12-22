@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import { createDb } from "../db";
 import { cartQuoteSchema, cartCheckoutSchema } from "../validation/cartSchema";
+import { alertRateLimited } from "../services/rateLimitAlerts";
 import { cartService, CartError, isCartReference } from "../services/cartService";
 import { verifyTurnstileOutcome } from "./orders";
 import { logError } from "../shared/logger";
@@ -55,6 +56,7 @@ cartRoute.post("/api/cart/checkout", async (c) => {
     return c.json(result, 200, { "Cache-Control": "no-store" });
   } catch (err) {
     if (err instanceof CartError) {
+      if (err.status === 429) alertRateLimited(c, "cart_open", err.message);
       return c.json({ error: err.code, message: err.message, ...(err.code === "cart_changed" ? { quote: err.detail } : {}) }, err.status as 400);
     }
     logError("cart_checkout_unhandled", err, {});
