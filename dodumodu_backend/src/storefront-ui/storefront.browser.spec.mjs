@@ -1092,17 +1092,17 @@ test("Highlighted packages: ember border and ribbon from the admin's badge, a li
   assert.equal(seen[2].nudge, "Add 1 more for 39% off");
   assert.equal(seen[3].nudge, "", "top tier reached: the line empties, it never says 0 more");
   for (const s of seen) {
-    assert.deepEqual(s.cards, first.cards, "every card keeps its height at every quantity");
-    assert.equal(s.form, first.form, "the field under the quantity box stays where it was");
+    s.cards.forEach((h, i) => assert.ok(Math.abs(h - first.cards[i]) < 1, "every card keeps its height at every quantity"));
+    assert.ok(Math.abs(s.form - first.form) < 1, `the field under the quantity box stays where it was (${s.form} vs ${first.form}; under a pixel is font rounding, a real jump was 54)`);
   }
-  assert.deepEqual(before.cards, first.cards, "choosing a package does not resize the cards either");
+  before.cards.forEach((h, i) => assert.ok(Math.abs(h - first.cards[i]) < 1, "choosing a package does not resize the cards either"));
   assert.ok(heights.size <= 1, "all cards are the same height, with or without a discount to show");
   // a package with no discount: nothing is offered, the space stays
   await page.locator("label[for='package-2']").click();
   await page.waitForTimeout(100);
   const plain = await snap();
   assert.equal(plain.nudge, "");
-  assert.equal(plain.form, first.form, "the form does not move for a package with no discounts");
+  assert.ok(Math.abs(plain.form - first.form) < 1, "the form does not move for a package with no discounts");
   // reduced motion stills the embers
   const ctx2 = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, reducedMotion: "reduce" });
   const p2 = await ctx2.newPage();
