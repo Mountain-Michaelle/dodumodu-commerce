@@ -10,15 +10,21 @@ export interface UserRow {
   role: string; isActive: boolean; isStaff: boolean; isSuperuser: boolean;
   lastLogin: string | null; dateJoined: string; permsVersion: number;
   permCount: number; enrolled: boolean;
+  /** Created by an admin but never redeemed: no authenticator set up and never signed in. */
+  pending: boolean;
+  /** Pending, and the sign-up window has run out, so they can no longer finish without a refresh. */
+  expired: boolean;
+  enrollUntil: string | null;
 }
 
-export async function listUsers(db: Db, opts: { role?: string; active?: string; q?: string; limit?: number; offset?: number }) {
+export async function listUsers(db: Db, opts: { role?: string; active?: string; pending?: string; q?: string; limit?: number; offset?: number }) {
   const limit = Math.max(1, Math.min(100, opts.limit ?? 50));
   const offset = Math.max(0, opts.offset ?? 0);
   const conds: string[] = [];
   if (opts.role === "admin" || opts.role === "mono" || opts.role === "general") conds.push(`u.role = '${opts.role}'`);
   if (opts.active === "true") conds.push(`u.is_active = true`);
   if (opts.active === "false") conds.push(`u.is_active = false`);
+  if (opts.pending === "true") conds.push(`(u.totp_secret_enc IS NULL AND u.last_login IS NULL)`);
   const term = (opts.q || "").trim().slice(0, 80);
   // where is allow-list built above (role/active literals only), never raw input.
   // Always a WHERE (TRUE when unfiltered) so the search clause below can never appear without one.
@@ -37,7 +43,10 @@ export async function listUsers(db: Db, opts: { role?: string; active?: string; 
       u.last_login::text AS "lastLogin", u.date_joined::text AS "dateJoined",
       u.perms_version AS "permsVersion",
       (SELECT count(*)::int FROM aa_user_permissions p WHERE p.user_id = u.id) AS "permCount",
-      (u.totp_secret_enc IS NOT NULL) AS enrolled
+      (u.totp_secret_enc IS NOT NULL) AS enrolled,
+      (u.totp_secret_enc IS NULL AND u.last_login IS NULL) AS pending,
+      (u.totp_secret_enc IS NULL AND u.last_login IS NULL AND COALESCE(u.enroll_window_until <= now(), true)) AS expired,
+      u.enroll_window_until::text AS "enrollUntil"
     FROM aa_users u ${sql.raw(where)} ${search}
     ORDER BY u.date_joined DESC LIMIT ${sql.raw(String(limit))} OFFSET ${sql.raw(String(offset))}`);
   const total = await q1<{ n: number }>(db, sql`
@@ -53,7 +62,10 @@ export async function getUserDetail(db: Db, id: string) {
       u.last_login::text AS "lastLogin", u.date_joined::text AS "dateJoined",
       u.perms_version AS "permsVersion",
       (SELECT count(*)::int FROM aa_user_permissions p WHERE p.user_id = u.id) AS "permCount",
-      (u.totp_secret_enc IS NOT NULL) AS enrolled
+      (u.totp_secret_enc IS NOT NULL) AS enrolled,
+      (u.totp_secret_enc IS NULL AND u.last_login IS NULL) AS pending,
+      (u.totp_secret_enc IS NULL AND u.last_login IS NULL AND COALESCE(u.enroll_window_until <= now(), true)) AS expired,
+      u.enroll_window_until::text AS "enrollUntil"
     FROM aa_users u WHERE u.id = ${id}::uuid`);
   if (!user) return null;
   const grants = await q<{ perm: string }>(db, sql`SELECT perm FROM aa_user_permissions WHERE user_id = ${id}::uuid ORDER BY perm`);

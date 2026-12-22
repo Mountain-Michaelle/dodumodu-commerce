@@ -20,6 +20,28 @@ async function listStaff(db: Db): Promise<StaffRow[]> {
   return db.select().from(adminStaff).where(eq(adminStaff.active, true)).orderBy(adminStaff.name);
 }
 
+export interface Assignee { email: string; name: string }
+
+/**
+ * Everyone an order can be assigned to: every ACTIVE account in the admin user table (admins, staff, mini admins), plus anyone still
+ * listed in the older admin_staff table, one entry per email (the account's own name wins). The picker used to read admin_staff alone,
+ * which holds almost nobody now, so it showed a single person and search could find no one else.
+ * A name is the first + last name when set, otherwise the username, otherwise the email.
+ */
+async function listAssignees(db: Db): Promise<Assignee[]> {
+  const [accounts, legacy] = await Promise.all([
+    q<{ email: string; name: string }>(db, sql`
+      SELECT lower(email) AS email,
+             COALESCE(NULLIF(btrim(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')), ''), NULLIF(btrim(username), ''), email) AS name
+        FROM aa_users WHERE is_active ORDER BY 2 LIMIT 500`),
+    listStaff(db),
+  ]);
+  const byEmail = new Map<string, Assignee>();
+  for (const a of accounts) byEmail.set(a.email, { email: a.email, name: a.name });
+  for (const s of legacy) { const e = s.email.toLowerCase(); if (!byEmail.has(e)) byEmail.set(e, { email: e, name: s.name }); }
+  return [...byEmail.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The assignment history of one order, newest first - the "who set it and
  * when" the order modal shows. Bounded by the order's own (short) trail. */
 async function listForOrder(db: Db, orderId: number): Promise<AssignmentRow[]> {
@@ -167,5 +189,5 @@ async function autoAssignToPrimary(db: Db, orderId: number): Promise<string | nu
 }
 
 export const assignmentRepo = {
-  autoAssignToPrimary, listStaff, listForOrder, conflictingAssignee, assignOrder, unassignOrder, writeHistory,
+  autoAssignToPrimary, listStaff, listAssignees, listForOrder, conflictingAssignee, assignOrder, unassignOrder, writeHistory,
 };
