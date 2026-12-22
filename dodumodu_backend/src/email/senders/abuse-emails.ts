@@ -27,7 +27,7 @@ async function deliver(
 ): Promise<MailResult> {
   const apiKey = (env.RESEND_API_KEY ?? "").trim();
   if (to.length === 0 || !apiKey) return "skipped";
-  const provider = resendProvider(apiKey, fromForEnv(rawEnv(env)));
+  const provider = resendProvider(apiKey, fromForEnv(rawEnv(env), "alerts"));
   const results = await Promise.all(to.map((addr, i) =>
     provider.send(addr, mail.subject, mail.text, `${mail.idempotencyKey}:${i}`, mail.html).catch(() => false)));
   const ok = results.some(Boolean);

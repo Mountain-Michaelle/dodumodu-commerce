@@ -12,7 +12,7 @@ export interface OrderFailureData {
 
 export function orderFailureTemplate(data: OrderFailureData): { subject: string; text: string; idempotencyKey: string } {
   const { reason, detail, customerName, quantity, productId, state, idempotencyKey: idempotencyKeyRaw } = data;
-  const subject = `[ORDER NOT SAVED] ${clean(reason, 40)} · ${clean(customerName, 60)} · ${clean(quantity, 6)}x product ${clean(productId, 12)} · ${clean(state, 30)}`;
+  const subject = `Action needed, order not saved (${clean(reason, 40)}): ${clean(customerName, 60)} · ${clean(quantity, 6)}x product ${clean(productId, 12)} · ${clean(state, 30)}`;
   const lines: string[] = [
     `customerName: ${clean(customerName, 1000)}`,
     `quantity: ${clean(quantity, 1000)}`,

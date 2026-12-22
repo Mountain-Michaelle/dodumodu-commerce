@@ -43,7 +43,7 @@ export function resendProvider(apiKey: string, from: string): EmailProvider {
         operation: "email.send",
         status: lastStatus,
         attempts: 2,
-        from_domain: from.split("@")[1] ?? null,
+        from_domain: fromDomain(from),
         detail: scrub(lastDetail, 200),
       }));
       return false;
@@ -92,9 +92,27 @@ export function providerForEnv(
   return providerFor(apiKey, from);
 }
 
-/** From address override (env AUTH_FROM_EMAIL). Must be a Resend-verified domain/sender. */
-export function fromForEnv(env: Record<string, string | undefined>): string {
-  return env.AUTH_FROM_EMAIL ?? "auth@example.com";
+/**
+ * Which kind of mail this is, so each can come from its own address on the verified domain (and be filtered on its own):
+ *   auth   - sign-in codes, device/permission/security notices to a person's own account   (AUTH_FROM_EMAIL)
+ *   orders - the copy of every order and the "order not saved" alert                       (ORDERS_FROM_EMAIL)
+ *   alerts - held-as-spam orders and rotating-phone (RPF) alerts                            (ALERTS_FROM_EMAIL)
+ * Each value may be a plain address or "Display Name <address>". A stream that is not configured falls back to AUTH_FROM_EMAIL, so
+ * setting only that one keeps every mail working exactly as before.
+ */
+export type EmailStream = "auth" | "orders" | "alerts";
+const STREAM_VAR: Record<EmailStream, string> = { auth: "AUTH_FROM_EMAIL", orders: "ORDERS_FROM_EMAIL", alerts: "ALERTS_FROM_EMAIL" };
+
+/** From address for a stream. Must be on a Resend-verified domain. */
+export function fromForEnv(env: Record<string, string | undefined>, stream: EmailStream = "auth"): string {
+  const own = (env[STREAM_VAR[stream]] ?? "").trim();
+  return own || (env.AUTH_FROM_EMAIL ?? "").trim() || "auth@example.com";
+}
+
+/** The sending domain of a From value ("Name <a@b.com>" or "a@b.com"), for logs; never the local part. */
+export function fromDomain(from: string): string | null {
+  const m = /@([^>\s]+)>?\s*$/.exec(from.trim());
+  return m ? m[1] : null;
 }
 
 /** Send inside waitUntil; never throws into the request path. */

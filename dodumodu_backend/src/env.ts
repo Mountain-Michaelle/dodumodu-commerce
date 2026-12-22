@@ -170,6 +170,10 @@ export type Env = {
   TURNSTILE_SECRET: string;
   /** From address for login codes. Must be a Resend-verified sender/domain. */
   AUTH_FROM_EMAIL: string;
+  /** Optional separate From for order mail (the order copy, "order not saved"). Falls back to AUTH_FROM_EMAIL. */
+  ORDERS_FROM_EMAIL?: string;
+  /** Optional separate From for held-spam and rotating-phone alerts. Falls back to AUTH_FROM_EMAIL. */
+  ALERTS_FROM_EMAIL?: string;
   /**
    * Optional. Every verified order is also emailed here (comma-separated, max 3) the moment
    * it reaches the backend, independent of the database. Empty/unset = feature skipped.

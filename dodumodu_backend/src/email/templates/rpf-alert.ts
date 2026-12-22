@@ -19,7 +19,7 @@ export interface RpfAlertData {
 /** One device or address ordering under many different phone numbers (a "rotating phone flood"). Informational only. */
 export function rpfAlertTemplate(data: RpfAlertData): { subject: string; text: string; html: string; idempotencyKey: string } {
   const what = data.scope === "ip" ? "internet address" : "device";
-  const subject = `[RPF SUSPECT] ${data.distinctPhones} different phones from one ${data.scope === "ip" ? "address" : "device"}`;
+  const subject = `Security alert: ${data.distinctPhones} different phones from one ${data.scope === "ip" ? "address" : "device"}`;
   const facts: Array<readonly [string, string]> = [
     ["IP", data.ip ?? "unknown"],
     ["Device", data.deviceId ?? "none"],

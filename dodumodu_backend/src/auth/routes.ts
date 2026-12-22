@@ -277,7 +277,7 @@ authRoute.post("/request", async (c) => guarded(c, async () => {
   if (out.sendDeniedAlert) {
     const provider = providerForEnv(secrets.resendApiKey, (c.env as { ALLOW_TEST_IP?: string }).ALLOW_TEST_IP, fromForEnv(c.env));
     sendInBackground(c as never, provider, out.sendDeniedAlert.to,
-      "Sign-in attempt on an unrecognized device",
+      "Dodumo: sign-in attempt on an unrecognized device",
       "Someone just tried to sign in to your admin account from a device we do not recognize. " +
         "No code was sent. If this wasn't you, no action is needed.",
       `denied:${out.sendDeniedAlert.to}`);
@@ -369,7 +369,7 @@ authRoute.post("/lost-email", async (c) => guarded(c, async () => {
   if (out.alertTo) {
     const provider = providerForEnv(secrets.resendApiKey, (c.env as { ALLOW_TEST_IP?: string }).ALLOW_TEST_IP, fromForEnv(c.env));
     sendInBackground(c as never, provider, out.alertTo,
-      "Account recovery request",
+      "Dodumo: account recovery request",
       "Someone asked for help recovering access to your account. " +
         "If this was you, our team will contact you using the details we have on file. " +
         "If this wasn't you, no action is needed.",

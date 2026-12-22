@@ -69,7 +69,7 @@ async function deliver(
   if (to.length === 0) return "skipped";
   const apiKey = (env.RESEND_API_KEY ?? "").trim();
   if (!apiKey) return "skipped";
-  const provider = resendProvider(apiKey, fromForEnv(env as unknown as Record<string, string | undefined>));
+  const provider = resendProvider(apiKey, fromForEnv(env as unknown as Record<string, string | undefined>, "orders"));
   const results = await Promise.all(to.map((addr, i) =>
     provider.send(addr, subject, text, `${key}:${i}`).catch(() => false)));
   const ok = results.some(Boolean);
@@ -81,7 +81,7 @@ async function deliver(
 export async function sendOrderBackup(env: Env, order: OrderPayload, meta: OrderMailMeta): Promise<MailResult> {
   try {
     const to = recipients((env as unknown as Record<string, string | undefined>).ORDER_BACKUP_EMAIL);
-    return await deliver(env, to, `[ORDER] ${subjectOrder(order)}`,
+    return await deliver(env, to, `New order: ${subjectOrder(order)}`,
       `A new order reached the backend. Saved independently of the database.\n\n${orderLines(order, meta)}\n`,
       `order-backup:${clean(order.idempotencyKey, 100)}`);
   } catch (err) {
@@ -119,7 +119,7 @@ export async function sendOrderFailureAlert(
     const admin = await adminEmail(db);
     const fallback = recipients((env as unknown as Record<string, string | undefined>).ORDER_BACKUP_EMAIL);
     const to = [...new Set([...(admin ? [admin] : []), ...(admin ? [] : fallback)])];
-    return await deliver(env, to, `[ORDER NOT SAVED] ${clean(reason, 40)} · ${subjectOrder(order)}`,
+    return await deliver(env, to, `Action needed, order not saved (${clean(reason, 40)}): ${subjectOrder(order)}`,
       `An order was received but could NOT be saved. Contact the customer or enter it manually.\n\n` +
       `reason: ${clean(reason, 80)}\nerror: ${clean(detail, 300)}\n\n${orderLines(order, meta)}\n`,
       `order-failed:${clean(order.idempotencyKey, 100)}:${clean(reason, 30)}`);

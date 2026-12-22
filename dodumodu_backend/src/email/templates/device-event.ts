@@ -6,7 +6,7 @@ export interface DeviceEventData {
 
 export function deviceEventTemplate(data: DeviceEventData): { subject: string; text: string } {
   const { kind } = data;
-  const subject = kind === "invited" ? "A new device was invited" : "A new device was registered";
+  const subject = kind === "invited" ? "Dodumo: a new device was invited" : "Dodumo: a new device was registered";
   const text =
     kind === "invited"
       ? "A trusted-device invite was created for your admin account. It works once and expires in 15 minutes."

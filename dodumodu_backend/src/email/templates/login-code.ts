@@ -55,5 +55,5 @@ export function loginCodeTemplate(data: LoginCodeData): { subject: string; text:
     `,
   });
 
-  return { subject: "Your sign-in code", text, html };
+  return { subject: "Your Dodumo sign-in code", text, html };
 }

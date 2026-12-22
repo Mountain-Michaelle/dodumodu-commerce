@@ -175,9 +175,9 @@ test(`${N} simultaneous orders + duplicate retries + admin sign-ins: no crash, n
   assert.deepEqual(spread, { ips: N, devices: N, phones: N },
     "a viral crowd: every order is from a different IP, device and phone, so no per-IP/phone limit applies");
 
-  const backups = emails.filter((m) => m.to === env.ORDER_BACKUP_EMAIL && m.subject.startsWith("[ORDER]"));
+  const backups = emails.filter((m) => m.to === env.ORDER_BACKUP_EMAIL && m.subject.startsWith("New order:"));
   assert.equal(new Set(backups.map((m) => m.key)).size, N, "one backup email (idempotency key) per distinct order");
-  assert.equal(emails.filter((m) => m.subject.startsWith("[ORDER NOT SAVED]")).length, 0, "no failure alert when everything saved");
+  assert.equal(emails.filter((m) => m.subject.startsWith("Action needed, order not saved")).length, 0, "no failure alert when everything saved");
 
   const notified = await q1<{ n: number }>(db, sql`
     SELECT count(*)::int AS n FROM admin_notifications
@@ -230,8 +230,8 @@ test("database rejecting a share of orders mid-storm: every rejected order still
 
     const keysOf = (pred: (m: { to: string; subject: string }) => boolean) =>
       new Set(emails.filter(pred).map((m) => m.key.replace(/:\d+$/, "")));
-    const backupKeys = keysOf((m) => m.to === env.ORDER_BACKUP_EMAIL && m.subject.startsWith("[ORDER]"));
-    const alertKeys = keysOf((m) => m.to === primary.email && m.subject.startsWith("[ORDER NOT SAVED]"));
+    const backupKeys = keysOf((m) => m.to === env.ORDER_BACKUP_EMAIL && m.subject.startsWith("New order:"));
+    const alertKeys = keysOf((m) => m.to === primary.email && m.subject.startsWith("Action needed, order not saved"));
     assert.equal(backupKeys.size, M, "every order, saved or not, was captured by email");
     assert.equal(alertKeys.size, rejected.length, "every rejected order alerted the DB admin exactly once");
   } finally {

@@ -12,7 +12,7 @@ const held = {
 
 test("held-order mail: escapes everything a customer typed, has a text part, and a stable idempotency key", () => {
   const m = heldOrderTemplate(held);
-  assert.match(m.subject, /^\[HELD - SPAM\?\]/);
+  assert.match(m.subject, /^Held for review, possible spam:/);
   assert.ok(!m.html.includes("<img src=x"), "customer markup is not injected into the HTML");
   assert.ok(!m.html.includes("<script>x"), "payload markup is not injected into the HTML");
   assert.ok(m.html.includes("&lt;img src=x onerror=alert(1)&gt;") || !m.html.includes("onerror="), "shown as inert text");
@@ -26,7 +26,7 @@ test("held-order mail: escapes everything a customer typed, has a text part, and
 test("rpf mail: says nothing was blocked, names the device and address, and keys on the alert id", () => {
   const m = rpfAlertTemplate({ id: 3, scope: "device", distinctPhones: 4, orderCount: 5, windowMinutes: 60, ip: "198.51.100.9", deviceId: "d-9",
     browser: "Safari on iPhone", clientKind: "browser", orderIds: [10, 11, 12], raisedAt: "2026-11-13T00:00:00Z" });
-  assert.equal(m.subject, "[RPF SUSPECT] 4 different phones from one device");
+  assert.equal(m.subject, "Security alert: 4 different phones from one device");
   assert.match(m.text, /STORED normally and nothing was blocked/);
   assert.match(m.text, /Order ids: 10, 11, 12/);
   assert.match(m.html, /198\.51\.100\.9/);
