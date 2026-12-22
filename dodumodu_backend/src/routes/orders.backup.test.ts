@@ -109,7 +109,7 @@ test("every order is emailed to ORDER_BACKUP_EMAIL with its details, once, and n
   assert.equal(sent.length, 1, "exactly one email for a saved order (no failure alert)");
   const m = sent[0];
   assert.equal(m.to, BACKUP);
-  assert.match(m.subject, /^\[ORDER\] Ada Obi/);
+  assert.match(m.subject, /^New order: Ada Obi/);
   for (const needle of ["Ada Obi", "08031234567", "12 Backup Street, Ikeja", "Lagos", "quantity: 2", key]) {
     assert.ok(m.text.includes(needle), `email contains ${needle}`);
   }
@@ -155,9 +155,9 @@ test("database REJECTS the order: backup copy still goes out AND the DB admin ge
     const backup = sent.filter((m) => m.to === BACKUP);
     const alert = sent.filter((m) => m.to === adminEmail);
     assert.equal(backup.length, 1, "the independent copy was sent");
-    assert.match(backup[0].subject, /^\[ORDER\]/);
+    assert.match(backup[0].subject, /^New order:/);
     assert.equal(alert.length, 1, "the admin in the database was alerted");
-    assert.match(alert[0].subject, /^\[ORDER NOT SAVED\] order_not_saved/);
+    assert.match(alert[0].subject, /^Action needed, order not saved \(order_not_saved\)/);
     assert.ok(alert[0].text.includes("connection terminated unexpectedly"));
     for (const needle of ["Ada Obi", "08031234567", "12 Backup Street, Ikeja", key]) assert.ok(alert[0].text.includes(needle));
     assert.ok(!alert[0].text.includes("good-token-xyz"));

@@ -19,7 +19,7 @@ export interface HeldOrderData {
 
 /** An order held back because its phone number looks like a flood. Sent to SPAM_ORDER_EMAIL. */
 export function heldOrderTemplate(data: HeldOrderData): { subject: string; text: string; html: string; idempotencyKey: string } {
-  const subject = `[HELD - SPAM?] ${clean(data.customerName, 60)} · ${clean(data.phone, 20)}`;
+  const subject = `Held for review, possible spam: ${clean(data.customerName, 60)} · ${clean(data.phone, 20)}`;
   const facts: Array<readonly [string, string]> = [
     ["Reason", clean(data.reason, 300)],
     ["Reference shown to customer", clean(data.reference, 40)],

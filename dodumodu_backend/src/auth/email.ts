@@ -12,6 +12,7 @@ export {
   providerFor,
   providerForEnv,
   fromForEnv,
+  fromDomain,
   sendInBackground,
 } from "../email/provider";
 

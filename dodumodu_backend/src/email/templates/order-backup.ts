@@ -12,7 +12,7 @@ export interface OrderBackupData {
 
 export function orderBackupTemplate(data: OrderBackupData): { subject: string; text: string; idempotencyKey: string } {
   const { customerName, quantity, packages, productId, state, idempotencyKey } = data;
-  const subject = `[ORDER] ${clean(customerName, 60)} · ${clean(quantity, 6)}x product ${clean(productId, 12)} · ${clean(state, 30)}`;
+  const subject = `New order: ${clean(customerName, 60)} · ${clean(quantity, 6)}x product ${clean(productId, 12)} · ${clean(state, 30)}`;
   const lines: string[] = [
     `customerName: ${clean(customerName, 1000)}`,
     `quantity: ${clean(quantity, 1000)}`,

@@ -43,7 +43,7 @@ async function deliver(
   if (to.length === 0) return "skipped";
   const apiKey = (env.RESEND_API_KEY ?? "").trim();
   if (!apiKey) return "skipped";
-  const provider = resendProvider(apiKey, fromForEnv(env as unknown as Record<string, string | undefined>));
+  const provider = resendProvider(apiKey, fromForEnv(env as unknown as Record<string, string | undefined>, "orders"));
   const results = await Promise.all(to.map((addr, i) =>
     provider.send(addr, subject, text, `${key}:${i}`).catch(() => false)));
   const ok = results.some(Boolean);
