@@ -48,7 +48,7 @@ import { notificationService } from "../services/notificationService";
 import { liftBlock } from "./blocks";
 import { grantStepup, listSessions,
   revokeSession, revokeOtherSessions, revokeAllSessions, createUser, grantPerm, revokePerm, patchUser,
-  deactivateUser, adminResetTotp, forceLogout, regenerateBackupCodes, replaceGrants, setPrimaryUser } from "./admin-ops";
+  deactivateUser, refreshPendingUser, deletePendingUser, adminResetTotp, forceLogout, regenerateBackupCodes, replaceGrants, setPrimaryUser } from "./admin-ops";
 import { tokenHashHex, emailTag } from "./keys";
 import { ipBlockHashHex } from "./blocks";
 import { q, q1, sql } from "./sql";
@@ -691,7 +691,7 @@ adminRoute.get("/users", async (c) => guarded(c, async () => {
   await guard({ perm: "users.view" })(c);
   const qp = c.req.query();
   return c.json(await listUsers(s.db, {
-    role: qp.role, active: qp.active, q: qp.q,
+    role: qp.role, active: qp.active, pending: qp.pending, q: qp.q,
     limit: qp.limit ? Number(qp.limit) : 50,
     offset: qp.offset ? Number(qp.offset) : 0,
   }));
@@ -812,6 +812,29 @@ adminRoute.patch("/users/:id", async (c) => guarded(c, async () => {
     isStaff: typeof body.is_staff === "boolean" ? body.is_staff : undefined,
   });
   return c.json({ ok: true, updated: updates });
+}));
+
+// POST /admin-v2/users/:id/refresh-invite -> re-open the sign-up window of a user who never redeemed their account (step-up).
+adminRoute.post("/users/:id/refresh-invite", async (c) => guarded(c, async () => {
+  const s = authInit(c);
+  await guard({ perm: "users.manage" })(c);
+  const sess = await requireStepUp(c);
+  const target = await resolveUser(s.db, c.req.param("id") ?? "");
+  if (!target || target.id === sess.userId) throw new AuthRejectError("user");
+  const until = await refreshPendingUser(s.db, target.id);
+  if (!until) throw new AuthForbiddenError("Only a user who has not signed in yet can be refreshed");
+  return c.json({ ok: true, enrollUntil: until });
+}));
+
+// DELETE /admin-v2/users/:id -> delete a user who never redeemed their account (step-up). Anyone who ever signed in is deactivated instead.
+adminRoute.delete("/users/:id", async (c) => guarded(c, async () => {
+  const s = authInit(c);
+  await guard({ perm: "users.manage" })(c);
+  const sess = await requireStepUp(c);
+  const target = await resolveUser(s.db, c.req.param("id") ?? "");
+  if (!target || target.id === sess.userId) throw new AuthRejectError("user");
+  if (!(await deletePendingUser(s.db, target.id))) throw new AuthForbiddenError("Only a user who has not signed in yet can be deleted; deactivate them instead");
+  return c.json({ ok: true });
 }));
 
 // POST /admin/users -> create a user (users.manage + step-up for the admin role).

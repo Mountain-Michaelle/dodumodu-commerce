@@ -48,7 +48,7 @@ export function authlogView({ shell }) {
     ui.results(
       el("div", { class: "list-summary" }, resultCount({ page: { total: rows.length, totalPages: 1, page: 1, pageSize: rows.length || 1 }, noun: "event" })),
       adminTable({
-        caption: "Auth log", rows, rowKey: (r) => r.id, empty: "No events match.",
+        caption: "Auth log", rows, rowKey: (r) => r.id, empty: rows.length ? null : { title: "No events match", body: "Try a different search or filter." },
         columns: [
           { label: "When", render: ({ row }) => el("span", { class: "nowrap", text: formatDateTime(row.at) }) },
           { label: "Event", render: ({ row }) => el("span", { class: "mono", text: row.event }) },

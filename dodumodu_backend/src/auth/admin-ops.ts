@@ -101,6 +101,38 @@ export async function createUser(
   return row.id;
 }
 
+/** A user an admin created who never redeemed it: no authenticator and never signed in. The only kind that can be refreshed or deleted. */
+const PENDING = sql`totp_secret_enc IS NULL AND last_login IS NULL`;
+
+/**
+ * Re-opens the sign-up window of a user who never redeemed theirs (the 72-hour windows run from creation and then lapse, leaving the
+ * account stuck). Resets the enrolment window, and for an admin the first-device window; reactivates it if it had been switched off, drops any unused device invite so the next
+ * one is a fresh start. Returns the new deadline, or null when the user is not pending (nothing changes).
+ */
+export async function refreshPendingUser(db: Db, targetId: string): Promise<string | null> {
+  const row = await q1<{ until: string }>(db, sql`
+    UPDATE aa_users SET
+      enroll_window_until = now() + (${ENROLL_WINDOW_HOURS}::int * interval '1 hour'),
+      device_window_until = CASE WHEN role = 'admin' THEN now() + (${FIRST_DEVICE_WINDOW_HOURS}::int * interval '1 hour') ELSE device_window_until END,
+      is_active = true                         -- an admin pressing Refresh on a never-signed-in account wants it usable again
+    WHERE id = ${targetId}::uuid AND ${PENDING}
+    RETURNING enroll_window_until::text AS until`);
+  if (!row) return null;
+  await q(db, sql`DELETE FROM aa_device_invites WHERE user_id = ${targetId}::uuid AND used_at IS NULL`);
+  return row.until;
+}
+
+/**
+ * Deletes a user who never redeemed their account, entirely (their permission grants, flows and invites go with them through the
+ * schema's cascades; history rows keep their text and lose only the link). Refuses anyone who ever signed in or set up an authenticator:
+ * those are deactivated, never erased. Returns whether a row was deleted.
+ */
+export async function deletePendingUser(db: Db, targetId: string): Promise<boolean> {
+  const row = await q1<{ id: string }>(db, sql`
+    DELETE FROM aa_users WHERE id = ${targetId}::uuid AND ${PENDING} RETURNING id::text AS id`);
+  return !!row;
+}
+
 /** Deactivate a user (guarded: refuses last active admin). */
 export async function deactivateUser(db: Db, targetId: string): Promise<void> {
   const row = await q1<{ id: string }>(db,

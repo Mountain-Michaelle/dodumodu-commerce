@@ -239,11 +239,10 @@ export function orderRoutes() {
     requirePermissionOf(c, PERMISSIONS.ordersRead);
     if (!assignmentEnabled(c)) return c.json({ staff: [] });
     const db = createDb(c.env.DATABASE_URL);
-    const staff = await assignmentRepo.listStaff(db);
-    const me = actorOf(c);
-    const selfEntry: { email: string; name: string } = { email: me, name: `${me} (you)` };
-    const known = new Set(staff.map((s) => s.email));
-    const withMe = known.has(me) ? staff.map((s) => ({ email: s.email, name: s.name })) : [selfEntry, ...staff.map((s) => ({ email: s.email, name: s.name }))];
+    const staff = await assignmentRepo.listAssignees(db);
+    const me = actorOf(c).toLowerCase();
+    // Always includes the operator themself, even if their account is not in the list (an env-configured admin, say).
+    const withMe = staff.some((s) => s.email === me) ? staff : [{ email: me, name: `${me} (you)` }, ...staff];
     return c.json({ staff: withMe, me });
   });
 
