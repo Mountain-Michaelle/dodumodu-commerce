@@ -24,3 +24,12 @@ address in the body if you want customers to answer.
 ## Resend / DNS checklist
 
 Domain `dodumo.com` Verified in Resend (SPF + DKIM, add DMARC `v=DMARC1; p=none; rua=mailto:...`), records DNS-only in Cloudflare. Resend -> Logs shows sent / bounced / rejected.
+
+## Rate-limit alerts
+
+Every refused request (HTTP 429) emails the admin, from the alerts sender (`services/rateLimitAlerts.ts`): the limit, why, time (Lagos + UTC), IP + country,
+browser, request, account/operator, user agent and Cloudflare ray. Covered: public API limit, admin console read and write limits, sign-in lockouts,
+too many unfinished payments, orders refused by the abuse rules, too many open carts, admin-orders lockouts.
+
+One notice per source per 15 minutes (the next one reports how many requests were refused meanwhile) and at most 12 mails an hour per Worker instance, so a flood
+cannot flood your inbox. Recipients: `RATE_LIMIT_ALERT_EMAIL` secret (optional, comma separated), else every active admin. `RL_ALERT_MODE=off` turns it off.

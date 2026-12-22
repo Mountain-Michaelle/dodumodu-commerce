@@ -1,6 +1,7 @@
 import type { Context, Next } from "hono";
 import type { Env } from "../env";
 import { ACCESS_EMAIL_HEADER } from "../auth/adminAuth";
+import { alertRateLimited } from "../services/rateLimitAlerts";
 
 
 
@@ -69,7 +70,10 @@ export async function apiRateLimit(c: Context<{ Bindings: Env }>, next: Next) {
   const ip = c.req.header("cf-connecting-ip") ?? "unknown";
   const limit = parseInt(c.env.RATE_LIMIT_API_PER_MINUTE, 10);
   const ok = await checkAndIncrement(c.env.RATE_LIMIT_KV, `api:${ip}`, limit, 60);
-  if (!ok) return c.json({ error: "Too many requests" }, 429);
+  if (!ok) {
+    alertRateLimited(c, "api", `More than ${limit} requests in a minute from one IP address.`);
+    return c.json({ error: "Too many requests" }, 429);
+  }
   await next();
 }
 
@@ -115,6 +119,7 @@ export async function adminRateLimit(c: Context<{ Bindings: Env }>, next: Next) 
   const limit = parseInt(c.env.RATE_LIMIT_ADMIN_PER_MINUTE, 10) || 600;
   const ok = await checkAndIncrementQuick(c, c.env.RATE_LIMIT_KV, `admin:read:${identity}`, limit, 60);
   if (!ok) {
+    alertRateLimited(c, "admin_read", `More than ${limit} admin console requests in a minute.`, { who: identity });
     return c.json({
       error: {
         code: "RATE_LIMITED",
@@ -137,6 +142,7 @@ export async function adminWriteRateLimit(c: Context<{ Bindings: Env }>, next: N
   const limit = parseInt(c.env.RATE_LIMIT_ADMIN_WRITES_PER_MINUTE, 10) || 60;
   const ok = await checkAndIncrementQuick(c, c.env.RATE_LIMIT_KV, `admin:write:${identity}`, limit, 60);
   if (!ok) {
+    alertRateLimited(c, "admin_write", `More than ${limit} admin changes (saves, uploads, bulk actions) in a minute.`, { who: identity });
     return c.json({
       error: {
         code: "RATE_LIMITED",
