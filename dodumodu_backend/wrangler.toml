@@ -16,7 +16,7 @@ html_handling = "auto-trailing-slash"
 not_found_handling = "none"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/15 * * * *"]
 
 # Which deployed code version is running (free, read-only, no quota). The cron compares it with
 # storefront_internal_rebuilds to notice a new codebase build and rebuild every published page ("system:internal").
@@ -27,7 +27,7 @@ binding = "CF_VERSION_METADATA"
 # the Cloudflare dashboard. Server-side only; nothing here is sent to clients.
 [observability]
 enabled = true
-head_sampling_rate = 1
+head_sampling_rate = 0.25
 
 # Explicit placement: run the Worker in Frankfurt, next to the production Neon database (aws-eu-central-1). Every query goes to Neon over
 # HTTPS, so a Worker beside the database pays about 9 ms per query instead of 90+ ms across an ocean (measured, hosting-benchmark run).

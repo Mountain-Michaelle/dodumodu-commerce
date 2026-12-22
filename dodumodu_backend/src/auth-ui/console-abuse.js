@@ -278,7 +278,10 @@
   fetch(base + "/auth/me", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (m) {
     me = m; if (!me || me.role !== "admin") return;
     ensureLink(); refreshCounts(false);
-    setInterval(function () { if (!document.hidden) refreshCounts(true); }, 60000);
+    // Every five minutes while the tab is open and visible, plus once the moment the tab comes back into view: the badge is never stale
+    // when looked at, yet an idle tab costs 12 calls an hour instead of 60.
+    setInterval(function () { if (!document.hidden) refreshCounts(true); }, 300000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshCounts(true); });
     if (location.hash === "#abuse") openPanel("spam");
   }).catch(function () { me = null; });
   new MutationObserver(ensureLink).observe(document.documentElement, { childList: true, subtree: true });

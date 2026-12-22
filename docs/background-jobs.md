@@ -16,3 +16,20 @@ Console -> Settings -> **Background jobs** (administrators only). Choose how lon
 ## Removing the invocations entirely
 A paused run is still one invocation (288 a day). To remove even that, delete the cron trigger in the dashboard (Worker -> Settings -> Triggers),
 but the next `wrangler deploy` puts it back from `wrangler.toml`.
+
+## Cutting quota use (idle skip)
+
+The run is now every **15 minutes** and, when nothing needs doing, it ends after two KV reads **without touching the database**, so Neon can
+auto-suspend between customers (Neon meters compute hours; a database queried every few minutes never sleeps).
+
+A run is skipped only when ALL of these hold (`src/services/idleGate.ts`):
+
+- no customer started or finished a payment in the last 6 hours (an order, cart checkout, Paystack callback/webhook leaves the `ops:work-seen` marker);
+- this Worker version's page rebuild is already settled (`ops:rebuild-settled:<version id>`; a new deploy has a new id, so it runs once);
+- it is not a **heartbeat** run: every 6 hours (UTC hours 0, 6, 12, 18) a full run happens regardless, so a missed marker delays reconciliation by at most 6 hours.
+
+Any failure reading KV means "run". Other savings in the same change: the admin abuse badge polls every 5 minutes (and once when the tab is
+shown again) instead of every minute; the build-status poll slows from 3 s to 10 s after the first minute; Workers Logs sampling is 0.25
+(errors stay searchable).
+
+Not code (Cloudflare dashboard): a WAF custom rule blocking probe paths (`/.env`, `/wp-*`, `/.git`, `*.php`) stops them invoking the Worker.

@@ -757,11 +757,15 @@ async function loadDeploymentStatus(product, host) {
     // the panel is closed. A stale "deploying" is exactly what this exists to prevent.
     clearTimeout(host._pollTimer);
     const building = status.state === "DEPLOYING" || status.build?.state === "running";
+    host._pollStart = host._pollStart || Date.now();
     host._pollUntil = host._pollUntil || Date.now() + 25 * 60 * 1000;
     if (building && host.isConnected && Date.now() < host._pollUntil) {
-      host._pollTimer = setTimeout(() => { if (host.isConnected) refresh(); }, 3000);
+      // Quick at first (a build usually reports within a minute), then every 10 s: a long build costs a sixth of the requests.
+      const wait = Date.now() - host._pollStart < 60 * 1000 ? 3000 : 10000;
+      host._pollTimer = setTimeout(() => { if (host.isConnected) refresh(); }, wait);
     } else if (!building) {
       host._pollUntil = 0;
+      host._pollStart = 0;
     }
   } catch {
     mountStatusUnavailable(host, refresh);

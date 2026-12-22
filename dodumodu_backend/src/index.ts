@@ -12,6 +12,7 @@ import { neonDriver } from "./dbDrivers/neon";
 import { app } from "./app";
 import { internalRebuildTick } from "./services/internalRebuildService";
 import { isPaused } from "./services/backgroundJobsService";
+import { isIdle, markRebuildSettled } from "./services/idleGate";
 import type { Env } from "./env";
 
 registerDbDriver(neonDriver);
@@ -41,7 +42,11 @@ function paymentJobs(env: Env): Promise<unknown> {
 
 // New codebase build -> rebuild every published page, marked "system:internal" (services/internalRebuildService.ts).
 function internalRebuild(env: Env): Promise<unknown> {
-  return internalRebuildTick(createDb(env.DATABASE_URL), env).catch((error: unknown) => {
+  return internalRebuildTick(createDb(env.DATABASE_URL), env).then(async (result) => {
+    // Once this version's rebuild is dealt with, later runs can skip the database (services/idleGate.ts).
+    const settled = ["baked", "done", "gave_up", "none"].includes(result.action);
+    if (settled && "versionId" in result) await markRebuildSettled(env, result.versionId);
+  }).catch((error: unknown) => {
     console.error(JSON.stringify({
       event: "internal_rebuild_failed",
       error: error instanceof Error ? error.message : "unknown",
@@ -62,6 +67,11 @@ export default {
     context.waitUntil((async () => {
       if (await isPaused(env)) {
         console.info(JSON.stringify({ event: "background_jobs_paused_skip" }));
+        return;
+      }
+      // Nothing to do (no recent customer activity, this version's pages already handled): end without waking the database.
+      if (await isIdle(env)) {
+        console.info(JSON.stringify({ event: "background_jobs_idle_skip" }));
         return;
       }
       await Promise.all([paymentJobs(env), internalRebuild(env)]);
