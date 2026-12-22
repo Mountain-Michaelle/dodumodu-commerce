@@ -9,3 +9,13 @@
 #order-section p.dkcut b{color:#fff3c4;font-weight:800}
 .dkdot{flex:none;width:8px;height:8px;border-radius:50%;background:#ff9d1a;box-shadow:0 0 8px #ff9d1a;animation:dkblink 1.2s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.dkdot{animation:none}.dkpulse .package-option.dkbest::before{animation:none}}
+
+/* A package the admin highlighted: embers. Two glow layers around the card breathe out of step with each other, so the light
+   seems to flicker like coals rather than blink. Only opacity moves (the compositor does it, no layout, no repaint of the
+   card), and it is switched off for anyone who asks for less motion. */
+@keyframes dkember{0%,100%{opacity:.35}18%{opacity:.95}41%{opacity:.5}63%{opacity:1}82%{opacity:.6}}
+@keyframes dkember2{0%,100%{opacity:.9}27%{opacity:.4}54%{opacity:.85}76%{opacity:.35}}
+.package-list .package-option--marked::before,.package-list .package-option--marked::after{content:"";position:absolute;top:-3px;left:-3px;right:-3px;bottom:-3px;border-radius:inherit;pointer-events:none}
+.package-list .package-option--marked::before{border:2px solid #ffb13b;box-shadow:0 0 12px 1px rgba(255,150,30,.75);animation:dkember 2.6s ease-in-out infinite}
+.package-list .package-option--marked::after{border:1px solid #ff6a1a;box-shadow:0 0 18px 3px rgba(255,100,20,.45);animation:dkember2 3.4s ease-in-out infinite .6s}
+@media (prefers-reduced-motion:reduce){.package-list .package-option--marked::before,.package-list .package-option--marked::after{animation:none;opacity:.7}}

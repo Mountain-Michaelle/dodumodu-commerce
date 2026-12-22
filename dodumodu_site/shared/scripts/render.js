@@ -251,6 +251,22 @@ function nextDiscount(pkg, count, price) {
   return null;
 }
 
+// Does any package of this product take something off at some quantity? Decides whether the cards (and the line under the
+// quantity box) reserve room for a badge and a crossed-out price: reserved up front, so choosing a package or raising the
+// quantity fills space that is already there and nothing below the cards moves. A product with no discounts reserves nothing.
+export function packagesHaveOffers(packages, fallbackPrice = 0) {
+  return packages.some((pkg) => nextDiscount(pkg, 0, pkg.price ?? fallbackPrice) !== null);
+}
+
+// "Add 1 more for 39% off": what the chosen package earns at the next tier, from ITS OWN tiers, or "" when there is none
+// (then nothing is shown). `count` is how many of the package are ordered.
+export function packageNudge(pkg, count, fallbackPrice = 0) {
+  if (!pkg) return "";
+  const next = nextDiscount(pkg, count, pkg.price ?? fallbackPrice);
+  if (!next) return "";
+  return `Add ${next.minQuantity - count} more for ${formatBps(next.discountBps)}% off`;
+}
+
 export function syncPackagePrices(container, packages, count, fallbackPrice = 0) {
   const cards = container ? container.querySelectorAll(".package-option") : [];
   packages.forEach((pkg, i) => {
@@ -272,12 +288,13 @@ export function syncPackagePrices(container, packages, count, fallbackPrice = 0)
 export function renderPackageSelector(container, fieldEl, packages, fallbackPrice = 0, count = 1) {
   if (!container || !fieldEl) return;
   fieldEl.classList.toggle("field--hidden", packages.length === 0);
+  container.classList.toggle("has-offers", packagesHaveOffers(packages, fallbackPrice));
   // The radio comes BEFORE its label (a sibling, tied by id), not inside it: "the chosen card" is then `input:checked + label`,
   // a selector every browser has had for fifteen years. Styling the card from the radio inside it needs :has(), which an
   // older Android browser ignores, so the dot would light up but the card around it would not.
   container.innerHTML = packages.map((pkg, i) => `
     <input class="package-radio" type="radio" name="packageId" id="package-${i}" value="${escapeHtml(pkg.id)}">
-    <label class="package-option" for="package-${i}">
+    <label class="package-option${pkg.badge ? " package-option--marked" : ""}" for="package-${i}">${pkg.badge ? `<span class="package-ribbon">${escapeHtml(pkg.badge)}</span>` : ""}
       <span class="package-dot" aria-hidden="true"></span>
       <span class="package-text">
         <span class="package-name">${escapeHtml(pkg.label)}</span>
@@ -317,7 +334,7 @@ export function renderQuantityStepper(container, quantity, maxOrderQuantity, onC
 // what the quantity comes to, the quantity, THAT PACKAGE'S discount, then the unit price as a calculation, then the
 // saving as a badge. Without packages: unit price x quantity with the quantity ladder (every discount, the one in
 // force marked, and what one more would unlock), as before.
-export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg = null) {
+export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg = null, reserve = false) {
   if (!container) return null;
   const breakdown = pkg ? computePackageBreakdown(pkg, quantity) : computePriceBreakdown(unitPrice, quantity, tiers);
   // A discount counts only if it takes at least one kobo off: no crossed-out price, row or badge for a discount of nothing.
@@ -356,6 +373,14 @@ export function renderPriceBreakdown(container, unitPrice, quantity, tiers, pkg 
   // Appears the moment a discount tier applies.
   if (discounted) {
     rows.push(`<span class="price-breakdown-badge">${percentText}% off &middot; save ${formatNaira(breakdown.discountAmount)}</span>`);
+  }
+
+  // The two lines a discount adds (its row above and the savings badge) are held in place, empty and hidden, while a package's
+  // product has discounts but this quantity has none yet: the card keeps its height, so the form under it does not jump
+  // when the quantity reaches a tier and does not jump back when it drops.
+  if (pkg && reserve && !discounted) {
+    rows.push(`<div class="price-breakdown-row price-breakdown-hold" aria-hidden="true"><span>&nbsp;</span><span>&nbsp;</span></div>`);
+    rows.push(`<span class="price-breakdown-hold price-breakdown-hold--badge" aria-hidden="true">&nbsp;</span>`);
   }
 
   // A package carries its own discount, so there is no quantity ladder to climb or to list.

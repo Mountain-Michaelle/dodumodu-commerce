@@ -88,6 +88,13 @@ const HTML_LONG = HTML
   .replace(/(<a class="cta-btn cta-summary"[^>]*>)[^<]*/, `$1Order Now · Pay on Delivery · ${LONG}`)
   .replace(/(<div class="trust-item" role="listitem"><svg[^>]*><use[^>]*><\/use><\/svg>)[^<]*/, `$1 ${LONG} tested`);
 const HTML_PRICED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: PRICED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// Packages as an admin sets them up with the highlight badge: one marked (with tiers), one plain with tiers, one with no discount at all.
+const BADGED = [
+  { id: "pkg-face", label: "Face package", quantity: 1, price: 1500000, badge: "Best for faces", discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 2, discountBps: 1000 }, { minQuantity: 4, discountBps: 3900 }] },
+  { id: "pkg-body", label: "Beauty package", quantity: 2, price: 3000000, discountTiers: [{ minQuantity: 1, discountBps: 1000 }, { minQuantity: 3, discountBps: 2500 }] },
+  { id: "pkg-plain", label: "Starter", quantity: 1, price: 900000, discountTiers: [] },
+];
+const HTML_BADGED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: BADGED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
 let server, base, browser;
@@ -100,6 +107,7 @@ before(async () => {
     else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
     else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
+    else if (u === "/serum-two-badged") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_BADGED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
     else if (u === "/serum-two-checkout") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_CHECKOUT);
@@ -1043,6 +1051,66 @@ test("Order form extras: best package ribbon + one pulse, live countdown to the 
   const t2 = await a.page.$eval(".dkcut", (e) => e.textContent);
   if (/within/.test(t1)) assert.notEqual(t1, t2, "the countdown ticks while on screen");
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+  assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+  await a.ctx.close();
+});
+
+test("Highlighted packages: ember border and ribbon from the admin's badge, a live 'Add N more' line, and the form never moves as the quantity changes", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-badged" });
+  const { page } = a;
+  await page.waitForLoadState("load");
+  await page.waitForTimeout(900);
+  // the ribbon carries the admin's own words, on the marked package only; the automatic one steps aside from it
+  assert.deepEqual(await page.$$eval(".package-option--marked .package-ribbon", (els) => els.map((e) => e.textContent)), ["Best for faces"]);
+  const marked = await page.$eval("label[for='package-0']", (e) => { const c = getComputedStyle(e), b = getComputedStyle(e, "::before"); return { border: c.borderTopColor, an: b.animationName, rib: getComputedStyle(e.querySelector(".package-ribbon")).position }; });
+  assert.equal(marked.border, "rgb(247, 162, 27)", "golden-orange border");
+  assert.equal(marked.an, "dkember", "the ember animation runs on the marked card");
+  assert.equal(marked.rib, "absolute", "the ribbon takes no room in the card");
+  assert.equal(await page.$eval("label[for='package-0']", (e) => e.classList.contains("dkbest")), false, "no second ribbon on a highlighted card");
+  assert.equal(await page.$eval("label[for='package-1']", (e) => getComputedStyle(e).animationName === "none" && !e.classList.contains("package-option--marked")), true, "an unmarked package is untouched");
+  // measure: card heights and everything under the cards, at every quantity of every package
+  const snap = () => page.evaluate(() => ({
+    cards: [...document.querySelectorAll(".package-option")].map((c) => Math.round(c.getBoundingClientRect().height * 10) / 10),
+    form: Math.round((document.querySelector("[data-field='customerName']").getBoundingClientRect().top + scrollY) * 10) / 10,
+    nudge: document.getElementById("package-nudge").textContent,
+  }));
+  const before = await snap();
+  assert.equal(before.nudge, "", "nothing chosen, nothing to add");
+  const heights = new Set(before.cards.map((h) => h));
+  await page.locator("label[for='package-0']").click();
+  await page.waitForTimeout(100);
+  const first = await snap();
+  assert.equal(first.nudge, "Add 1 more for 10% off", "the next tier of THIS package, from its own settings");
+  const seen = [];
+  for (let n = 1; n <= 6; n++) {
+    seen.push((await snap()));
+    await page.locator(".quantity-stepper-btn[data-action='increment']").click();
+    await page.waitForTimeout(60);
+  }
+  assert.equal(seen[0].nudge, "Add 1 more for 10% off");
+  assert.equal(seen[1].nudge, "Add 2 more for 39% off", "after the first tier is reached, the next one is offered");
+  assert.equal(seen[2].nudge, "Add 1 more for 39% off");
+  assert.equal(seen[3].nudge, "", "top tier reached: the line empties, it never says 0 more");
+  for (const s of seen) {
+    assert.deepEqual(s.cards, first.cards, "every card keeps its height at every quantity");
+    assert.equal(s.form, first.form, "the field under the quantity box stays where it was");
+  }
+  assert.deepEqual(before.cards, first.cards, "choosing a package does not resize the cards either");
+  assert.ok(heights.size <= 1, "all cards are the same height, with or without a discount to show");
+  // a package with no discount: nothing is offered, the space stays
+  await page.locator("label[for='package-2']").click();
+  await page.waitForTimeout(100);
+  const plain = await snap();
+  assert.equal(plain.nudge, "");
+  assert.equal(plain.form, first.form, "the form does not move for a package with no discounts");
+  // reduced motion stills the embers
+  const ctx2 = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, reducedMotion: "reduce" });
+  const p2 = await ctx2.newPage();
+  await p2.goto(base + "/serum-two-badged");
+  await p2.waitForTimeout(900);
+  assert.equal(await p2.$eval("label[for='package-0']", (e) => getComputedStyle(e, "::before").animationName), "none");
+  await ctx2.close();
+  assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
   await a.ctx.close();
 });

@@ -9,7 +9,7 @@ export interface PageData {
     name: string;
     description?: string;
     price: number;
-    packageOptions?: Array<{ id: number | string; label?: string; price?: number; quantity?: number }>;
+    packageOptions?: Array<{ id: number | string; label?: string; price?: number; quantity?: number; badge?: string }>;
     seoTitle?: string;
     seoDescription?: string;
   };

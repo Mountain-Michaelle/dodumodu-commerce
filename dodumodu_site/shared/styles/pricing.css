@@ -300,3 +300,24 @@
 
 /* Nothing chosen yet: the stepper looks resting, not broken. It still answers a tap (see askForPackage). */
 .quantity-stepper[data-idle="true"] { opacity: 0.55; }
+
+/* ---- Room reserved up front: when ANY package discounts, every card keeps room for the badge line and the crossed-out price
+   from the start (.has-offers, set once when the cards are drawn), the price card holds the lines a discount adds, and the
+   "Add N more" line keeps its height (data-room). Raising the quantity only fills space already there, so nothing under
+   the cards moves. A product with no discounts gets none of it. */
+.package-list.has-offers .package-badge-slot { display: block; min-height: 1.6rem; }
+.package-list.has-offers .package-price { min-height: 2.5rem; justify-content: center; }
+.price-breakdown-hold { visibility: hidden; }
+.price-breakdown-hold--badge { margin-top: 4px; padding: 2px 8px; font-size: 0.72rem; }
+.package-nudge { margin: 0; font-size: 0.85rem; font-weight: 600; line-height: 1.5rem; color: var(--color-success-text); }
+.package-nudge[data-room="true"] { min-height: 1.5rem; margin-top: 6px; }
+
+/* A package the admin highlighted: gold-orange border and a ribbon with the admin's words. The still part, always present;
+   the glowing ember animation is in the lazy fx stylesheet. After the "chosen" rule so a chosen card keeps its gold. */
+.package-list .package-option--marked, .package-list .package-radio:checked + .package-option--marked { position: relative; border-color: #f7a21b; box-shadow: 0 0 0 1px rgba(247, 162, 27, 0.45), 0 0 14px rgba(247, 120, 20, 0.3); }
+.package-list .package-radio:checked + .package-option--marked { background: rgba(247, 162, 27, 0.1); }
+.package-ribbon {
+  position: absolute; top: -10px; right: 14px; z-index: 1; max-width: 70%; padding: 4px 9px; border-radius: 999px;
+  background: linear-gradient(90deg, #ffe08a, #f2741a); color: #2e1400; font: 800 10px/1 system-ui, sans-serif;
+  letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}

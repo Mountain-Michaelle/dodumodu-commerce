@@ -20,6 +20,8 @@ export function pageFx() {
         const n = m ? parseFloat(m[1]) * 2 + (b.className.indexOf("--next") < 0 ? 1 : 0) : 0;
         if (n > top) { top = n; best = cards[i]; }
       }
+      // a package the admin highlighted already wears its own ribbon: the automatic one never sits on it, or beside it
+      if (best && best.classList.contains("package-option--marked")) best = null;
       for (let i = 0; i < cards.length; i++) cards[i].classList.toggle("dkbest", cards[i] === best);
     };
     mark();
