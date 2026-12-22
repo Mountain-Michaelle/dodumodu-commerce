@@ -92,7 +92,7 @@ test("the 6th identical order from a new phone is held: normal-looking response,
   assert.equal(await heldFor(phone), 1);
   await flushOrderMail();
   assert.deepEqual(sent.map((m) => m.to), [SPAM], "announced on the spam address only, not on the order backup address");
-  assert.match(sent[0].subject, /HELD/);
+  assert.match(sent[0].subject, /^Held for review/);
 });
 
 test("a retry of a held order returns the same reference and neither stores nor announces it again", async () => {
@@ -215,7 +215,7 @@ test("4 different phones from one device raise ONE RPF alert: orders stored and 
   assert.equal(alerts[0].status, "open"); assert.equal(alerts[0].distinct_phones, 4); assert.equal(alerts[0].browser, "Chrome 120 · Android");
   const tagged = (await q<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM orders WHERE device_id = ${device} AND abuse_tag = 'rpf_suspect'`))[0].n;
   assert.equal(tagged, 4, "all four orders are stored and tagged");
-  const mails = sent.filter((m) => /RPF SUSPECT/.test(m.subject));
+  const mails = sent.filter((m) => /^Security alert:/.test(m.subject));
   assert.equal(mails.length, 1); assert.equal(mails[0].to, RPF); assert.match(mails[0].text, new RegExp(device)); assert.match(mails[0].text, /Chrome 120/);
   const notes = (await q<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM admin_notifications WHERE dedupe_key = ${"rpf:" + alerts[0].id}`))[0].n;
   assert.ok(notes >= 0);                                       // recipients depend on the primary-admin setup; the alert itself is the proof
@@ -223,7 +223,7 @@ test("4 different phones from one device raise ONE RPF alert: orders stored and 
   sent = [];
   await post(body(nextPhone()), envWith(), { "x-dodumodu-device": device, "cf-connecting-ip": ip });
   await flushOrderMail();
-  assert.equal(sent.filter((m) => /RPF SUSPECT/.test(m.subject)).length, 0);
+  assert.equal(sent.filter((m) => /^Security alert:/.test(m.subject)).length, 0);
   assert.equal((await q<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM abuse_alerts WHERE subject_value = ${device}`))[0].n, 1);
 });
 
