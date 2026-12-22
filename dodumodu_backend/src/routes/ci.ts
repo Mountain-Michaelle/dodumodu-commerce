@@ -1,3 +1,4 @@
+import { noticeInBackground } from "../services/adminNotices";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -177,6 +178,13 @@ ciRoute.post("/builds/:buildId/events", async (c) => {
   await siteBuildsRepo.addEvent(db, { buildId: buildId.data, step, label, status, message });
   if (status === "failed") {
     await siteBuildsRepo.markFailed(db, buildId.data, message ?? `${label ?? step} failed`, step);
+    noticeInBackground(c, c.env, {
+      key: `build-failed:${buildId.data}`, subject: `Page build failed at ${label ?? step}`,
+      heading: "A page build failed",
+      intro: "A publish or rebuild did not finish, so the live pages were NOT updated. The previous version is still being served.",
+      action: "Open the product in the admin console, read the build status, then use Retry.",
+      facts: [["Build", String(buildId.data)], ["Step", label ?? step], ["Error", String(message ?? "").slice(0, 300)]],
+    });
   } else {
     await siteBuildsRepo.setCurrentStep(db, buildId.data, status === "running" ? step : existing.currentStep);
   }

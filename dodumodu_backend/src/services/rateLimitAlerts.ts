@@ -13,9 +13,7 @@
 //   - RL_ALERT_MODE=off turns the emails off. Recipients: RATE_LIMIT_ALERT_EMAIL (comma separated), else every active admin (max 5).
 import type { Context } from "hono";
 import type { Env } from "../env";
-import { createDb } from "../db";
-import { q, sql } from "../auth/sql";
-import { emailList } from "../abuse/spamConfig";
+import { adminRecipients, resetAdminRecipients } from "./adminRecipients";
 import { browserLabel } from "../abuse/spamDetect";
 import { resendProvider, fromForEnv } from "../email/provider";
 import { rateLimitAlertTemplate } from "../email/templates/rate-limit-alert";
@@ -37,8 +35,6 @@ const TITLES: Record<RateLimitKind, string> = {
 export const COOLDOWN_MS = 15 * 60 * 1000;
 export const MAX_MAILS_PER_HOUR = 12;
 const MAX_TRACKED = 2000;
-const ADMIN_RECIPIENTS = 5;
-const ADMIN_CACHE_MS = 10 * 60 * 1000;
 
 export interface RateLimitEvent {
   kind: RateLimitKind;
@@ -58,26 +54,14 @@ export interface RateLimitEvent {
 type Slot = { lastMailAt: number; pending: number };
 const slots = new Map<string, Slot>();
 let sentThisHour: number[] = [];
-let adminCache: { to: string[]; at: number } | null = null;
 
 /** Test helper: forget everything this instance remembers. */
-export function resetRateLimitAlerts(): void { slots.clear(); sentThisHour = []; adminCache = null; }
+export function resetRateLimitAlerts(): void { slots.clear(); sentThisHour = []; resetAdminRecipients(); }
 
 const raw = (env: Env) => env as unknown as Record<string, string | undefined>;
 const clip = (v: unknown, n: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, n);
 
-async function recipients(env: Env, now: number): Promise<string[]> {
-  const configured = emailList(raw(env).RATE_LIMIT_ALERT_EMAIL);
-  if (configured.length > 0) return configured;
-  if (adminCache && now - adminCache.at < ADMIN_CACHE_MS) return adminCache.to;
-  try {
-    const rows = await q<{ email: string }>(createDb(env.DATABASE_URL), sql`
-      SELECT email FROM aa_users WHERE is_active AND role = 'admin' ORDER BY is_primary DESC, created_at LIMIT ${ADMIN_RECIPIENTS}`);
-    const to = rows.map((r) => r.email);
-    if (to.length > 0) adminCache = { to, at: now };
-    return to;
-  } catch { return adminCache?.to ?? []; }
-}
+const recipients = (env: Env, now: number) => adminRecipients(env, raw(env).RATE_LIMIT_ALERT_EMAIL, now);
 
 async function sha(s: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));

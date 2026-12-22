@@ -1,3 +1,4 @@
+import { noticeInBackground } from "./adminNotices";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { productsRepo } from "../data/productsRepo";
@@ -250,6 +251,13 @@ export const publishService = {
         buildId, step: "dispatch", label: "Asking GitHub to start the build", status: "failed", message: deployment.error,
       });
       await siteBuildsRepo.markFailed(db, buildId, deployment.error, "dispatch");
+      noticeInBackground(null, env, {
+        key: `build-failed:${buildId}`, subject: "Page build could not be started",
+        heading: "A page build could not be started",
+        intro: "The request to GitHub to build and publish the pages was refused, so the live pages were NOT updated.",
+        action: "Open the product in the admin console and use Retry. If it keeps failing, check the GitHub deploy token.",
+        facts: [["Build", String(buildId)], ["Error", String(deployment.error ?? "").slice(0, 300)]],
+      });
     }
     return { outcome: "dispatched" as const, buildId, deployment };
   },

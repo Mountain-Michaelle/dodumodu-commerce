@@ -54,7 +54,8 @@ import { ipBlockHashHex } from "./blocks";
 import { q, q1, sql } from "./sql";
 import { reserve, noteFuse, refund, clearKeys, sendCap } from "./throttle";
 import { sha256, toHex, decryptSecret, totpMatch, randomToken } from "./crypto";
-import { providerForEnv, sendLoginCode, sendInBackground, testMailbox, fromForEnv } from "./email";
+import { providerForEnv, sendLoginCode, sendInBackground, testMailbox, fromForEnv, sendBackupUsed, sendPermChange, sendNewNetwork, sendDeviceEvent } from "./email";
+import { sendAdminNotice } from "../services/adminNotices";
 import { authCorrelationId, authFailureDiagnostic, logAuthFailure } from "./diagnostics";
 import { setFlowCookie, setSidCookie, setDidCookie, setVidCookie, clearSidCookie, clearFlowCookie,
   getFlowToken, afterResponse } from "./ctx";
@@ -141,6 +142,20 @@ async function notifyRateLimited(c: Context<AppEnv>): Promise<void> {
 }
 
 const secretsOf = (c: Context<AppEnv>) => loadAuthSecrets(c.env);
+/** The mail provider for account notices (the auth sender). */
+const mailer = (c: Context<AppEnv>) => providerForEnv(secretsOf(c).resendApiKey, (c.env as { ALLOW_TEST_IP?: string }).ALLOW_TEST_IP, fromForEnv(c.env));
+async function emailOfUser(db: Db, userId: string): Promise<string | null> {
+  return (await q1<{ email: string }>(db, sql`SELECT email FROM aa_users WHERE id = ${userId}::uuid`).catch(swallowNull("routes_lookup_failed")))?.email ?? null;
+}
+/** The owner of a newly registered device is told (best effort; the device is already registered). */
+async function notifyDeviceRegistered(c: Context<AppEnv>, deviceId: string): Promise<void> {
+  try {
+    const s = authInit(c);
+    const row = await q1<{ email: string }>(s.db, sql`
+      SELECT u.email FROM aa_admin_devices d JOIN aa_users u ON u.id = d.user_id WHERE d.id = ${deviceId}::uuid`);
+    if (row?.email) await sendDeviceEvent(mailer(c), row.email, "registered");
+  } catch (e) { logError("device_registered_mail_failed", e); }
+}
 /** Origin the platform reported for THIS request (the dispatcher sets it after stripping any client copy). */
 const requestOrigin = (c: Context<AppEnv>) => c.req.header(PUBLIC_ORIGIN_HEADER) ?? new URL(c.req.url).origin;
 /** Invite link on the trusted origin + admin base path; a misconfigured origin is a server fault, never a bad link. */
@@ -409,6 +424,12 @@ authRoute.post("/totp", async (c) => guarded(c, async () => {
   const allowBackup = !(st.via === "device" && st.strict);
   const out = await verifyTotp(s.db, secretsOf(c), token,
     { code, backupCode: backup_code }, s.ctx.ip, allowBackup);
+  if (out.usedBackup) {
+    await afterResponse(c, (async () => {
+      const to = (await loadFlow(s.db, token))?.email;
+      if (to) await sendBackupUsed(mailer(c), to, out.remaining ?? 0).catch(swallow("routes_best_effort_failed"));
+    })());
+  }
   return c.json({ next: out.next, remaining: out.remaining, used_backup: out.usedBackup });
 }));
 
@@ -430,8 +451,22 @@ authRoute.post("/session", async (c) => guarded(c, async () => {
   setSidCookie(c as never, fin.sessionToken, SESSION_ABSOLUTE_SECS);
   if (fin.deviceToken) setDidCookie(c as never, fin.deviceToken, DEVICE_TTL_SECS);
   clearFlowCookie(c as never);
-  await afterResponse(c, (async () => recordLoginSuccess(s.db, eventCtx(c),
-    { id: flow.user_id!, email: u.email, role: u.role }))());
+  await afterResponse(c, (async () => {
+    const seen = await recordLoginSuccess(s.db, eventCtx(c), { id: flow.user_id!, email: u.email, role: u.role });
+    // A sign-in from a device the account has never used tells the admins; from a known device but a new network, it tells that person.
+    if (seen.isNewDevice) {
+      await sendAdminNotice(c.env as never, {
+        key: `new-device-login:${flow.user_id}:${Date.now()}`, subject: `New device sign-in: ${u.email}`,
+        heading: "Sign-in from a new device",
+        intro: `${u.email} (${u.role}) just signed in from a browser this account had not used before.`,
+        action: "If this was not them, open Users in the admin console, deactivate the account and revoke its devices.",
+        facts: [["Account", u.email], ["Role", u.role], ["IP address", `${s.ctx.ip}${s.ctx.country ? ` (${s.ctx.country})` : ""}`],
+          ["New network", seen.isNewNetwork ? "yes" : "no"], ["Browser", s.ctx.ua.slice(0, 200)]],
+      });
+    } else if (seen.isNewNetwork) {
+      await sendNewNetwork(mailer(c), u.email, s.ctx.country ?? null).catch(swallow("routes_best_effort_failed"));
+    }
+  })());
   return c.json({ ok: true });
 }));
 
@@ -473,6 +508,12 @@ authRoute.post("/stepup", async (c) => guarded(c, async () => {
             AND bc.code_hash = decode(${bh}, 'hex') AND bc.used_at IS NULL
           RETURNING s.user_id::text AS user_id`);
       if (!row) { await noteFuse(s.db, tag).catch(swallow("routes_best_effort_failed")); throw new AuthRejectError("backup"); }
+      await afterResponse(c, (async () => {
+        const left = await q1<{ n: number }>(s.db, sql`
+          SELECT count(*)::int AS n FROM aa_backup_codes bc JOIN aa_backup_code_sets st ON st.id = bc.set_id
+           WHERE st.user_id = ${sess.userId} AND st.acked_at IS NOT NULL AND st.revoked_at IS NULL AND bc.used_at IS NULL`);
+        await sendBackupUsed(mailer(c), sess.email, left?.n ?? 0).catch(swallow("routes_best_effort_failed"));
+      })());
     } else {
       const urow = await q1<{ enc: string | null; last: number | null; active: boolean }>(s.db,
         sql`SELECT totp_secret_enc AS enc, totp_last_step AS last,
@@ -564,6 +605,7 @@ authRoute.post("/device/accept/:token", async (c) => guarded(c, async () => {
   await inviteCap(s.db, `invite:accept:${await ipKeyOf(c)}`, INVITE_ACCEPT_PER_HOUR_IP);
   const out = await acceptDeviceInvite(s.db, c.req.param("token") ?? "", s.ctx.ua);
   setDidCookie(c as never, out.deviceToken, DEVICE_TTL_SECS);
+  await afterResponse(c, notifyDeviceRegistered(c, out.deviceId));
   return c.json({ ok: true, device_id: out.deviceId });
 }));
 
@@ -575,6 +617,7 @@ authRoute.post("/device/accept", async (c) => guarded(c, async () => {
   const body = await json<{ token: string }>(c);
   const out = await acceptDeviceInvite(s.db, typeof body.token === "string" ? body.token.slice(0, 200) : "", s.ctx.ua);
   setDidCookie(c as never, out.deviceToken, DEVICE_TTL_SECS);
+  await afterResponse(c, notifyDeviceRegistered(c, out.deviceId));
   return c.json({ ok: true, device_id: out.deviceId });
 }));
 
@@ -600,6 +643,7 @@ adminRoute.post("/devices/invite", async (c) => guarded(c, async () => {
   const sess = await requireStepUp(c);
   await inviteCap(s.db, `invite:create:${sess.userId}`, INVITE_CREATE_PER_HOUR);
   const token = await createDeviceInvite(s.db, sess.userId, sess.userId);
+  await afterResponse(c, sendDeviceEvent(mailer(c), sess.email, "invited").catch(swallow("routes_best_effort_failed")));
   return c.json({ ok: true, invite_url: inviteUrl(c, token) });
 }));
 
@@ -613,6 +657,10 @@ adminRoute.post("/users/:id/device-invite", async (c) => guarded(c, async () => 
   }
   await inviteCap(s.db, `invite:create:${sess.userId}`, INVITE_CREATE_PER_HOUR);
   const token = await createDeviceInvite(s.db, target.id, sess.userId);
+  await afterResponse(c, (async () => {
+    const to = await emailOfUser(s.db, target.id);
+    if (to) await sendDeviceEvent(mailer(c), to, "invited").catch(swallow("routes_best_effort_failed"));
+  })());
   return c.json({ ok: true, invite_url: inviteUrl(c, token) });
 }));
 
@@ -849,9 +897,18 @@ adminRoute.post("/users", async (c) => guarded(c, async () => {
   const sess = await requireStepUp(c);
   const { email, role } = await json<{ email?: string; role?: string }>(c);
   const id = await createUser(s.db, email, role ?? "staff", sess.userId);
-  await afterResponse(c, (async () => recordUserCreated(s.db, eventCtx(c),
-    { id, email: String(email).trim().toLowerCase(), role: role ?? "staff" },
-    { id: sess.userId, email: sess.email }))());
+  await afterResponse(c, (async () => {
+    await recordUserCreated(s.db, eventCtx(c),
+      { id, email: String(email).trim().toLowerCase(), role: role ?? "staff" },
+      { id: sess.userId, email: sess.email });
+    await sendAdminNotice(c.env as never, {
+      key: `user-created:${id}`, subject: `New user created: ${String(email).trim().toLowerCase()}`,
+      heading: "A new user was created",
+      intro: `${sess.email} created an account for ${String(email).trim().toLowerCase()}.`,
+      action: "If you did not expect this, deactivate the account in Users.",
+      facts: [["New user", String(email).trim().toLowerCase()], ["Role", role ?? "staff"], ["Created by", sess.email]],
+    });
+  })());
   return c.json({ ok: true, id });
 }));
 
@@ -868,6 +925,13 @@ adminRoute.put("/users/:id/permissions", async (c) => guarded(c, async () => {
     const target = await resolveUser(s.db, c.req.param("id") ?? "");
     if (!target || target.id === sess.userId) throw new AuthForbiddenError("Cannot change your own access");
     const result = await replaceGrants(s.db, target.id, target.role, perms as string[]);
+    await afterResponse(c, (async () => {
+      const to = await emailOfUser(s.db, target.id);
+      if (!to) return;
+      const removed = (result.removed ?? []) as string[];
+      if (removed.length > 0) for (const p of removed.slice(0, 5)) await sendPermChange(mailer(c), to, p, false).catch(swallow("routes_best_effort_failed"));
+      else await sendPermChange(mailer(c), to, `access updated (${(result.effective ?? []).length} permissions now)`, true).catch(swallow("routes_best_effort_failed"));
+    })());
     return c.json({ ok: true, effective: result.effective, removed: result.removed });
   }
   const { perm, grant } = body;
@@ -876,6 +940,10 @@ adminRoute.put("/users/:id/permissions", async (c) => guarded(c, async () => {
   if (!target) throw new AuthRejectError("user");
   if (grant) await grantPerm(s.db, target.id, perm!, sess.userId);
   else await revokePerm(s.db, target.id, perm!);
+  await afterResponse(c, (async () => {
+    const to = await emailOfUser(s.db, target.id);
+    if (to) await sendPermChange(mailer(c), to, perm!, !!grant).catch(swallow("routes_best_effort_failed"));
+  })());
   return c.json({ ok: true });
 }));
 
