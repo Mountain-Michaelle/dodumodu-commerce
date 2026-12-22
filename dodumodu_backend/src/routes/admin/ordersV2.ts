@@ -1,3 +1,4 @@
+import { alertRateLimited } from "../../services/rateLimitAlerts";
 import { desc, eq } from "drizzle-orm";
 // The v2 orders surface (spec §5.4). Mounted under ADMIN_BASE (/admin-v2), so
 // it is flag-gated and origin-guarded by the auth router that hosts it, and it
@@ -108,7 +109,10 @@ async function readJson<T extends z.ZodTypeAny>(
  * router keeps.
  */
 function mapError(c: Context<AppEnv>, e: unknown): Response {
-  if (e instanceof AuthLockedError) return c.json({ error: "Too many attempts" }, 429);
+  if (e instanceof AuthLockedError) {
+    alertRateLimited(c as never, "admin_orders", `The admin orders endpoints were locked for ${e.retryAfterSecs}s after too many attempts.`);
+    return c.json({ error: "Too many attempts" }, 429);
+  }
   if (e instanceof AuthServerFaultError) return c.json({ error: "Something went wrong", retry: true }, 503);
   if (e instanceof AuthForbiddenError) return c.json({ error: e.message }, 403);
   if (e instanceof AuthUnauthorizedError) return c.json({ error: e.message }, 401);
