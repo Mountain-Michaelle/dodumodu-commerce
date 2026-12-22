@@ -1,3 +1,4 @@
+import { noticeInBackground } from "../services/adminNotices";
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE } from "../shared/schemaDrift";
 import { abuseRoutes } from "./admin/abuse";
 import { isNonProduction } from "../config/environment";
@@ -588,6 +589,16 @@ adminRoute.put("/background-jobs", async (c) => {
     ? await backgroundJobs.pause(c.env, { hours: body.hours ?? null, by: actorOf(c) })
     : await backgroundJobs.resume(c.env);
   console.info(JSON.stringify({ event: body.paused ? "background_jobs_paused" : "background_jobs_resumed", by: actorOf(c), until: state.until }));
+  noticeInBackground(c, c.env, {
+    key: `background-jobs:${body.paused ? "paused" : "resumed"}:${Date.now()}`,
+    subject: body.paused ? "Background jobs paused" : "Background jobs resumed",
+    heading: body.paused ? "Background jobs paused" : "Background jobs resumed",
+    intro: body.paused
+      ? "Payment reconciliation and the automatic page rebuild are OFF. Card payments are still confirmed by Paystack's webhook and callback, but missed ones are not repaired while this is paused."
+      : "Payment reconciliation and the automatic page rebuild are running again.",
+    action: body.paused ? (state.until ? "It switches itself back on at the time below." : "It stays off until you turn it back on in Settings → Background jobs.") : undefined,
+    facts: [["By", actorOf(c)], ["Resumes", state.until ?? (body.paused ? "when you turn it on" : "")]],
+  });
   return c.json({ backgroundJobs: state });
 });
 

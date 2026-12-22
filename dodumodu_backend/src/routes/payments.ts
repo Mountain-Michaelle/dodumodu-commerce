@@ -1,3 +1,4 @@
+import { noticeInBackground } from "../services/adminNotices";
 import { Hono } from "hono";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Env } from "../env";
@@ -458,7 +459,26 @@ paymentsRoute.post("/process-payment-jobs", async (c) => {
   }
   const reconciliation = await paymentService.reconcilePending(db, c.env);
   const carts = await cartService.reconcile(db, c.env).catch(() => ({ checked: 0, paid: 0, failed: 0 }));
-  const outbox = await paymentService.processOutbox(db, 20);
+  const outbox = await paymentService.processOutbox(db, 20, c.env);
+  // Work that gave up (webhooks that could not be processed, notifications that could not be delivered) and orders reconciliation could not
+  // settle are the quiet ways a payment goes unnoticed, so each run that finds any tells the admin once (a cooldown stops a repeat every run).
+  const gaveUp = providerInboxes.reduce((n, p) => n + p.result.deadLettered, 0) + outbox.deadLettered;
+  if (gaveUp > 0) noticeInBackground(c, c.env, {
+    key: "payment-jobs-gave-up", cooldownMs: 6 * 3600_000,
+    subject: `Action needed: ${gaveUp} payment job${gaveUp === 1 ? "" : "s"} gave up`,
+    heading: "Payment work gave up",
+    intro: "Some payment webhooks or payment notifications failed repeatedly and were set aside. A customer may have paid without the order showing as paid.",
+    action: "Open the admin console, check Orders for payments marked pending or needing review, and confirm them with Paystack.",
+    facts: [["Gave up this run", String(gaveUp)], ["Webhook inboxes", providerInboxes.map((p) => `${p.provider}: ${p.result.deadLettered}`).join(", ") || "none"], ["Notifications", String(outbox.deadLettered)]],
+  });
+  if (reconciliation.alerts.length > 0) noticeInBackground(c, c.env, {
+    key: `reconcile-alerts:${reconciliation.alerts.map((a) => a.reference).sort().join(",").slice(0, 150)}`, cooldownMs: 6 * 3600_000,
+    subject: `Action needed: ${reconciliation.alerts.length} order${reconciliation.alerts.length === 1 ? "" : "s"} could not be settled with Paystack`,
+    heading: "Orders could not be reconciled",
+    intro: "These payments stayed pending and Paystack could not confirm them automatically.",
+    action: "Check each reference in your Paystack dashboard and update the order.",
+    facts: reconciliation.alerts.slice(0, 10).map((a) => [a.reference, a.reason] as const),
+  });
   return c.json({ providerInboxes, reconciliation, carts, outbox });
 });
 
@@ -468,7 +488,7 @@ paymentsRoute.post("/process-payment-outbox", async (c) => {
     return c.json({ error: "Unauthorized" }, 401);
   }
   const db = createDb(c.env.DATABASE_URL);
-  return c.json(await paymentService.processOutbox(db, 20));
+  return c.json(await paymentService.processOutbox(db, 20, c.env));
 });
 
 paymentsRoute.post("/process-webhook-inbox", async (c) => {

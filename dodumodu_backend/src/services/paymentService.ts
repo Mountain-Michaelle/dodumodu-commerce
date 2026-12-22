@@ -1,3 +1,4 @@
+import { sendAdminNotice } from "./adminNotices";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -317,7 +318,7 @@ export const paymentService = {
   },
 
   /** Deliver durable payment notifications independently of webhook acknowledgement. */
-  async processOutbox(db: Db, limit = 20) {
+  async processOutbox(db: Db, limit = 20, env?: Env) {
     const now = new Date();
     const due = await db.select().from(paymentOutbox).where(and(
       inArray(paymentOutbox.status, ["pending", "retry", "processing"]),
@@ -366,6 +367,17 @@ export const paymentService = {
             : `${reference} - ${amount} ${currency}`,
           href: `/orders/${orderId}`,
           dedupeKey: item.eventKey,
+        });
+        // The same event by email (fire-and-forget; a mail problem can never touch the payment or its bell entry).
+        if (env) void sendAdminNotice(env, {
+          key: `payment:${item.eventKey}`,
+          subject: `${review ? "Payment needs review" : succeeded ? "Payment received" : "Payment failed"}: ${reference} · ${amount} ${currency}`,
+          heading: review ? "Payment needs review" : succeeded ? "Payment received" : "Payment failed",
+          intro: review ? "A payment event needs a person to look at it before the order moves on."
+            : succeeded ? "A card payment was confirmed." : "A card payment did not complete.",
+          action: review || !succeeded ? "Open the order in the admin console to see the details." : undefined,
+          facts: [["Reference", reference], ["Amount", `${amount} ${currency}`], ["Order", `#${orderId}`],
+            ...(review ? [["Reason", String(payload.reason ?? "Provider event requires operator review")] as const] : [])],
         });
         await db.update(paymentOutbox).set({
           status: "delivered", leaseUntil: null, deliveredAt: new Date(), lastErrorCode: null,

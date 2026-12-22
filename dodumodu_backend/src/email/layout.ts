@@ -60,3 +60,26 @@ export function detailList(rows: ReadonlyArray<readonly [label: string, value: s
     .join("");
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${cells}</table>`;
 }
+
+
+export interface TableSection { title: string; rows: ReadonlyArray<readonly [label: string, value: string | null | undefined]>; }
+
+/**
+ * Sectioned label/value tables for order mails: a quiet header row per section, hairline rows, no colour fills. Values are escaped here and
+ * empty values are skipped (a section with no rows is dropped). Same palette and type as detailList, so every mail looks like one family.
+ */
+export function sectionTables(sections: ReadonlyArray<TableSection>): string {
+  return sections.map(({ title, rows }) => {
+    const body = rows
+      .filter(([, v]) => v !== null && v !== undefined && String(v) !== "")
+      .map(([label, value]) => `
+        <tr>
+          <td style="padding:9px 12px 9px 0;width:34%;border-top:1px solid ${EMAIL_BRAND.border};font-size:13px;line-height:1.5;color:${EMAIL_BRAND.muted};vertical-align:top;">${escapeHtml(label)}</td>
+          <td style="padding:9px 0;border-top:1px solid ${EMAIL_BRAND.border};font-size:14px;line-height:1.5;color:${EMAIL_BRAND.text};word-break:break-word;">${escapeHtml(String(value))}</td>
+        </tr>`).join("");
+    if (!body) return "";
+    return `
+      <p style="margin:22px 0 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:${EMAIL_BRAND.primary};">${escapeHtml(title)}</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${body}</table>`;
+  }).join("");
+}

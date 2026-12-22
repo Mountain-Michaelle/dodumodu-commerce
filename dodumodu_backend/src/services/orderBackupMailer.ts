@@ -18,6 +18,7 @@ import type { Env } from "../env";
 import type { Db } from "../db";
 import { q1, sql } from "../auth/sql";
 import { resendProvider, fromForEnv } from "../auth/email";
+import { orderEmailHtml } from "../email/templates/order-details";
 import { flushBackground, runInBackground } from "../shared/background";
 
 export type OrderPayload = Record<string, unknown>;
@@ -64,14 +65,14 @@ const subjectOrder = (o: OrderPayload) =>
   `${clean(o.customerName, 60)} · ${clean(o.quantity, 6)}x product ${clean(o.productId, 12)} · ${clean(o.state, 30)}`;
 
 async function deliver(
-  env: Env, to: string[], subject: string, text: string, key: string,
+  env: Env, to: string[], subject: string, text: string, key: string, html?: string,
 ): Promise<MailResult> {
   if (to.length === 0) return "skipped";
   const apiKey = (env.RESEND_API_KEY ?? "").trim();
   if (!apiKey) return "skipped";
   const provider = resendProvider(apiKey, fromForEnv(env as unknown as Record<string, string | undefined>, "orders"));
   const results = await Promise.all(to.map((addr, i) =>
-    provider.send(addr, subject, text, `${key}:${i}`).catch(() => false)));
+    provider.send(addr, subject, text, `${key}:${i}`, html).catch(() => false)));
   const ok = results.some(Boolean);
   if (!ok) console.error(JSON.stringify({ event: "order_mail_failed", key: clean(key, 80) }));
   return ok ? "sent" : "failed";
@@ -83,7 +84,9 @@ export async function sendOrderBackup(env: Env, order: OrderPayload, meta: Order
     const to = recipients((env as unknown as Record<string, string | undefined>).ORDER_BACKUP_EMAIL);
     return await deliver(env, to, `New order: ${subjectOrder(order)}`,
       `A new order reached the backend. Saved independently of the database.\n\n${orderLines(order, meta)}\n`,
-      `order-backup:${clean(order.idempotencyKey, 100)}`);
+      `order-backup:${clean(order.idempotencyKey, 100)}`,
+      orderEmailHtml({ order, ip: meta.ip, clientKind: meta.clientKind, receivedAt: Date.now(),
+        heading: "New order", intro: "A new order reached the backend. This copy is saved independently of the database." }));
   } catch (err) {
     console.error(JSON.stringify({ event: "order_mail_error", detail: err instanceof Error ? err.message : String(err) }));
     return "failed";
@@ -122,7 +125,10 @@ export async function sendOrderFailureAlert(
     return await deliver(env, to, `Action needed, order not saved (${clean(reason, 40)}): ${subjectOrder(order)}`,
       `An order was received but could NOT be saved. Contact the customer or enter it manually.\n\n` +
       `reason: ${clean(reason, 80)}\nerror: ${clean(detail, 300)}\n\n${orderLines(order, meta)}\n`,
-      `order-failed:${clean(order.idempotencyKey, 100)}:${clean(reason, 30)}`);
+      `order-failed:${clean(order.idempotencyKey, 100)}:${clean(reason, 30)}`,
+      orderEmailHtml({ order, ip: meta.ip, clientKind: meta.clientKind, receivedAt: Date.now(),
+        heading: "Order not saved", intro: "An order was received but could NOT be saved. Contact the customer or enter it manually.",
+        lead: [["Reason", clean(reason, 80)], ["Error", clean(detail, 300)]] }));
   } catch (err) {
     console.error(JSON.stringify({ event: "order_mail_error", detail: err instanceof Error ? err.message : String(err) }));
     return "failed";

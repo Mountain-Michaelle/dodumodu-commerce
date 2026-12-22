@@ -6,6 +6,7 @@ import { ordersRepo, type OrderRow } from "../data/ordersRepo";
 import { productsRepo } from "../data/productsRepo";
 import { evaluate, recordOutcome } from "../abuse/guardService";
 import { admit } from "../abuse/admission";
+import { alertRateLimited } from "../services/rateLimitAlerts";
 import { abuseConfigFrom } from "../abuse/config";
 import { failedPaymentLimit, failedPaymentWaitSeconds } from "../abuse/failedPayments";
 import * as spamRepo from "../abuse/spamRepo";
@@ -231,6 +232,7 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
       const wait = failedPaymentWaitSeconds(outcome.value, new Date(), failLimit);
       if (wait > 0) {
         c.header("Retry-After", String(wait));
+        alertRateLimited(c, "payment_attempts", `${failLimit} Pay now payments did not complete in 24 hours; new card checkouts are paused for ${Math.ceil(wait / 60)} more minutes.`);
         return c.json({ error: "PAYMENT_RATE_LIMITED", message: "Too many payments did not complete.", retryAfterSeconds: wait }, 429);
       }
     } else {
@@ -263,6 +265,7 @@ export async function orderGuard(c: Context<{ Bindings: Env; Variables: Vars }>,
     // Retry-After is the authoritative machine-readable form; the body repeats it so
     // a fetch() caller can show it without parsing headers.
     c.header("Retry-After", String(admission.response.body.retryAfterSeconds));
+    alertRateLimited(c, "order_blocked", `Order refused: ${admission.detail ?? "abuse rule"}.`, { extra: [["Blocked for", `${admission.response.body.retryAfterSeconds} seconds`]] });
     return c.json(admission.response.body, admission.response.status);
   }
 

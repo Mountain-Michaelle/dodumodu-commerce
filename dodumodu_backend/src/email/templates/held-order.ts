@@ -1,5 +1,5 @@
 import { EMAIL_BRAND } from "../brand";
-import { detailList, emailLayout, escapeHtml } from "../layout";
+import { emailLayout, escapeHtml, sectionTables } from "../layout";
 import { clean } from "../../services/orderBackupMailer";
 
 export interface HeldOrderData {
@@ -39,9 +39,7 @@ export function heldOrderTemplate(data: HeldOrderData): { subject: string; text:
     body: `
       <h1 style="margin:0 0 10px;font-size:22px;font-weight:700;color:${EMAIL_BRAND.text};">Order held for review</h1>
       <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:${EMAIL_BRAND.muted};">${escapeHtml(intro)}</p>
-      ${detailList(facts)}
-      <h2 style="margin:24px 0 8px;font-size:16px;font-weight:700;color:${EMAIL_BRAND.text};">Order details</h2>
-      ${detailList(data.fields)}`,
+      ${sectionTables([{ title: "Why it was held", rows: facts }, { title: "Order as sent", rows: data.fields }])}`,
   });
   return { subject, text, html, idempotencyKey: `held-order:${data.id}` };
 }

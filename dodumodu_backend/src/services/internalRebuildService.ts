@@ -1,3 +1,4 @@
+import { noticeInBackground } from "./adminNotices";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { internalRebuildsRepo } from "../data/internalRebuildsRepo";
@@ -63,6 +64,13 @@ export async function internalRebuildTick(db: Db, env: Env, now = Date.now()): P
     if (row.attempts >= MAX_ATTEMPTS) {
       await internalRebuildsRepo.setStatus(db, versionId, "failed",
         `Gave up after ${row.attempts} attempts. The last build's error is on the admin product page build status; fix it, then Retry there.`);
+      noticeInBackground(null, env, {
+        key: `rebuild-gave-up:${versionId}`, subject: "Automatic page rebuild gave up",
+        heading: "Automatic page rebuild gave up",
+        intro: `After a new code version went live, rebuilding every page failed ${row.attempts} times. Pages still show the previous version's baked code.`,
+        action: "Open a product in the admin console, read the build error, fix it, then press Retry there.",
+        facts: [["Worker version", versionId.slice(0, 8)], ["Attempts", String(row.attempts)]],
+      });
       return { action: "gave_up", versionId };
     }
     if (since < RETRY_GAP_MS) return { action: "waiting", versionId };

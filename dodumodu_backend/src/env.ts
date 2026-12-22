@@ -193,6 +193,14 @@ export type Env = {
   RL_SPAM_WINDOW_HOURS?: string;
   /** "off" | "alert" (default). Alerts only; nothing is ever blocked automatically. */
   RL_RPF_MODE?: string;
+  /** "off" silences the operational/security notice emails (services/adminNotices.ts). */
+  ADMIN_NOTICE_MODE?: string;
+  /** Where those notices go (comma separated). Unset = every active admin's address. */
+  ADMIN_NOTICE_EMAIL?: string;
+  /** "off" stops the rate-limit alert emails (services/rateLimitAlerts.ts); anything else leaves them on. */
+  RL_ALERT_MODE?: string;
+  /** Where rate-limit alerts go (comma separated). Unset = every active admin's address. */
+  RATE_LIMIT_ALERT_EMAIL?: string;
   RL_RPF_DEVICE_PHONES?: string;
   RL_RPF_IP_PHONES?: string;
   RL_RPF_WINDOW_MINUTES?: string;

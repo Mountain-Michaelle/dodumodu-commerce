@@ -54,10 +54,12 @@ async function safely(label: string, fn: () => Promise<void>): Promise<void> {
 }
 
 /** A completed sign-in. Call AFTER the session exists. */
-export function recordLoginSuccess(
+export interface LoginNewness { isNewDevice: boolean; isNewNetwork: boolean }
+export async function recordLoginSuccess(
   db: Db, c: EventCtx, user: { id: string; email: string; role: string },
-): Promise<void> {
-  return safely("login_success", async () => {
+): Promise<LoginNewness> {
+  let newness: LoginNewness = { isNewDevice: false, isNewNetwork: false };
+  await safely("login_success", async () => {
     const vidHash = c.vid ? await vidHashHex(c.throttleKey, c.vid) : null;
     // Decide BEFORE writing this login's own row, or every device would look known.
     const prior = vidHash
@@ -67,6 +69,13 @@ export function recordLoginSuccess(
              AND device_id_hash = decode(${vidHash}, 'hex')`)
       : null;
     const isNew = !prior || prior.n === 0;
+    // A network (IP) this account has never signed in from: the same "decide before writing this login's own row" rule.
+    const ipHash = await ipBlockHashHex(c.throttleKey, c.ip);
+    const priorNet = await q1<{ n: number }>(db, sql`
+      SELECT count(*)::int AS n FROM aa_auth_log
+       WHERE event = 'login_success' AND status = 'success' AND user_id = ${user.id}::uuid
+         AND ip_hash = decode(${ipHash}, 'hex')`);
+    newness = { isNewDevice: isNew, isNewNetwork: !priorNet || priorNet.n === 0 };
     const logId = await writeAuthLog(db, {
       event: "login_success", status: "success", userId: user.id,
       emailTagHex: await emailTagHex(c.throttleKey, user.email),
@@ -83,6 +92,7 @@ export function recordLoginSuccess(
       dedupeKey: `login:${logId}`,
     });
   });
+  return newness;
 }
 
 /**
