@@ -85,3 +85,19 @@ test("schema: the admin route's package schema is strict about tier values (a bl
   }
   assert.equal(packageOptionSchema.safeParse({ id: "a", label: "A", quantity: 1, price: 100, discountTiers: Array.from({ length: 21 }, (_, i) => ({ minQuantity: i + 1, discountBps: 0 })) }).success, false);
 });
+
+test("badge: a highlight is kept trimmed, absent when blank (older shape untouched), capped at 24 characters", () => {
+  const [a] = normalizePackages([pkg({ badge: "  Best   for faces " })] as never);
+  assert.equal(a.badge, "Best for faces");
+  const [b] = normalizePackages([pkg({ badge: "   " })] as never);
+  assert.equal("badge" in b, false);
+  const [c] = normalizePackages([pkg()] as never);
+  assert.equal("badge" in c, false);
+  assert.equal(packageOptionSchema.safeParse({ ...pkg(), badge: "x".repeat(25) }).success, false);
+  assert.equal(packageOptionSchema.safeParse({ ...pkg(), badge: "x".repeat(24) }).success, true);
+});
+
+test("badge: the same package twice with different badges is a conflict, with equal badges it collapses", () => {
+  assert.equal(normalizePackages([pkg({ badge: "Hot" }), pkg({ badge: "Hot" })] as never).length, 1);
+  assert.throws(() => normalizePackages([pkg({ badge: "Hot" }), pkg()] as never), ValidationError);
+});

@@ -29,7 +29,7 @@ export type ProductInput = {
   price: number;
   // A package is a bundle: `quantity` units for ONE bundle `price` (kobo). Ordering a product that
   // has packages never uses `price` above; see normalizePackages.
-  packageOptions: { id: string; label: string; quantity: number; price: number; discountTiers?: { minQuantity: number; discountBps: number }[]; discountPercent?: number }[];
+  packageOptions: { id: string; label: string; quantity: number; price: number; discountTiers?: { minQuantity: number; discountBps: number }[]; discountPercent?: number; badge?: string }[];
   categoryId: number | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -63,9 +63,12 @@ export function normalizePackages(options: ProductInput["packageOptions"]): Stor
       throw new ValidationError(`"${label}" needs a price greater than zero`, { packageOptions: ["Price must be a whole number of kobo"] });
     }
     const option: StoredPackage = { id: raw.id.trim(), label, quantity, price, discountTiers: normalizeTiers(label, raw) };
+    // Only stored when there is one, so every package saved without a badge keeps exactly the shape it has today.
+    const badge = (raw.badge ?? "").replace(/\s+/g, " ").trim();
+    if (badge) option.badge = badge;
 
     const same = (a: StoredPackage, b: StoredPackage) => a.quantity === b.quantity && a.price === b.price
-      && JSON.stringify(a.discountTiers) === JSON.stringify(b.discountTiers) && a.label.toLowerCase() === b.label.toLowerCase();
+      && JSON.stringify(a.discountTiers) === JSON.stringify(b.discountTiers) && (a.badge ?? "") === (b.badge ?? "") && a.label.toLowerCase() === b.label.toLowerCase();
     const known = byId.get(option.id) ?? byName.get(option.label.toLowerCase());
     if (known) {
       if (same(known, option)) continue;
@@ -80,7 +83,7 @@ export function normalizePackages(options: ProductInput["packageOptions"]): Stor
   return clean;
 }
 
-export type StoredPackage = { id: string; label: string; quantity: number; price: number; discountTiers: PackageDiscountTier[] };
+export type StoredPackage = { id: string; label: string; quantity: number; price: number; discountTiers: PackageDiscountTier[]; badge?: string };
 
 /**
  * One package's discount tiers, validated: whole quantities of 1..1000, whole basis points of 0..9000 (so at most two

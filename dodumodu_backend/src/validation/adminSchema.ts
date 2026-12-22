@@ -30,6 +30,9 @@ export const packageOptionSchema = z.object({
     minQuantity: z.number({ error: "Quantity is required" }).int("Quantity must be a whole number").min(1, "Quantity must be 1 or more").max(1000, "Quantity can be at most 1000"),
     discountBps: z.number({ error: "Discount is required" }).int("Discount allows two decimal places at most").min(0, "Discount cannot be negative").max(9000, "Discount can be at most 90%"),
   })).max(20, "A package can have at most 20 discount tiers").default([]),
+  // Optional highlight chosen by the admin ("Best for faces"): the storefront draws this package with the ember border and
+  // this text as its ribbon. Text only; blank means no highlight. It never takes part in pricing.
+  badge: z.string().trim().max(24, "Badge can be at most 24 characters").optional(),
   // Legacy input only (a client from before tiers): one whole percent, read as a single quantity-1 tier. Never stored.
   discountPercent: z.number().int().min(0).max(90).optional(),
 });

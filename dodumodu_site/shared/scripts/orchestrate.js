@@ -1,7 +1,7 @@
 import { getPageData, createOrder, sendOrderTiming, warmConnection, markPageReady } from "./apiClient.js";
 import {
   renderCarousel, releaseHeldImages, renderTestimonials, renderDeliveryOptions,
-  renderPackageSelector, syncPackagePrices, renderQuantityStepper, renderPriceBreakdown, setFieldError,
+  renderPackageSelector, syncPackagePrices, packageNudge, packagesHaveOffers, renderQuantityStepper, renderPriceBreakdown, setFieldError,
 } from "./render.js";
 import { validateOrderForm, collectOrderPayload } from "./validate.js";
 import { bundleQuantity } from "./pricing.js";
@@ -93,6 +93,7 @@ export function initProductPage({ slug, productId }) {
   const packageField = document.getElementById("package-field");
   const packageList = document.getElementById("package-list");
   const quantityStepper = document.getElementById("quantity-stepper");
+  const packageNudgeEl = document.getElementById("package-nudge"); // absent on a page built before it existed: then nothing is shown
   const priceBreakdownEl = document.getElementById("price-breakdown");
   const stateSelect = form.elements["state"];
   const paymentField = form.querySelector('[data-field="paymentMethod"]');
@@ -158,10 +159,16 @@ export function initProductPage({ slug, productId }) {
       lastBreakdown = null;
     } else {
       lastBreakdown = renderPriceBreakdown(priceBreakdownEl, pkg ? null : pricing.product.price, pricing.quantity, pricing.discountTiers,
-        pkg ? { ...pkg, price: pkg.price ?? pricing.product.price } : null);
+        pkg ? { ...pkg, price: pkg.price ?? pricing.product.price } : null,
+        packagesHaveOffers(pricing.packageOptions, pricing.product.price));
     }
     // Every card shows what one of ITS package costs at this quantity, from the same number the price card uses.
     if (hasPackages()) syncPackagePrices(packageList, pricing.packageOptions, pricing.quantity, pricing.product.price);
+    // "Add 1 more for 39% off", for the chosen package only; empty (and, with no discounts anywhere, not even reserved) otherwise.
+    if (packageNudgeEl) {
+      packageNudgeEl.textContent = hasPackages() ? packageNudge(pkg, pricing.quantity, pricing.product.price) : "";
+      packageNudgeEl.dataset.room = hasPackages() && packagesHaveOffers(pricing.packageOptions, pricing.product.price) ? "true" : "false";
+    }
     // Until a package is chosen there is nothing to count: the stepper is dimmed (not disabled: a dead button explains nothing)
     // and any attempt to use it is answered below.
     quantityStepper.dataset.idle = hasPackages() && !pkg ? "true" : "false";

@@ -54,7 +54,7 @@ function packageEditor(product, form, onCount) {
   const rows = (product.packageOptions || []).map((p) => {
     const tiers = packageTiers(p).map((t) => ({ minQuantity: String(t.minQuantity), percent: bpsToText(t.discountBps) }));
     if (!tiers.some((t) => t.minQuantity === "1")) tiers.unshift({ minQuantity: "1", percent: "0" });
-    return { id: p.id, label: p.label, quantity: String(p.quantity ?? 1), price: nairaText(p.price ?? product.price ?? 0), tiers };
+    return { id: p.id, label: p.label, quantity: String(p.quantity ?? 1), price: nairaText(p.price ?? product.price ?? 0), badge: p.badge || "", tiers };
   });
   const list = el("div", { class: "package-editor-list" });
   const addButton = el("button", { class: "package-add", type: "button", "aria-label": "Add a package" },
@@ -197,7 +197,9 @@ function packageEditor(product, form, onCount) {
         el("div", { class: "package-card-grid" },
           field("label", "Package name", { type: "text", maxlength: 120, placeholder: "e.g. Buy 2 get 1 free" }),
           field("quantity", "Items in package", { type: "number", min: 1, max: 1000, step: 1, inputmode: "numeric" }),
-          field("price", "Price", { type: "number", min: 0, step: "any", inputmode: "decimal", placeholder: "15000" }, { before: "₦" })),
+          field("price", "Price", { type: "number", min: 0, step: "any", inputmode: "decimal", placeholder: "15000" }, { before: "₦" }),
+          field("badge", "Highlight badge (optional)", { type: "text", maxlength: 24, placeholder: "e.g. Best for faces" })),
+        el("p", { class: "form-note package-badge-note", text: "A badge gives this package a glowing ember border with these words on it. Leave it blank for no highlight." }),
         el("div", { class: "package-tiers" },
           el("h4", { class: "package-tiers-title", text: "Quantity discounts" }),
           tierList, addTier));
@@ -207,7 +209,7 @@ function packageEditor(product, form, onCount) {
   }
 
   addButton.addEventListener("click", () => {
-    rows.push({ id: newPackageId(), label: "", quantity: "1", price: "", tiers: [{ minQuantity: "1", percent: "0" }] });
+    rows.push({ id: newPackageId(), label: "", quantity: "1", price: "", badge: "", tiers: [{ minQuantity: "1", percent: "0" }] });
     renderRows();
     syncPrice();
     list.querySelector(".package-card:last-child input")?.focus();
@@ -246,6 +248,7 @@ function packageEditor(product, form, onCount) {
       }
       return { packages: rows.map((r) => ({
         id: r.id, label: String(r.label).trim(), quantity: Number(r.quantity), price: koboOf(r),
+        ...(String(r.badge || "").trim() ? { badge: String(r.badge).trim().replace(/\s+/g, " ").slice(0, 24) } : {}),
         discountTiers: r.tiers.map((t) => ({ minQuantity: Number(t.minQuantity), discountBps: percentToBps(t.percent) })).sort((x, y) => x.minQuantity - y.minQuantity),
       })) };
     },
@@ -439,7 +442,7 @@ export function productsView({ shell, identity, onNavigate }) {
           ["Category", category ? category.name : el("span", { class: "muted", text: "Uncategorised" })],
           ["Price", formatNaira(product.price)],
           ["Packages", (product.packageOptions || []).length
-            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}${packageTiers(p).filter((t) => t.discountBps > 0).map((t) => ` — ${t.minQuantity}+: ${formatBps(t.discountBps)}% off`).join("")}` })))
+            ? el("ul", { class: "dialog-list" }, product.packageOptions.map((p) => el("li", { text: `${p.label} — ${p.quantity ?? 1} item${(p.quantity ?? 1) === 1 ? "" : "s"} — ${formatNaira(p.price ?? product.price)}${packageTiers(p).filter((t) => t.discountBps > 0).map((t) => ` — ${t.minQuantity}+: ${formatBps(t.discountBps)}% off`).join("")}${p.badge ? ` — badge “${p.badge}”` : ""}` })))
             : el("span", { class: "muted", text: "None" })],
           ["Description", product.description],
           ["Orders", String(orderCount)],

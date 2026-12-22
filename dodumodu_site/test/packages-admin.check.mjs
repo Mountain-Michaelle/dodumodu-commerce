@@ -159,6 +159,11 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   tierRows(second)[before - 1].querySelector(".icon-button").click();
   assert.equal(tierRows(second).length, before - 1, "an extra tier can be removed");
 
+  // ---- the highlight badge: optional, per package
+  const badgeOf = (c) => c.querySelector(".package-field-badge input");
+  assert.ok(badgeOf(cards(doc)[0]) && badgeOf(cards(doc)[0]).maxLength === 24, "every package has an optional badge field, 24 characters at most");
+  type(doc, badgeOf(second), "  Best   for faces ");
+
   // ---- save for real
   type(doc, doc.querySelector("input[name=name]"), "Glow Serum");
   type(doc, doc.querySelector("input[name=slug]"), "glow-serum");
@@ -174,6 +179,8 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   assert.deepEqual(byName["1 bottle"].discountTiers, [{ minQuantity: 1, discountBps: 0 }]);
   assert.equal(byName["Family pack"].price, 5500050, "naira become kobo exactly");
   assert.equal(sent.body.price, 1500000);
+  assert.equal(byName["Buy 2 get 1 free"].badge, "Best for faces", "the badge is sent trimmed");
+  assert.equal("badge" in byName["1 bottle"], false, "no badge, nothing sent");
   assert.ok(sent.body.packageOptions.every((p) => typeof p.id === "string" && p.id.length > 3 && !("discountPercent" in p)), "no single discountPercent any more");
   ok("saving sends each package with its own tiers in basis points, sorted, and prices in kobo");
 }
@@ -181,7 +188,7 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   // an existing product: stored tiers (and an old single-percent package) load into the editor
   const stored = { id: 5, slug: "s", name: "S", description: "d", price: 1500000, active: true, categoryId: null, images: [], updatedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z",
     packageOptions: [
-      { id: "a", label: "Tiered", quantity: 2, price: 2000000, discountTiers: [{ minQuantity: 3, discountBps: 2709 }, { minQuantity: 2, discountBps: 2750 }] },
+      { id: "a", label: "Tiered", badge: "Most loved", quantity: 2, price: 2000000, discountTiers: [{ minQuantity: 3, discountBps: 2709 }, { minQuantity: 2, discountBps: 2750 }] },
       { id: "b", label: "Old single percent", quantity: 1, price: 1000000, discountPercent: 20 },
       { id: "c", label: "Never discounted", quantity: 1, price: 500000 },
     ] };
@@ -189,6 +196,8 @@ const sentProducts = (posted) => posted.filter((p) => p.path === "/admin/product
   buttonByText(doc, "Edit").click(); await sleep(40);
   const [a, b, c] = cards(doc);
   assert.deepEqual(tierRows(a).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "0"], ["2", "27.5"], ["3", "27.09"]], "stored tiers load sorted, with the quantity-1 tier added");
+  assert.equal(a.querySelector(".package-field-badge input").value, "Most loved", "a stored badge loads into its package");
+  assert.equal(b.querySelector(".package-field-badge input").value, "");
   assert.deepEqual(tierRows(b).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "20"]], "an old single percent becomes one quantity-1 tier");
   assert.deepEqual(tierRows(c).map((r) => [tierQty(r).value, tierPct(r).value]), [["1", "0"]]);
   assert.equal(doc.querySelector("input[name=price]").readOnly, true);

@@ -429,6 +429,36 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   console.log("PASS  missing or malformed prices, quantities, names, tiers and ceiling do not break the page");
 }
 
+/* ---------- 15b. The admin's highlight badge, the "Add N more" line, and room reserved up front ---------- */
+{
+  const withBadge = PACKAGES.map((p) => p.id === "duo" ? { ...p, badge: "Best for faces" } : p.id === "evil" ? { ...p, badge: "<b onmouseover=alert(1)>x</b>" } : p);
+  const { doc, errors } = await boot(pageData({ product: { id: 1, slug: "glow-serum", name: "S", price: 1500000, packageOptions: withBadge } }));
+  const duo = optionOf(doc, "duo");
+  assert.ok(duo.classList.contains("package-option--marked"), "a package with a badge is marked");
+  assert.equal(duo.querySelector(".package-ribbon").textContent, "Best for faces");
+  assert.equal(optionOf(doc, "trio").querySelector(".package-ribbon"), null, "no badge, no ribbon");
+  assert.equal(optionOf(doc, "evil").querySelector(".package-ribbon b"), null, "badge text is text, never markup");
+  assert.equal(doc.getElementById("package-list").classList.contains("has-offers"), true, "a product with discounts reserves room");
+  const nudge = doc.getElementById("package-nudge");
+  assert.equal(nudge.textContent, ""); assert.equal(nudge.dataset.room, "true");
+  choose(doc, "duo"); // tiers 1:27.5%, 2:30%, 4:40%
+  assert.equal(nudge.textContent, "Add 1 more for 30% off");
+  plus(doc).click(); assert.equal(nudge.textContent, "Add 2 more for 40% off");
+  plus(doc).click(); assert.equal(nudge.textContent, "Add 1 more for 40% off");
+  plus(doc).click(); assert.equal(nudge.textContent, "", "no higher tier: nothing is said");
+  choose(doc, "family"); // tiers 1:0%, 2:25.8%
+  assert.equal(nudge.textContent, "Add 1 more for 25.8% off", "a package that earns nothing yet is told what the first discount takes");
+  plus(doc).click(); assert.equal(nudge.textContent, "", "at the top tier nothing more is offered");
+  choose(doc, "evil"); assert.equal(nudge.textContent, "", "a package with no discounts says nothing");
+  assert.deepEqual(errors.map((e) => e.message), []);
+  // a product with no discounts anywhere reserves nothing and shows nothing
+  const flat = await boot(pageData({ product: { id: 1, slug: "glow-serum", name: "S", price: 1500000, packageOptions: [{ id: "a", label: "A", quantity: 1, price: 100000, discountTiers: [] }, { id: "b", label: "B", quantity: 2, price: 150000, discountTiers: [{ minQuantity: 1, discountBps: 0 }] }] } }));
+  assert.equal(flat.doc.getElementById("package-list").classList.contains("has-offers"), false);
+  assert.equal(flat.doc.getElementById("package-nudge").dataset.room, "false");
+  choose(flat.doc, "a"); assert.equal(flat.doc.getElementById("package-nudge").textContent, "");
+  console.log("PASS  admin badge ribbon (escaped), 'Add N more for X% off' from each package's own tiers, none when none, room reserved only when discounts exist");
+}
+
 /* ---------- 16. Older browsers: what actually ships ---------- */
 {
   const html = readFileSync(new URL("products/glow-serum/index.html", DIST), "utf8");
