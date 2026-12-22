@@ -19,7 +19,7 @@ export type TickResult =
   | { action: "started" | "retrying"; versionId: string; buildId: string; dispatch: string };
 
 /**
- * Runs from the existing 5-minute cron. A new Worker code version ships new storefront code but the pages baked into it are
+ * Runs from the existing 15-minute cron. A new Worker code version ships new storefront code but the pages baked into it are
  * the OLD ones, so this asks for ONE rebuild of every published page (the workflow renders them all in a single run) through
  * the same startBuild a publish uses. Progress and errors therefore land in site_builds / deploy_events and on every product's
  * admin build status exactly as for any other build - the only difference is triggeredBy = "system:internal".

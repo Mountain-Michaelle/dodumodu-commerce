@@ -3,6 +3,7 @@
 // local Node), so there is exactly one copy of the routing, the middleware and
 // the services in the repository, and switching environments switches the
 // entry point and the config — never this file.
+import { markWork } from "./services/idleGate";
 import { isSchemaBehind } from "./shared/schemaDrift";
 import { Hono, type Context, type Next } from "hono";
 import { cors } from "hono/cors";
@@ -109,6 +110,19 @@ app.use("*", async (c, next) => {
   const t0 = Date.now();
   await next();
   try { c.res.headers.set("Server-Timing", `app;dur=${Date.now() - t0}`); } catch { /* an immutable response simply goes without */ }
+});
+// A customer starting or finishing a payment is the only thing that gives the five-minute run any work, so it leaves a marker
+// (services/idleGate.ts). Fire-and-forget: it never delays or fails the request.
+app.use("*", async (c, next) => {
+  try {
+    const path = new URL(c.req.url).pathname;
+    const method = c.req.method;
+    const payment = path.startsWith("/paystack") || path.startsWith("/api/cart/") || path.startsWith("/opay");
+    if ((method === "POST" && isOrderPath(path, resolveOrderApi(c.env))) || (payment && (method === "POST" || method === "GET"))) {
+      c.executionCtx.waitUntil(markWork(c.env));
+    }
+  } catch { /* no execution context (a test) or an unreadable URL: the heartbeat run still covers it */ }
+  return next();
 });
 app.route("/", ordersRoute);
 app.route("/", cartRoute);

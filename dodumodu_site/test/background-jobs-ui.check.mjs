@@ -26,7 +26,7 @@ await settle();
 const text = () => document.getElementById("content").textContent;
 const button = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 
-assert.match(text(), /Running/); assert.match(text(), /Runs every 5 minutes/);
+assert.match(text(), /Running/); assert.match(text(), /Runs every 15 minutes/);
 assert.match(text(), /new orders and payments still work/i, "the consequence is stated before the button");
 const select = document.querySelector("select[name=hours]");
 assert.deepEqual([...select.options].map((o) => o.value), ["24", "72", "168", ""]);

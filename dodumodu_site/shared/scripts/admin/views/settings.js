@@ -138,7 +138,7 @@ export function discountsView({ shell }) {
 }
 
 /**
- * Settings -> Background jobs: the on/off switch for the Worker's five-minute run (payment reconciliation and the page rebuild after a new
+ * Settings -> Background jobs: the on/off switch for the Worker's 15-minute run (payment reconciliation and the page rebuild after a new
  * deploy). Pausing it spares the Worker request and lets the database sleep during a paid campaign. Card states are plain words, and the
  * consequence of pausing is stated before the button, not after.
  */
@@ -179,7 +179,7 @@ export function backgroundJobsView({ shell }) {
         el("span", { class: state.paused ? "protect-chip" : "protect-chip is-protected", text: state.paused ? "Paused" : "Running" }),
         el("span", { class: "muted", text: state.paused
           ? `${state.until ? `Resumes by itself ${when(state.until)}.` : "Stays paused until you turn it back on."}${state.pausedBy ? ` Paused by ${state.pausedBy}.` : ""}`
-          : "Runs every 5 minutes." })),
+          : "Runs every 15 minutes, and only touches the database when something needs doing." })),
       el("div", { class: "job-explain" },
         el("p", { text: "What it does each run:" }),
         el("ul", {},

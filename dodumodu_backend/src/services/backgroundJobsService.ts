@@ -1,4 +1,4 @@
-// The on/off switch for the Worker's five-minute background run (payment reconciliation + the page rebuild after a new deploy).
+// The on/off switch for the Worker's 15-minute background run (payment reconciliation + the page rebuild after a new deploy).
 //
 // WHY: every run is a Worker invocation and wakes the database, so during a paid campaign the operator wants it OFF. The switch lives in KV
 // (not a Worker variable or the database) on purpose: flipping it needs no deploy, survives every deploy, and CHECKING it costs one KV read
