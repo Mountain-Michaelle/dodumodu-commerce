@@ -260,6 +260,10 @@ details.faq-item p { margin: 10px 0 0; font-size: 0.85rem; color: var(--color-te
 .footer-links:empty { display: none; }
 .footer-links { gap: 0 8px; }
 .footer-links li { min-width: 0; overflow-wrap: anywhere; }
+/* Footer links stay a comfortable tap target (32px, above the 24px WCAG 2.2 minimum) but no longer take the 44px the header and
+   breadcrumb links do: when a long label wraps the list into a column, 44px rows read as big gaps. */
+.footer-links a { min-height: 32px; line-height: 1.3; }
+.footer-links { margin-bottom: 8px; }
 .footer-copyright { max-width: 68ch; margin: 0 auto; overflow-wrap: anywhere; }
 
 /* The bot check (Cloudflare Turnstile) is created only after the customer first interacts with the form, and sits directly
