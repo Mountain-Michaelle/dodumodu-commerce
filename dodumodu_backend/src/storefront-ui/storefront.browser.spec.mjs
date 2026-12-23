@@ -1038,13 +1038,19 @@ test("Order form extras: best package ribbon + one pulse, live countdown to the 
   assert.equal(best.length, 1, "exactly one package carries the ribbon");
   assert.equal(await a.page.$eval(".package-option.dkbest", (e) => getComputedStyle(e, "::after").content), '"BEST VALUE"');
   const cut = await a.page.$eval(".dkcut", (e) => e.textContent);
+  const dock = await a.page.evaluate(() => { const c = document.querySelector(".dkcut"), f = document.getElementById("order-form"), cr = c.getBoundingClientRect(), fr = f.getBoundingClientRect(), cs = getComputedStyle(c), fs = getComputedStyle(f); return { sib: c.nextElementSibling === f, left: Math.round(cr.left), fleft: Math.round(fr.left), w: Math.round(cr.width), fw: Math.round(fr.width), gap: Math.round(fr.top - cr.bottom), ctl: cs.borderTopLeftRadius, cbl: cs.borderBottomLeftRadius, ftl: fs.borderTopLeftRadius }; });
+  assert.equal(dock.sib, true, "the countdown is docked on the form");
+  assert.deepEqual([dock.left, dock.w, dock.gap], [dock.fleft, dock.fw, 0], "same width and position as the form, touching it");
+  assert.notEqual(dock.ctl, "0px", "the strip carries the card's top corners");
+  assert.equal(dock.cbl, "0px", "and no bottom corners");
+  assert.equal(dock.ftl, "0px", "the form gives up its top corners to the strip");
   assert.match(cut, /^Order within (\d+h )?\d\d?m \d\ds for delivery today$|^Order now for delivery tomorrow$/);
-  assert.equal(await a.page.$eval("#order-section p.dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
+  assert.equal(await a.page.$eval("#order-section .dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
   assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), false, "no pulse until the form is on screen");
   await a.page.evaluate(() => document.getElementById("package-field").scrollIntoView());
   await a.page.waitForTimeout(500);
   assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), true, "the ring pulses when the form first comes into view");
-  await a.page.evaluate(() => document.querySelector("p.dkcut").scrollIntoView());
+  await a.page.evaluate(() => document.querySelector(".dkcut").scrollIntoView());
   await a.page.waitForTimeout(400);
   const t1 = await a.page.$eval(".dkcut", (e) => e.textContent);
   await a.page.waitForTimeout(1300);
@@ -1164,4 +1170,44 @@ test("Sustained scrolling: the light and star keep going for 3 s, then the light
   assert.equal(await cls("dkpz"), true, "the pause starts the nudge again");
   assert.equal(await page.$eval(".dock-arrow", (e) => e.getAttribute("style") || ""), "", "no leftover inline state after the glide back");
   await ctx.close();
+});
+
+
+test("Sundays: no countdown, a light ember-and-sparks strip with short messages that pop in and out (Lagos time)", async () => {
+  for (const [time, sunday] of [["2026-12-27T11:10:56Z", true], ["2026-12-27T23:30:00Z", false], ["2026-12-26T23:30:00Z", true], ["2026-12-23T11:10:56Z", false]]) {
+    const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-badged", tweak: (p) => p.clock.setFixedTime(new Date(time)) });
+    const { page } = a;
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(900);
+    await page.evaluate(() => scrollTo(0, 99999));
+    await page.waitForTimeout(400);
+    await page.evaluate(() => scrollBy(0, -1));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelector(".dkcut").scrollIntoView());
+    await page.waitForTimeout(700);
+    const r = await page.evaluate(() => { const c = document.querySelector(".dkcut"); const m = c.querySelector(".snmsg"); return { sun: c.classList.contains("dkcut--sun"), text: (m ? m.textContent : "") + "|" + c.querySelector(".dktxt").textContent, stars: c.querySelectorAll(".sns").length, starVis: c.querySelector(".sns") ? getComputedStyle(c.querySelector(".sns")).visibility : "", h: Math.round(c.getBoundingClientRect().height), anim: m ? getComputedStyle(m).animationName : "" }; });
+    if (sunday) {
+      assert.equal(r.sun, true, time + ": Sunday strip");
+      assert.doesNotMatch(r.text, /within|\d\ds/, "no countdown digits on a Sunday");
+      assert.match(r.text, /Sunday blessings|Free delivery|\d+% discount/);
+      assert.equal(r.stars, 9, "nine sparks are built");
+      assert.equal(r.starVis, "visible", "the sparks are not hidden by another effect's stylesheet");
+      assert.equal(r.anim, "snpop", "the message pops");
+      assert.ok(r.h >= 60, "room for two lines, so nothing moves when a message changes");
+    } else {
+      assert.equal(r.sun, false, time + ": a normal day keeps its countdown");
+      assert.match(r.text, /Order within|Order now for delivery tomorrow/);
+      assert.equal(r.stars, 0, "no Sunday parts are built on a normal day");
+    }
+    assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
+    assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+    await a.ctx.close();
+  }
+  // reduced motion: the words stay, nothing flies
+  const b = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-badged", tweak: async (p) => { await p.clock.setFixedTime(new Date("2026-12-27T11:10:56Z")); await p.emulateMedia({ reducedMotion: "reduce" }); } });
+  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(900);
+  await b.page.evaluate(() => scrollTo(0, 99999)); await b.page.waitForTimeout(400); await b.page.evaluate(() => scrollBy(0, -1)); await b.page.waitForTimeout(300);
+  const rm = await b.page.evaluate(() => { const m = document.querySelector(".snmsg"); return m ? [getComputedStyle(m).opacity, getComputedStyle(document.querySelector(".sns")).display] : null; });
+  assert.deepEqual(rm, ["1", "none"], "reduced motion: message visible, sparks off");
+  await b.ctx.close();
 });
