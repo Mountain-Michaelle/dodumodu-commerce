@@ -72,7 +72,7 @@
 .crumbs a:hover { color: var(--h-ink); }
 .crumbs [aria-current="page"] { color: var(--h-ink); }
 
-.post-head { max-width: 760px; margin: 0 auto; padding: 18px 0 0; }
+.post-head { margin: 0 auto; padding: 18px 0 0; } /* same column as the article text (.post-wrap): the headline, cover and text line up edge to edge */
 .post-head .kicker a { color: inherit; text-decoration: none; }
 .post-head .kicker a:hover { text-decoration: underline; }
 .post-head h1 { font: 400 2rem/1.12 var(--h-serif); letter-spacing: -.01em; color: var(--h-ink); }
@@ -81,7 +81,7 @@
 .byline span + span::before { content: "\00b7"; margin: 0 9px; }
 .byline strong { color: var(--h-ink); }
 
-.cover { max-width: 1000px; margin: 22px auto 0; }
+.cover { margin: 22px auto 0; }
 .cover-box { position: relative; padding-top: 56.25%; overflow: hidden; border-radius: 18px; background: var(--h-tint); }
 .cover-box img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
 
@@ -213,7 +213,6 @@
   .bh h1 { font-size: 3rem; }
   .feat { padding: 12px 32px 0; max-width: 1120px; margin: 0 auto; }
   .post-head h1 { font-size: 2.875rem; }
-  .cover { max-width: 960px; }
   .cover-box { padding-top: 46%; } /* wider than tall, so the first lines of the article stay near the top of the screen */
   .post-lead { font-size: 1.3125rem; }
   .prose { font-size: 1.125rem; }
@@ -253,7 +252,17 @@
 .video-link { display: block; color: #fff; text-decoration: none; }
 .prose .video-link { color: #fff; text-decoration: none; }
 .prose .video-link img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
-.video-live .video-link { display: none; }
+.video-frame iframe { opacity: 0; transition: opacity .25s ease; }
+.video-ready iframe { opacity: 1; }
+.video-ready .video-link { display: none; } /* the thumbnail stays until the player has really loaded: never a blank box */
+.video-live:not(.video-ready) .video-play { display: none; }
+/* Loading: a dimmed thumbnail with a small SVG ring, from the moment the player is requested until it has loaded. */
+.video-loading { position: absolute; top: 0; left: 0; z-index: 1; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; background: rgba(20, 16, 14, .45); pointer-events: none; }
+.video-spin { width: 52px; height: 52px; animation: vspin .9s linear infinite; }
+.vs-track { fill: none; stroke: rgba(255, 255, 255, .28); stroke-width: 4; }
+.vs-arc { fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 34 120; }
+@keyframes vspin { to { transform: rotate(360deg); } }
+/* Reduced motion: the site-wide rule stills every animation, so the ring is a still arc (which still reads as "loading"). */
 .video-play {
   position: absolute; top: 50%; left: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%;
   background: rgba(20, 16, 14, .72); box-shadow: 0 0 0 3px rgba(255, 255, 255, .85) inset;

@@ -2,6 +2,7 @@
 // Plain ES2015 (older Android and iOS 10). Pieces: videoProviders (what differs per site), inView (scroll), videoFrame (one player).
 import { watchVisibility } from "./inView";
 import { createVideoFrame } from "./videoFrame";
+import { PROVIDERS } from "./videoProviders";
 
 (function () {
   var figures = document.querySelectorAll("[data-video]");
@@ -23,8 +24,24 @@ import { createVideoFrame } from "./videoFrame";
     if (e.violatedDirective && e.violatedDirective.indexOf("frame-src") === 0) {
       blocked = true;
       Array.prototype.forEach.call(document.querySelectorAll("figure[data-video] iframe"), function (f) { f.parentNode.removeChild(f); });
+      frames.forEach(function (f) { f.failed(); });
     }
   });
+
+  // A video still ~800px below the screen: open the connection to its player's server now, so the player starts sooner when it arrives.
+  var warm = {};
+  var ahead = "IntersectionObserver" in window ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      var provider = entry.isIntersecting && PROVIDERS[(entry.target.getAttribute("data-video") || "").split(":")[0]];
+      if (!provider || warm[provider.origin]) return;
+      warm[provider.origin] = true;
+      var link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = provider.origin;
+      document.head.appendChild(link);
+    });
+  }, { rootMargin: "800px 0px" }) : null;
+  function warmUp(figure) { if (ahead) ahead.observe(figure); }
 
   Array.prototype.forEach.call(figures, function (figure) {
     var frame = createVideoFrame(figure, figure.getAttribute("data-video"), { onPlay: onPlay });
@@ -37,6 +54,7 @@ import { createVideoFrame } from "./videoFrame";
       event.preventDefault();
       frame.start();
     });
+    warmUp(figure);
     watchVisibility(figure, function () { frame.show(autoplayAllowed); }, function () { frame.hide(); });
   });
 
