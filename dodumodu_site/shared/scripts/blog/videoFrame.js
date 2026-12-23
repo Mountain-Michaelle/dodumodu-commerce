@@ -44,8 +44,24 @@ export function createVideoFrame(figure, key, handlers) {
     }
   }
 
+  // A modern ring while the player loads (the thumbnail stays visible underneath), so the reader can see something is happening.
+  var spinner = null;
+  var giveUp = 0;
+  var SPIN = '<svg class="video-spin" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><circle class="vs-track" cx="24" cy="24" r="19"/><circle class="vs-arc" cx="24" cy="24" r="19"/></svg><span class="visually-hidden">Loading video</span>';
+  function stopSpinner() {
+    clearTimeout(giveUp);
+    if (spinner && spinner.parentNode) spinner.parentNode.removeChild(spinner);
+    spinner = null;
+  }
+
   function mount(muted) {
     if (iframe || !box) return;
+    spinner = document.createElement("div");
+    spinner.className = "video-loading";
+    spinner.setAttribute("role", "status");
+    spinner.innerHTML = SPIN;
+    box.appendChild(spinner);
+    giveUp = setTimeout(stopSpinner, 20000); // a stalled connection: stop promising, the thumbnail link still works
     iframe = document.createElement("iframe");
     iframe.src = provider.src(id, { muted: muted, pageOrigin: location.origin });
     iframe.title = title;
@@ -54,6 +70,8 @@ export function createVideoFrame(figure, key, handlers) {
     iframe.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
     iframe.addEventListener("load", function () {
       loaded = true;
+      stopSpinner();
+      if (figure.className.indexOf("video-ready") < 0) figure.className += " video-ready";
       provider.hello().forEach(send);
       if (queued) { var next = queued; queued = null; command(next); }
     });
@@ -65,6 +83,8 @@ export function createVideoFrame(figure, key, handlers) {
   var api = {
     figure: figure,
     isPlaying: function () { return playing; },
+    // The browser refused the player frame: no spinner left spinning, the thumbnail link works as an ordinary link.
+    failed: stopSpinner,
     // On screen: start it (creating the player the first time), unless the reader paused it.
     show: function (autoplayAllowed) {
       if (userPaused) return;
