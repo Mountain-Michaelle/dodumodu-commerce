@@ -1,0 +1,15 @@
+/* Effect "Gold foil shimmer" v1. A slow band of gold light sweeps the strip, small glints twinkle, messages glide up and settle. */
+#order-section .snx-foil-v1{background:linear-gradient(180deg,#1b1209,#0f0a05);box-shadow:inset 0 1px 0 rgba(255,214,120,.55),inset 0 0 18px rgba(247,162,27,.12)}
+.snx-foil-v1 .snmsg b{color:#ffe9a8;text-shadow:-.7px -.7px 0 #1a0a00,.7px -.7px 0 #1a0a00,-.7px .7px 0 #1a0a00,.7px .7px 0 #1a0a00,0 -.7px 0 #1a0a00,0 .7px 0 #1a0a00,-.7px 0 0 #1a0a00,.7px 0 0 #1a0a00,0 0 8px rgba(255,190,60,.55)}
+.snx-foil-v1 .snmsg small{color:#ffc15e;text-shadow:-.7px -.7px 0 #1a0a00,.7px -.7px 0 #1a0a00,-.7px .7px 0 #1a0a00,.7px .7px 0 #1a0a00,0 -.7px 0 #1a0a00,0 .7px 0 #1a0a00,-.7px 0 0 #1a0a00,.7px 0 0 #1a0a00,0 0 6px rgba(255,150,30,.45)}
+.snband{position:absolute;top:-20%;left:0;display:block;width:34%;height:140%;opacity:0;background:linear-gradient(100deg,rgba(255,236,170,0),rgba(255,226,140,.5) 50%,rgba(255,236,170,0));transform:translate3d(-130%,0,0) skewX(-18deg)}
+.sng{position:absolute;display:block;width:9px;height:9px;margin:-4px 0 0 -4px;opacity:0;transform:scale(0)}
+.sng::before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(135deg,#fff6c9,#ffc93a);clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%)}
+.sng:nth-child(2){left:9%;top:34%}.sng:nth-child(3){left:27%;top:74%}.sng:nth-child(4){left:73%;top:26%}.sng:nth-child(5){left:90%;top:70%}.sng:nth-child(6){left:61%;top:82%}.sng:nth-child(7){left:41%;top:18%}
+@keyframes snsweep{0%{opacity:0;transform:translate3d(-130%,0,0) skewX(-18deg)}12%{opacity:1}88%{opacity:1}100%{opacity:0;transform:translate3d(380%,0,0) skewX(-18deg)}}
+@keyframes snglint{0%,100%{opacity:0;transform:scale(0) rotate(0)}40%{opacity:1;transform:scale(1.1) rotate(45deg)}60%{opacity:.9;transform:scale(.9) rotate(60deg)}}
+@keyframes snglide{0%{opacity:0;transform:translate3d(0,12px,0)}16%{opacity:1;transform:translate3d(0,0,0)}82%{opacity:1;transform:translate3d(0,0,0)}100%{opacity:0;transform:translate3d(0,-10px,0)}}
+.snx-foil-v1 .snmsg.sngo{animation:snglide 2.9s ease-out both}
+.snx-foil-v1.snrun .snband{animation:snsweep 3s ease-in-out infinite}
+.snx-foil-v1.snrun .sng{animation:snglint 2.4s ease-in-out infinite}
+.snx-foil-v1.snrun .sng:nth-child(3){animation-delay:.6s}.snx-foil-v1.snrun .sng:nth-child(4){animation-delay:1.2s}.snx-foil-v1.snrun .sng:nth-child(5){animation-delay:.3s}.snx-foil-v1.snrun .sng:nth-child(6){animation-delay:1.7s}.snx-foil-v1.snrun .sng:nth-child(7){animation-delay:.9s}
