@@ -52,7 +52,9 @@ export function offerStrip(fxUrls, head) {
   const fx = readFx(D);
   if (test) { if (fx.id !== test.id) fx.texts = DEFAULT_EFFECT_TEXTS; fx.id = test.id; if (test.texts) fx.texts = test.texts; }
   const def = EFFECTS.filter((e) => e.id === fx.id)[0] || null, cssUrl = def && fxUrls ? fxUrls[def.id] : "";
-  const el = D.createElement("div");
+  // The page ships an empty dark placeholder of the strip's size ("dkpre", see product.css) so the strip is there from the first paint and
+  // nothing jumps when this script arrives. It is adopted as the strip; with no strip to show it is simply removed.
+  const pre = D.querySelector(".dkpre"), el = pre || D.createElement("div");
   el.className = "dkcut";
   el.innerHTML = '<span class="dkdot" aria-hidden="true"></span><span class="dktxt"></span>';
   const txt = el.lastChild;
@@ -152,14 +154,16 @@ export function offerStrip(fxUrls, head) {
   function place() {
     if (placed) return true;
     const r = form.getBoundingClientRect();
-    if (!test && r.top >= 0 && r.top < innerHeight) return false; // never push the form around while its top is in front of the customer
+    if (!pre && !test && r.top >= 0 && r.top < innerHeight) return false; // never push the form around while its top is in front of the customer
     if (stripMode(clock()) === "promo") { // the effect's own stylesheet first; with no effect, or none that loads, there is no strip at all
-      if (!def || !cssUrl || cssState === 3) return true;
+      if (!def || !cssUrl || cssState === 3) { if (pre) pre.remove(); return true; }
       if (cssState !== 2) { wantCss(); return false; }
     }
     paint();
-    form.parentNode.insertBefore(el, form); // docked on the form's top edge
-    if (r.top < 0 && !el.classList.contains("dkoff")) scrollBy(0, el.offsetHeight); // the form began above the screen: keep what they read where it was
+    if (!pre) {
+      form.parentNode.insertBefore(el, form); // docked on the form's top edge
+      if (r.top < 0 && !el.classList.contains("dkoff")) scrollBy(0, el.offsetHeight); // the form began above the screen: keep what they read where it was
+    } else el.removeAttribute("aria-hidden");
     placed = true;
     if (test) { const tag = D.createElement("div"); tag.className = "sntest"; tag.textContent = "Test: " + def.id + " \u00b7 " + ({ sun: "Sunday", sat: "Saturday evening", mon: "Monday" })[test.day]; D.body.appendChild(tag); }
     if (window.IntersectionObserver) new IntersectionObserver((es) => { inView = es[0].isIntersecting; run(); }).observe(el);

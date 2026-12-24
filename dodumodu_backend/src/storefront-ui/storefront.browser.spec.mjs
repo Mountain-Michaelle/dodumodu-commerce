@@ -1306,3 +1306,20 @@ test("Offer strip test mode: ?fxtest/?fxday plays the chosen effect as that day,
   const bad = await run("?fxtest=nope&fxday=sun", 500);
   assert.equal(bad.r.tag, "", "an unknown effect id is ignored"); await bad.a.ctx.close();
 });
+
+test("Offer strip placeholder: the form never moves when the strip arrives, and the placeholder becomes the strip", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-fx-embers-v1", tweak: async (p) => { await p.clock.setFixedTime(new Date("2026-12-23T11:10:56Z")); } });
+  const { page } = a;
+  const y = () => page.evaluate(() => Math.round(document.getElementById("order-form").getBoundingClientRect().top + scrollY));
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".dkpre, .dkcut").length), 1, "one strip element from the first paint");
+  const first = await y();
+  await page.waitForFunction(() => document.querySelector(".dkcut .dktxt")?.textContent.length > 5, null, { timeout: 8000 });
+  assert.equal(await y(), first, "the form did not move when the script filled the strip");
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".dkpre").length), 0, "the placeholder was adopted, not duplicated");
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".dkcut").length), 1);
+  await a.ctx.close();
+  const n = await open({ viewport: { width: 360, height: 740 }, path: "/serum-fx-none", tweak: async (p) => { await p.clock.setFixedTime(new Date(SUN)); } });
+  await n.page.waitForTimeout(2500);
+  assert.equal(await n.page.evaluate(() => document.querySelectorAll(".dkpre, .dkcut:not(.dkoff)").length), 0, "no effect chosen on a promo day: the placeholder is removed");
+  await n.ctx.close();
+});

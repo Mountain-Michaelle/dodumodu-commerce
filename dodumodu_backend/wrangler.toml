@@ -29,17 +29,17 @@ binding = "CF_VERSION_METADATA"
 enabled = true
 head_sampling_rate = 0.25
 
-# Explicit placement: run the Worker in Frankfurt, next to the production Neon database (aws-eu-central-1). Every query goes to Neon over
+# Explicit placement: run the Worker in London, next to the production Neon database (project dodumo-london, aws-eu-west-2). Every query goes to Neon over
 # HTTPS, so a Worker beside the database pays about 9 ms per query instead of 90+ ms across an ocean (measured, hosting-benchmark run).
 # Smart Placement and an explicit region must never be combined, so the old [placement] mode = "smart" block is gone.
 # Trade-off: ALL requests of this Worker, page views included, are routed through Frankfurt, which adds one edge-to-Frankfurt hop to each
-# HTML request from Lagos. If page views matter more than orders, restore the old block below. Splitting static pages (edge) from the
+# HTML request from Lagos (London is about as far from Lagos as Frankfurt). If page views matter more than orders, restore the old block below. Splitting static pages (edge) from the
 # database routes (Frankfurt) needs a custom domain, see docs/storefront-performance.md.
 #   [placement]
 #   mode = "smart"
-# DEPLOY THIS ONLY AFTER the move-db-to-frankfurt cutover has succeeded: a Frankfurt Worker talking to the Ohio database is slower than before.
+# The database moved Frankfurt -> London on 2026-12-23 (Frankfurt hit its free quota); keep this region equal to the database's region.
 [placement]
-region = "aws:eu-central-1"
+region = "aws:eu-west-2"
 
 [vars]
 # =============================================================================

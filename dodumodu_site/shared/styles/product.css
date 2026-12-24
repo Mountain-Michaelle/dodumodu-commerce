@@ -318,3 +318,9 @@ body { overflow-anchor: none; }
 .trust-item { align-items: flex-start; }
 .trust-item .icon, .badge .icon, .rating-badge .icon { flex: none; }
 .cta-btn { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-wrap: balance; }
+
+/* Offer strip placeholder: same size and look as the strip that fills it, so the form never moves when the strip arrives */
+.dkpre{box-sizing:border-box;width:100%;max-width:520px;height:57px;margin:14px auto 0;border-radius:20px 20px 0 0;background:#10200d;border:1px solid rgba(247,162,27,.7);border-bottom:0;animation:dkpre-out .3s 15s forwards}
+.dkpre+.order-form{margin-top:0;border-top-left-radius:0;border-top-right-radius:0;border-top-color:rgba(247,162,27,.55)}
+@media (min-width:768px){.dkpre{max-width:720px}}
+@keyframes dkpre-out{to{height:0;margin:0;border-width:0;opacity:0}}

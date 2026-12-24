@@ -481,6 +481,8 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // reads when the strip needs it. Only that effect's stylesheet is ever fetched. An empty id means "no animation"; no block at all
     // (a page published before this existed) means the default effect with its default words.
     FX_DATA: orderEnabled ? fxData(storefront.effects) : '',
+    // An empty dark strip of the offer strip's exact size, so the strip never pops in and pushes the form down (offerStrip.js adopts it).
+    FX_PRE: orderEnabled ? '<div class="dkpre" aria-hidden="true"></div>' : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),
