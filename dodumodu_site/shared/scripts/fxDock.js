@@ -97,6 +97,15 @@ import { loadCss, loadJs } from "./fxLoad.js";
     idleT = setTimeout(settled, 700);
   }, { passive: true });
   D.addEventListener("visibilitychange", function () { if (D.hidden) { stopLight(false); clearTimeout(fadeT); dock.fx.h.forEach(function (f) { f(); }); } else { clearTimeout(idleT); idleT = setTimeout(settled, 700); } });
+  // Nothing animates while the button is out of sight (hidden by the page, or the form on screen): when it goes, the light, the pointer and the
+  // star stop at once; the next pause in scrolling with the button showing starts them again.
+  var wasVisible = visible();
+  if (window.MutationObserver) new MutationObserver(function () {
+    var v = visible();
+    if (wasVisible && !v) { stopLight(false); clearTimeout(idleT); clearTimeout(fadeT); moving = false; dock.classList.remove("dkpz", "dkmv", "dksc"); dock.fx.h.forEach(function (f) { f(); }); }
+    else if (!wasVisible && v) { clearTimeout(idleT); idleT = setTimeout(settled, 700); }
+    wasVisible = v;
+  }).observe(B, { attributes: true, attributeFilter: ["class"] });
   idleT = setTimeout(settled, 700); // the page may already be showing the button (a reload part-way down)
   }
 })();

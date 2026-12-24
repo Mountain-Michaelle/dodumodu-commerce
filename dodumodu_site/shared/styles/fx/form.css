@@ -40,3 +40,6 @@
 .snmsg small{display:block;margin-top:2px;font-size:.78rem;line-height:1.2;font-weight:700;color:#ffb347}
 .snmsg small:empty{display:none}
 @media (prefers-reduced-motion:reduce){.snmsg{opacity:1;transform:none;animation:none!important}.snmsg b,.snmsg small{animation:none!important}.snfx{display:none}}
+
+.package-option--marked.dkpause::before,.package-option--marked.dkpause::after{animation-play-state:paused}
+.dkcut:not(.snrun) .dkdot{animation-play-state:paused}

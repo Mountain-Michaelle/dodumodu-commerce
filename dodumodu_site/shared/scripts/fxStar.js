@@ -1,7 +1,9 @@
 /* Effect chunk 2 of 4 (fxstar.<hash>.min.js + .css): the discount star on the bottom order button, with its sparks and four lines of text.
    Only fetched when a package really saves something (the number was worked out when the page was built: data-off) and the button's own
    chunk is running. It plugs into that chunk's pauses in scrolling through dock.fx.
-     Star 10-30 s the first time, 5-15 s later, 10 s rest; the sparks are gold and dark-gold stars with a border, fading like smoke. */
+     The star zooms in, then - in a random order - pulses in and out (3 times) and turns (2 rounds, its text staying put); when both are done and
+     the page is still it goes, with 10 s of rest before it can come back. Scrolling pauses it; a hidden button or tab stops it. The sparks are
+     gold and dark-gold stars with a border, fading like smoke. */
 /* global __FX_CSS__, __FX_FORM__ */
 // @ts-ignore: replaced at build time by esbuild `define` (bundle.mjs)
 const CSS = typeof __FX_CSS__ === "string" ? __FX_CSS__ : "";
@@ -49,36 +51,55 @@ import { loadCss, loadJs } from "./fxLoad.js";
   w.innerHTML =
     SP.map(function (p) { return spark(SHAPES[p[6]]); }).join("") + // the sparks sit behind the star, so they come out from under it
     '<svg class="dkm" viewBox="0 0 100 100" focusable="false"><defs><radialGradient id="dkz"><stop offset="0" stop-color="#ffe9a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffd45e" stop-opacity="0"/></radialGradient><linearGradient id="dkv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a2a00"/><stop offset="1" stop-color="#2e1400"/></linearGradient><linearGradient id="dkh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffdc6b"/><stop offset="1" stop-color="#f59b00"/></linearGradient><linearGradient id="dkr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8180a"/><stop offset="1" stop-color="#8a0a04"/></linearGradient></defs>' +
-    '<path d="' + burst + '" fill="#f7a21b" opacity=".35" transform="translate(50 50) scale(1.1) translate(-50 -50)"/>' +
-    '<path d="' + burst + '" fill="url(#dkh)" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>' +
+    '<g class="dkr"><path d="' + burst + '" fill="#f7a21b" opacity=".35" transform="translate(50 50) scale(1.1) translate(-50 -50)"/>' + // the burst turns; the words below never do
+    '<path d="' + burst + '" fill="url(#dkh)" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></g>' +
     '<g fill="url(#dkv)" stroke="#fff" stroke-width=".7" paint-order="stroke" stroke-linejoin="round" ' + TXT + '>' +
     '<text x="50" y="39" font-size="' + (String(off).length > 2 ? 22 : 26) + '" font-style="italic">' + off + '%</text>' +
     '<text x="50" y="51" font-size="9.2" letter-spacing="1.6" stroke-width=".5">DISCOUNT</text>' +
-    '<text class="dkt3" x="50" y="63" font-size="9.4" stroke-width=".45" textLength="68" lengthAdjust="spacingAndGlyphs">IF YOU ORDER NOW</text></g>' +
+    '<text class="dkt3" x="50" y="63" font-size="9.4" stroke-width="1.2" textLength="68" lengthAdjust="spacingAndGlyphs">IF YOU ORDER NOW</text></g>' + // dark brown letters inside a thick white border
     '<g fill="none" ' + TXT + ' font-size="10" textLength="60" lengthAdjust="spacingAndGlyphs">' +
-    '<text class="dkem" x="50" y="75" stroke="#ff6a1a" stroke-width="1.5" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // the ember glow, pulsing
+    '<text x="50" y="75" fill="#fff6d6" stroke="#fff6d6" stroke-width="3.6" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // a cream border outside...
+    '<text x="50" y="75" fill="#3d0a00" stroke="#3d0a00" stroke-width="1.9" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // ...a dark ring inside it, so the red reads on any gold
+    '<text class="dkem" x="50" y="75" stroke="#ff6a1a" stroke-width=".7" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // the ember glow, pulsing
     '<text x="50" y="75" fill="url(#dkr)" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' +
     '<text class="dkhi" x="50" y="75" fill="#ffd45e" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text></g></svg>'; // the brightening, on top
   dock.querySelector(".order-dock-btn").appendChild(w);
 
-  var starIn = 0, starOut = 0, starOn = false, starSeen = 0, nextStar = 0, F = dock.fx;
-  // the star: first time 10-30 s, afterwards 5-15 s, and at least 10 s of rest before it can come back on a pause
-  function rnd(a, b) { return a + Math.random() * (b - a); }
+  var starIn = 0, starOn = false, starSeen = 0, nextStar = 0, F = dock.fx, queue = [], pending = false, safety = 0;
   function showStar() {
     if (starOn || Date.now() < nextStar || !F.v()) return;
-    starOn = true;
+    starOn = true; pending = false;
+    queue = Math.random() < 0.5 ? ["dkz", "dkro"] : ["dkro", "dkz"]; // pulsing and turning, either first
     dock.classList.add("dkon");
-    clearTimeout(starOut);
-    starOut = setTimeout(function () {
-      starOn = false;
-      dock.classList.remove("dkon");
-      starSeen++;
-      nextStar = Date.now() + 10000;
-    }, starSeen ? rnd(5000, 15000) : rnd(10000, 30000));
+    clearTimeout(safety);
+    if (reduce) safety = setTimeout(finish, 6000); // no motion: the star simply shows for a while
   }
+  function phase() { // the next of the two movements, or the end
+    dock.classList.remove("dkz", "dkro");
+    if (queue.length) dock.classList.add(queue.shift());
+    else finish();
+  }
+  // both done: the star goes when the page is still; if the finger is on the page it waits for the next pause
+  function finish() {
+    if (!starOn) return;
+    if (dock.classList.contains("dkmv")) { pending = true; return; }
+    hideStar(true);
+  }
+  function hideStar(rest) {
+    clearTimeout(safety);
+    dock.classList.remove("dkon", "dkz", "dkro");
+    if (!starOn) return;
+    starOn = false; pending = false;
+    if (rest) { starSeen++; nextStar = Date.now() + 10000; }
+  }
+  w.addEventListener("animationend", function (e) {
+    var n = e.animationName;
+    if (starOn && (n === "dki" || n === "dkzoom" || n === "dkrot")) phase();
+  });
   function settled() { clearTimeout(starIn); if (reduce) showStar(); else starIn = setTimeout(showStar, 2900); } // once the light has drawn the button
   function stop() { clearTimeout(starIn); }
-  F.s.push(settled); F.m.push(stop); F.h.push(stop);
+  function settledHook() { if (pending) { pending = false; hideStar(true); } else settled(); }
+  F.s.push(settledHook); F.m.push(stop); F.h.push(function () { stop(); hideStar(false); }); // hidden page or button: everything stops
   if (F.still()) settled(); // the pause may have come before this chunk arrived
   }
 })();

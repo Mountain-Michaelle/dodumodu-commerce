@@ -2,11 +2,20 @@
 // countdown runs to the same 3 pm (WAT) cutoff the delivery dates use. Its styles are the chunk's own stylesheet (styles/fx/form.css).
 import { offerStrip } from "./offerStrip.js";
 
+// Everything that animates forever on the form stops while it is off screen (class dkpause, see form.css) and resumes when it is seen again.
+function pauseOffscreen() {
+  if (!window.IntersectionObserver) return;
+  const io = new IntersectionObserver((es) => { for (let i = 0; i < es.length; i++) es[i].target.classList.toggle("dkpause", !es[i].isIntersecting); });
+  const marked = document.querySelectorAll(".package-option--marked");
+  for (let i = 0; i < marked.length; i++) io.observe(marked[i]);
+}
+
 const BADGE_NUMBER = /(\d+(?:\.\d+)?)\s*%/;
 
 export function pageFx(fxUrls) {
   const D = document, list = D.getElementById("package-list"), head = D.querySelector("#order-section .order-head");
   if (!list && !head) return;
+  pauseOffscreen();
 
   // ---- the best package: the one whose badge shows the biggest saving; the badges change with the quantity, so it is re-read then ----
   if (list) {
