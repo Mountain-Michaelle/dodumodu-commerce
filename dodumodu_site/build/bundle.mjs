@@ -1,5 +1,6 @@
 // Build-time only — never runs at request time in production (§6, Step 0).
 // Cloudflare Pages runs this via `node build/bundle.mjs` with output dir `site/dist`.
+import { EFFECTS } from "../shared/effects/registry.js";
 import { build } from "esbuild";
 import {
   readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, statSync, copyFileSync,
@@ -466,7 +467,11 @@ async function main() {
   // chunk carries the hashed name of the one after it (and its own stylesheet) and a cached script never points at a missing file.
   const fxThanksCss = await bundleCss(["fx/thanks.css"], "fxthanks");
   const fxFormCss = await bundleCss(["fx/form.css"], "fxform");
-  const fxFormJs = await bundleJs("fxForm.js", "fxform", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxFormCss.filename}`) } });
+  // One stylesheet per offer-strip effect (shared/effects/registry.js lists them). The form chunk only learns their addresses; a page fetches the
+  // one its admin made active, on the days the strip needs it, so an effect that is switched off costs a visitor nothing.
+  const effectCss = {};
+  for (const e of EFFECTS) effectCss[e.id] = `/${(await bundleCss([`fx/eff-${e.id}.css`], `fxeff-${e.id}`)).filename}`;
+  const fxFormJs = await bundleJs("fxForm.js", "fxform", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxFormCss.filename}`), __FX_EFFECTS__: JSON.stringify(effectCss) } });
   const fxStarCss = await bundleCss(["fx/star.css"], "fxstar");
   const fxStarJs = await bundleJs("fxStar.js", "fxstar", { squeeze: true, define: { __FX_CSS__: JSON.stringify(`/${fxStarCss.filename}`), __FX_FORM__: JSON.stringify(`/${fxFormJs}`) } });
   const fxDockCss = await bundleCss(["fx/dock.css"], "fxdock");

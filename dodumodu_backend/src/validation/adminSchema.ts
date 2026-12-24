@@ -6,6 +6,7 @@ import { z } from "zod";
 // normalizeState is applied to both sides first.
 import { normalizeState, displayState } from "../services/nigeriaStates";
 import { CTA_ALIGNMENTS, CTA_BACKGROUNDS, CTA_FONT_SIZES, isSafeFooterHref } from "../../../dodumodu_site/shared/scripts/storefrontSections.js";
+import { EFFECT_IDS, EFFECT_LIMITS, EFFECT_WHEN } from "../../../dodumodu_site/shared/effects/registry.js";
 
 // Addresses a product may not take, because a page of the site already lives there. "/blog/" is the blog; a product called "blog" would
 // write its page over the blog index.
@@ -285,7 +286,16 @@ const ctaSchema = z.object({
 }).strict();
 const SECTION_KEYS = ["gallery", "summary", "benefits", "testimonials", "middleCta", "whatsapp", "howToUse", "order", "faq", "finalCta", "footer"] as const;
 const LABEL_KEYS = ["package", "quantity", "customerName", "phone", "whatsapp", "address", "state", "deliveryDate", "paymentMethod", "questionNotes", "submit"] as const;
+const effectTextSchema = z.object({
+  main: z.string().trim().min(1).max(EFFECT_LIMITS.main), sub: z.string().trim().max(EFFECT_LIMITS.sub),
+  when: z.enum(EFFECT_WHEN), on: z.boolean(),
+}).strict();
+const effectsSchema = z.object({
+  active: z.enum(["", ...EFFECT_IDS] as [string, ...string[]]).optional(),
+  items: z.object(Object.fromEntries(EFFECT_IDS.map((id) => [id, z.object({ texts: z.array(effectTextSchema).max(EFFECT_LIMITS.texts).optional() }).strict().optional()]))).strict().optional(),
+}).strict();
 export const storefrontSchema = z.object({
+  effects: effectsSchema.optional(),
   sections: z.object(Object.fromEntries(SECTION_KEYS.map((key) => [key, sectionStateSchema.optional()]))).strict().optional(),
   nav: z.object({
     orderText: labelText(120).optional(), homeText: labelText(80).optional(), categoryText: labelText(80).optional(),

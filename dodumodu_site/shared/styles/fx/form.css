@@ -24,35 +24,18 @@
 .package-list .package-option--marked::after{border:1px solid #ff6a1a;box-shadow:0 0 18px 3px rgba(255,100,20,.45);animation:dkember2 3.4s ease-in-out infinite .6s}
 @media (prefers-reduced-motion:reduce){.package-list .package-option--marked::before,.package-list .package-option--marked::after{animation:none;opacity:.7}}
 
-/* Sundays: nothing is dispatched, so the strip trades the countdown for embers and sparks, and short messages that pop in and vanish.
-   Light by design: a few tiny elements, only transform and opacity move, it runs only while the strip is on screen (.snrun) and not at all
-   for anyone who asks for less motion. */
-#order-section .dkcut--sun{min-height:66px;background:radial-gradient(ellipse at 50% 130%,rgba(255,110,20,.42),rgba(255,110,20,0) 62%),#10200d}
+/* The animated offer strip (Sundays and Saturday evenings; see scripts/offerStrip.js). This is the part every effect shares: the strip, the stage,
+   the message and its readable outline. The look of each effect (its sparks, strikes, sweeps) is that effect's own stylesheet, eff-<id>.css,
+   and only the active one is ever fetched. Only transform and opacity move, and only while the strip is on screen (.snrun). */
+#order-section .dkcut.dkoff{display:none}
+#order-section .dkcut--sun{min-height:66px;background:#10200d}
 .dkcut--sun .dkdot,.dkcut--sun .dktxt{display:none}
 .snsun{position:relative;display:flex;align-items:center;justify-content:center;width:100%;min-height:46px}
 .snfx{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .snf1{transform:scaleX(-1)}.snf2{transform:scaleY(-1)}.snf3{transform:scale(-1)}
 .snf0.snt1{transform:rotate(-5deg)}.snf0.snt2{transform:rotate(5deg)}
-.sns{position:absolute;display:block;width:12px;height:12px;margin:-6px 0 0 -6px;opacity:0;transform:scale(0)}
-.sns::before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(135deg,#fff6c9,#ffc93a 55%,#ff9d1a);clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%)}
-.sns::after{content:"";position:absolute;left:-90%;top:-90%;width:280%;height:280%;border-radius:50%;background:radial-gradient(circle,rgba(255,176,52,.6),rgba(255,176,52,0) 62%)}
-.sns:nth-child(even)::before{background:linear-gradient(135deg,#ffd9a0,#ff8a1f 55%,#ff5a0a)}
-.sns:nth-child(1){left:7%;top:30%}.sns:nth-child(2){left:19%;top:78%;width:9px;height:9px}.sns:nth-child(3){left:31%;top:16%;width:9px;height:9px}
-.sns:nth-child(4){left:44%;top:86%}.sns:nth-child(5){left:58%;top:12%;width:15px;height:15px}.sns:nth-child(6){left:70%;top:74%;width:9px;height:9px}
-.sns:nth-child(7){left:82%;top:24%}.sns:nth-child(8){left:92%;top:68%;width:9px;height:9px}.sns:nth-child(9){left:50%;top:50%;width:8px;height:8px}
-.sne{position:absolute;display:block;bottom:-6px;width:4px;height:4px;border-radius:50%;background:#ff8a1f;box-shadow:0 0 6px 1px rgba(255,138,31,.85);opacity:0}
-.sne:nth-child(1){left:6%}.sne:nth-child(2){left:20%;background:#ffd45e}.sne:nth-child(3){left:36%}.sne:nth-child(4){left:52%;background:#ffd45e}
-.sne:nth-child(5){left:66%}.sne:nth-child(6){left:80%;background:#ffd45e}.sne:nth-child(7){left:93%}
-.snmsg{position:relative;display:block;opacity:0;transform:scale(.4)}
-.snmsg b{display:block;font-size:1.22rem;line-height:1.15;font-weight:800;letter-spacing:.2px;color:#fff3c4;text-shadow:0 0 10px rgba(255,170,40,.9),0 0 22px rgba(255,100,20,.55)}
+.snmsg{position:relative;display:block;opacity:0}
+.snmsg b{display:block;font-size:1.22rem;line-height:1.15;font-weight:800;letter-spacing:.2px;color:#fff3c4}
 .snmsg small{display:block;margin-top:2px;font-size:.78rem;line-height:1.2;font-weight:700;color:#ffb347}
 .snmsg small:empty{display:none}
-@keyframes snpop{0%{opacity:0;transform:scale(.4)}11%{opacity:1;transform:scale(1.16)}18%{transform:scale(1)}80%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.4)}}
-@keyframes snspark{0%{opacity:0;transform:scale(0) rotate(0)}22%{opacity:1;transform:scale(1.25) rotate(40deg)}45%{transform:scale(.8) rotate(80deg)}60%{opacity:.95;transform:scale(1.05) rotate(110deg)}100%{opacity:0;transform:scale(0) rotate(180deg)}}
-@keyframes snrise{0%{opacity:0;transform:translate3d(0,0,0)}15%{opacity:1}100%{opacity:0;transform:translate3d(6px,-62px,0)}}
-.snmsg.sngo{animation:snpop 2.6s ease-out both}
-.sngo .sns{animation:snspark 1.7s ease-out both}
-.sngo .sns:nth-child(2n){animation-duration:1.4s;animation-delay:.25s}.sngo .sns:nth-child(3n){animation-delay:.5s}.sngo .sns:nth-child(5n){animation-delay:.12s}
-.snrun .sne{animation:snrise 3.1s ease-out infinite}
-.snrun .sne:nth-child(2n){animation-duration:2.5s;animation-delay:.7s}.snrun .sne:nth-child(3n){animation-duration:3.7s;animation-delay:1.3s}.snrun .sne:nth-child(5n){animation-delay:2s}
-@media (prefers-reduced-motion:reduce){.snmsg{opacity:1;transform:none;animation:none!important}.sns,.sne{display:none}}
+@media (prefers-reduced-motion:reduce){.snmsg{opacity:1;transform:none;animation:none!important}.snmsg b,.snmsg small{animation:none!important}.snfx{display:none}}

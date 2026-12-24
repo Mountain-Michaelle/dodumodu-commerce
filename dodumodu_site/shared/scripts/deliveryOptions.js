@@ -26,6 +26,11 @@ export function isPastCutoff(now = new Date()) {
   return watParts(now).getUTCHours() >= CUTOFF_HOUR;
 }
 
+/** True on a Saturday in Lagos. After the cutoff on a Saturday "tomorrow" is a Sunday, when nothing is dispatched. */
+export function isSaturdayWAT(now = new Date()) {
+  return watParts(now).getUTCDay() === 6;
+}
+
 /** True on a Sunday in Lagos: nothing is dispatched that day, so the storefront shows no "order within" countdown. */
 export function isSundayWAT(now = new Date()) {
   return watParts(now).getUTCDay() === 0;
