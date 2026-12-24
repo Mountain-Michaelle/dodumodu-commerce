@@ -977,11 +977,12 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
   assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), [], "no console errors");
   await a.ctx.close();
-  // no package saves anything -> no data-off and no star
+  // no saving anywhere -> no data-off, and the star still comes, saying "HUGE DISCOUNT ... ON THE WAY"
   const b = await open({ viewport: { width: 360, height: 740 } });
-  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(900);
+  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(5000);
   assert.equal(await b.page.$eval(".order-dock", (e) => e.hasAttribute("data-off")), false);
-  assert.equal(await b.page.$(".dkw"), null, "no star without a saving");
+  assert.match(await b.page.$eval(".dkw", (e) => e.textContent), /HUGE\s*DISCOUNT\s*ON THE WAY\s*FREE DELIVERY/, "fallback words when no saving is worked out");
+  assert.doesNotMatch(await b.page.$eval(".dkw", (e) => e.textContent), /%/);
   await b.ctx.close();
   // desktop: the button is not shown, so none of its effects run (the order form's extras still do)
   const c = await open({ viewport: { width: 1200, height: 800 }, mobile: false });
