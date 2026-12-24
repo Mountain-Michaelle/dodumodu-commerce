@@ -198,12 +198,15 @@ test("a SAVED order sends no failure alert; invalid input sends no email at all;
   assert.equal((await post(body(crypto.randomUUID(), { turnstileToken: "bad" }))).status, 200);
 });
 
-test("not configured: no ORDER_BACKUP_EMAIL, or no RESEND_API_KEY -> skipped silently, order unaffected", async () => {
-  assert.equal((await post(body(crypto.randomUUID()), envWith({ ORDER_BACKUP_EMAIL: "" }))).status, 200);
+test("not configured: no RESEND_API_KEY -> skipped silently; a blank or invalid ORDER_BACKUP_EMAIL -> the copy goes to the admin; order unaffected", async () => {
   assert.equal((await post(body(crypto.randomUUID()), envWith({ RESEND_API_KEY: "" }))).status, 200);
+  await flushOrderMail();
+  assert.equal(sent.length, 0, "no mail provider key: nothing is sent");
+  assert.equal((await post(body(crypto.randomUUID()), envWith({ ORDER_BACKUP_EMAIL: "" }))).status, 200);
   assert.equal((await post(body(crypto.randomUUID()), envWith({ ORDER_BACKUP_EMAIL: "not-an-email" }))).status, 200);
   await flushOrderMail();
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 2, "one copy per order");
+  assert.ok(sent.every((m) => m.to === adminEmail), "both went to the admin");
 });
 
 test("a retry of the same order reuses the same Resend idempotency key (provider dedupes; no second email)", async () => {
