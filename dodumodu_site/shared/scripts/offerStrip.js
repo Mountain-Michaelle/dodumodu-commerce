@@ -27,10 +27,31 @@ function readFx(D) {
   } catch (e) { return { id: "", texts: [] }; }
 }
 
+// Test mode (opened from the admin's effect picker): ?fxtest=<effect id>&fxday=sun|sat|mon, optionally &fxt=<JSON [[main, sub, when]...]> for
+// unpublished words. It changes only what the visitor who opened that link sees: the strip behaves as if it were that day (the clock keeps
+// running from it), plays that effect, and shows a small "Test" tag. Nothing is stored and no other visitor is affected.
+const TEST_DAYS = { sun: "2026-12-27T11:10:00Z", sat: "2026-12-26T15:30:00Z", mon: "2026-12-28T11:10:00Z" };
+function readTest() {
+  const q = {};
+  const parts = (location.search || "").replace(/^\?/, "").split("&");
+  for (let i = 0; i < parts.length; i++) { const kv = parts[i].split("="); try { q[kv[0]] = decodeURIComponent((kv[1] || "").replace(/\+/g, " ")); } catch (e) { /* ignore a bad escape */ } }
+  const def = EFFECTS.filter((e) => e.id === q.fxtest)[0], day = TEST_DAYS[q.fxday];
+  if (!def || !day) return null;
+  let texts = null;
+  try {
+    const raw = JSON.parse(q.fxt || "null");
+    if (Array.isArray(raw)) texts = raw.slice(0, 10).map((t) => ({ main: String(t[0] || "").slice(0, 40), sub: String(t[1] || "").slice(0, 40), when: t[2] === "sunday" ? "sunday" : "any" }));
+  } catch (e) { /* use the page's or the default words */ }
+  return { id: def.id, day: q.fxday, offset: Date.parse(day) - Date.now(), texts };
+}
+
 export function offerStrip(fxUrls, head) {
   const D = document, form = D.getElementById("order-form");
   if (!head || !form || !form.parentNode) return;
-  const fx = readFx(D), def = EFFECTS.filter((e) => e.id === fx.id)[0] || null, cssUrl = def && fxUrls ? fxUrls[def.id] : "";
+  const test = readTest(), clock = () => new Date(Date.now() + (test ? test.offset : 0));
+  const fx = readFx(D);
+  if (test) { if (fx.id !== test.id) fx.texts = DEFAULT_EFFECT_TEXTS; fx.id = test.id; if (test.texts) fx.texts = test.texts; }
+  const def = EFFECTS.filter((e) => e.id === fx.id)[0] || null, cssUrl = def && fxUrls ? fxUrls[def.id] : "";
   const el = D.createElement("div");
   el.className = "dkcut";
   el.innerHTML = '<span class="dkdot" aria-hidden="true"></span><span class="dktxt"></span>';
@@ -98,7 +119,7 @@ export function offerStrip(fxUrls, head) {
 
   // returns what the timer should do next: "promo" (a message every hold ms), "count" (every second) or "" (nothing moves)
   const paint = () => {
-    const now = new Date(), mode = stripMode(now);
+    const now = clock(), mode = stripMode(now);
     if (mode === "promo") {
       const all = def ? lines(now) : [];
       if (!def || !all.length || cssState === 3) { dock(false); return ""; } // no effect chosen, nothing to say, or its sheet never came: no strip
@@ -131,8 +152,8 @@ export function offerStrip(fxUrls, head) {
   function place() {
     if (placed) return true;
     const r = form.getBoundingClientRect();
-    if (r.top >= 0 && r.top < innerHeight) return false; // never push the form around while its top is in front of the customer
-    if (stripMode(new Date()) === "promo") { // the effect's own stylesheet first; with no effect, or none that loads, there is no strip at all
+    if (!test && r.top >= 0 && r.top < innerHeight) return false; // never push the form around while its top is in front of the customer
+    if (stripMode(clock()) === "promo") { // the effect's own stylesheet first; with no effect, or none that loads, there is no strip at all
       if (!def || !cssUrl || cssState === 3) return true;
       if (cssState !== 2) { wantCss(); return false; }
     }
@@ -140,6 +161,7 @@ export function offerStrip(fxUrls, head) {
     form.parentNode.insertBefore(el, form); // docked on the form's top edge
     if (r.top < 0 && !el.classList.contains("dkoff")) scrollBy(0, el.offsetHeight); // the form began above the screen: keep what they read where it was
     placed = true;
+    if (test) { const tag = D.createElement("div"); tag.className = "sntest"; tag.textContent = "Test: " + def.id + " \u00b7 " + ({ sun: "Sunday", sat: "Saturday evening", mon: "Monday" })[test.day]; D.body.appendChild(tag); }
     if (window.IntersectionObserver) new IntersectionObserver((es) => { inView = es[0].isIntersecting; run(); }).observe(el);
     else { inView = true; run(); }
     D.addEventListener("visibilitychange", run);

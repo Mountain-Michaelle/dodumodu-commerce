@@ -27,6 +27,7 @@
 /* The animated offer strip (Sundays and Saturday evenings; see scripts/offerStrip.js). This is the part every effect shares: the strip, the stage,
    the message and its readable outline. The look of each effect (its sparks, strikes, sweeps) is that effect's own stylesheet, eff-<id>.css,
    and only the active one is ever fetched. Only transform and opacity move, and only while the strip is on screen (.snrun). */
+.sntest{position:fixed;left:8px;bottom:8px;z-index:60;padding:4px 8px;border-radius:6px;background:#10200d;color:#ffd36a;font:600 12px/1.2 system-ui,sans-serif;pointer-events:none}
 #order-section .dkcut.dkoff{display:none}
 #order-section .dkcut--sun{min-height:66px;background:#10200d}
 .dkcut--sun .dkdot,.dkcut--sun .dktxt{display:none}

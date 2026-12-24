@@ -1281,3 +1281,28 @@ test("Offer strip: admin texts are used, a switched-off text is not, none means 
   assert.equal(rm.r.vis, true); assert.match(rm.r.text, /\w/, "reduced motion: the words stay");
   await rm.a.ctx.close();
 });
+
+test("Offer strip test mode: ?fxtest/?fxday plays the chosen effect as that day, for that visitor only", async () => {
+  const run = async (query, wait = 1000) => {
+    const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-fx-none" + query });
+    await a.page.waitForLoadState("load"); await a.page.waitForTimeout(1500);
+    await a.page.evaluate(() => { const c = document.querySelector(".dkcut"); if (c) c.scrollIntoView(); });
+    await a.page.waitForTimeout(wait);
+    const r = await a.page.evaluate(() => { const c = document.querySelector(".dkcut"); return { vis: Boolean(c) && getComputedStyle(c).display !== "none", text: c ? c.textContent : "", tag: (document.querySelector(".sntest") || {}).textContent || "", sheets: [...document.styleSheets].map((s) => s.href || "").filter((h) => /fxeff-/.test(h)) }; });
+    return { a, r };
+  };
+  const words = encodeURIComponent(JSON.stringify([["Test word", "if you order now", "any"]]));
+  for (const day of ["sat", "sun"]) {
+    const { a, r } = await run(`?fxtest=thunder-v1&fxday=${day}&fxt=${words}`);
+    assert.equal(r.vis, true, day + ": strip shows even though the page has no effect chosen");
+    assert.match(r.text, /Test word/); assert.doesNotMatch(r.text, /tomorrow|within/);
+    assert.match(r.tag, /Test: thunder-v1/); assert.equal(r.sheets.length, 1); assert.match(r.sheets[0], /fxeff-thunder-v1/);
+    assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+    await a.ctx.close();
+  }
+  const m = await run("?fxtest=thunder-v1&fxday=mon");
+  assert.match(m.r.text, /Order within|Order now for delivery tomorrow/, "Monday test: the normal countdown");
+  assert.deepEqual(m.r.sheets, []); await m.a.ctx.close();
+  const bad = await run("?fxtest=nope&fxday=sun", 500);
+  assert.equal(bad.r.tag, "", "an unknown effect id is ignored"); await bad.a.ctx.close();
+});

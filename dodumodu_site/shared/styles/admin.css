@@ -1582,3 +1582,4 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .fx-choice input { margin-top: .25rem; flex: 0 0 auto; }
 .fx-texts { display: grid; gap: .625rem; margin-top: .75rem; }
 .fx-texts h5 { margin: 0; font-size: .8125rem; }
+.fx-test { display: grid; gap: .5rem; }

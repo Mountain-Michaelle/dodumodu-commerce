@@ -47,6 +47,20 @@ ok("save sends the edited text", e && e.items["thunder-v1"].texts[0].main === "O
 ok("empty new message is dropped, not sent", e && e.items["thunder-v1"].texts.every((x) => x.main));
 document.body.innerHTML = ""; saved = null;
 
+// test mode
+document.body.innerHTML = ""; stored = {};
+const opened = []; dom.window.open = (u) => opened.push(u);
+openPageContentEditor({ id: 1, name: "Serum", slug: "glow-serum" }); await sleep(250);
+ok("test buttons are hidden until Test mode is ticked", ![...document.querySelectorAll(".fx-test button")].length);
+const tick = document.querySelector(".fx-test input[type=checkbox]"); tick.checked = true; tick.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+const tb = [...document.querySelectorAll(".fx-test button")];
+ok("Sunday, Saturday evening and Monday test buttons appear", tb.map((b) => b.textContent).join("|") === "Test Sunday|Test Saturday evening|Test Monday", tb.map((b) => b.textContent).join("|"));
+tb[1].click();
+const u = opened[0] || "";
+ok("it opens the live page with the effect and day", /^\/glow-serum\/\?fxtest=embers-v1&fxday=sat&fxt=/.test(u) && /#order-form$/.test(u), u);
+ok("the current (even unsaved) words travel with it", /Free%20delivery/.test(u) || /Free\+delivery/.test(u) || /Free%2520delivery|Free delivery/.test(decodeURIComponent(u)), u);
+document.body.innerHTML = "";
+
 // none
 stored = { effects: { active: "" } };
 openPageContentEditor({ id: 1, name: "Serum" }); await sleep(250);

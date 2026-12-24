@@ -2,17 +2,19 @@ import { el, clear } from "../dom.js";
 import { EFFECTS, EFFECT_LIMITS, EFFECT_WHEN, DEFAULT_EFFECT_TEXTS } from "../../../effects/registry.js";
 import { EFFECT_BLURBS } from "../../../effects/blurbs.js";
 
+const TEST_DAYS = [["sun", "Sunday"], ["sat", "Saturday evening"], ["mon", "Monday"]];
 const WHEN_LABELS = { any: "Every day", sunday: "Sundays only" };
 let uid = 0;
 
 /** "Offer strip animation": pick ONE effect (or none) and edit each effect's own messages. getValue() returns the `effects` object. */
-export function effectsPanel(effects) {
+export function effectsPanel(effects, { slug = "" } = {}) {
   const state = { active: effects.active, items: {} };
   for (const e of EFFECTS) {
     const saved = effects.items && effects.items[e.id];
     state.items[e.id] = { texts: ((saved && saved.texts) || DEFAULT_EFFECT_TEXTS).map((t) => ({ ...t })) };
   }
   const root = el("div", { class: "fx-panel" });
+  const testing = {}; // effect id -> test mode ticked
   const radioName = `fx_active_${++uid}`;
 
   function textRow(id, texts, text, index, rerender) {
@@ -37,6 +39,30 @@ export function effectsPanel(effects) {
         el("label", { class: "field" }, el("span", { class: "field-label", text: "Show" }), when)));
   }
 
+  // Test mode: opens the live page as if it were that day, with this effect and these (even unsaved) words. Only that tab is affected.
+  function testBox(e, texts) {
+    const days = el("div", { class: "page-list-actions" });
+    const open = (day) => {
+      const words = texts.filter((t) => t.on !== false && String(t.main || "").trim())
+        .map((t) => [String(t.main).trim(), String(t.sub || "").trim(), t.when === "sunday" ? "sunday" : "any"]);
+      const q = `fxtest=${encodeURIComponent(e.id)}&fxday=${day}&fxt=${encodeURIComponent(JSON.stringify(words))}`;
+      window.open(`/${slug}/?${q}#order-form`, "_blank");
+    };
+    const draw = () => {
+      clear(days);
+      if (!testing[e.id]) return;
+      if (!slug) { days.append(el("span", { class: "hint", text: "Save the product first to test it." })); return; }
+      for (const [day, label] of TEST_DAYS) days.append(el("button", { class: "button button-small", type: "button", text: `Test ${label}`, onclick: () => open(day) }));
+    };
+    draw();
+    return el("div", { class: "fx-test" },
+      el("label", { class: "fx-choice" },
+        el("input", { type: "checkbox", checked: Boolean(testing[e.id]), onchange: (event) => { testing[e.id] = event.target.checked; draw(); } }),
+        el("span", {}, el("strong", { text: "Test mode" }),
+          el("span", { class: "hint", text: " Opens the live page pretending to be Sunday, Saturday evening or Monday, with the words below (saved or not). Only your tab changes; customers see nothing. Scroll past the order form and back up to see the strip." }))),
+      days);
+  }
+
   function editor(e) {
     const texts = state.items[e.id].texts;
     const holder = el("div", { class: "page-list" });
@@ -48,7 +74,7 @@ export function effectsPanel(effects) {
       texts.forEach((text, index) => holder.append(textRow(e.id, texts, text, index, draw)));
     }
     draw();
-    return el("div", { class: "fx-texts" }, el("h5", { text: `Messages for ${e.name} ${e.version}` }), holder, el("div", {}, add));
+    return el("div", { class: "fx-texts" }, testBox(e, texts), el("h5", { text: `Messages for ${e.name} ${e.version}` }), holder, el("div", {}, add));
   }
 
   function render() {

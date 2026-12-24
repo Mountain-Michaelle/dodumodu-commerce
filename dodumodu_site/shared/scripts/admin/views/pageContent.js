@@ -82,7 +82,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
     const contacts = splitFooterLinks(storefront.footer.links);
     const footerLinks = listEditor(contacts.others, footerLinkFields, { addLabel: "Add footer link", max: 8 });
 
-    const fx = effectsPanel(storefront.effects);
+    const fx = effectsPanel(storefront.effects, { slug: product.slug || "" });
     const titleField = (key, label) => adminField({ name: `title_${key}`, label, value: titles[key] || "" });
     const ctaFields = (key) => {
       const c = storefront[key];
