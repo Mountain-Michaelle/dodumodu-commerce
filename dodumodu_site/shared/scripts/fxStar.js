@@ -1,6 +1,6 @@
 /* Effect chunk 2 of 4 (fxstar.<hash>.min.js + .css): the discount star on the bottom order button, with its sparks and four lines of text.
-   Only fetched when a package really saves something (the number was worked out when the page was built: data-off) and the button's own
-   chunk is running. It plugs into that chunk's pauses in scrolling through dock.fx.
+   The number is worked out when the page was built (data-off); with no saving it reads "HUGE DISCOUNT ... ON THE WAY". It loads once the button's own
+   chunk is running, and plugs into that chunk's pauses in scrolling through dock.fx.
      The star zooms in, then - in a random order - pulses in and out (3 times) and turns (2 rounds, its text staying put); when both are done and
      the page is still it goes, with 10 s of rest before it can come back. Scrolling pauses it; a hidden button or tab stops it. The sparks are
      gold and dark-gold stars with a border, fading like smoke. */
@@ -14,7 +14,7 @@ import { loadCss, loadJs } from "./fxLoad.js";
 (function () {
   var D = document, dock = D.querySelector(".order-dock");
   var off = dock ? parseFloat(dock.getAttribute("data-off")) || 0 : 0;
-  if (!dock || !dock.fx || !off || !CSS) { loadJs(FORM); return; }
+  if (!dock || !dock.fx || !CSS) { loadJs(FORM); return; }
   loadCss(CSS, function (ok) {
     if (ok) run();
     loadJs(FORM);
@@ -54,9 +54,9 @@ import { loadCss, loadJs } from "./fxLoad.js";
     '<g class="dkr"><path d="' + burst + '" fill="#f7a21b" opacity=".35" transform="translate(50 50) scale(1.1) translate(-50 -50)"/>' + // the burst turns; the words below never do
     '<path d="' + burst + '" fill="url(#dkh)" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></g>' +
     '<g fill="url(#dkv)" stroke="#fff" stroke-width=".7" paint-order="stroke" stroke-linejoin="round" ' + TXT + '>' +
-    '<text x="50" y="39" font-size="' + (String(off).length > 2 ? 22 : 26) + '" font-style="italic">' + off + '%</text>' +
+    '<text x="50" y="39" font-size="' + (off ? (String(off).length > 2 ? 22 : 26) : 24) + '" font-style="italic">' + (off ? off + "%" : "HUGE") + '</text>' + // no saving worked out for this page: "HUGE DISCOUNT ... ON THE WAY"
     '<text x="50" y="51" font-size="9.2" letter-spacing="1.6" stroke-width=".5">DISCOUNT</text>' +
-    '<text class="dkt3" x="50" y="63" font-size="9.4" stroke-width="1.2" textLength="68" lengthAdjust="spacingAndGlyphs">IF YOU ORDER NOW</text></g>' + // dark brown letters inside a thick white border
+    '<text class="dkt3" x="50" y="63" font-size="9.4" stroke-width="1.2" textLength="68" lengthAdjust="spacingAndGlyphs">' + (off ? "IF YOU ORDER NOW" : "ON THE WAY") + '</text></g>' + // dark brown letters inside a thick white border
     '<g fill="none" ' + TXT + ' font-size="10" textLength="60" lengthAdjust="spacingAndGlyphs">' +
     '<text x="50" y="75" fill="#fff6d6" stroke="#fff6d6" stroke-width="3.6" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // a cream border outside...
     '<text x="50" y="75" fill="#3d0a00" stroke="#3d0a00" stroke-width="1.9" stroke-linejoin="round" textLength="60" lengthAdjust="spacingAndGlyphs">FREE DELIVERY</text>' + // ...a dark ring inside it, so the red reads on any gold

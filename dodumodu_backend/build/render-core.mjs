@@ -476,7 +476,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // Phone-only bottom order button, managed per product in the admin (storefront.dock). Shown by the same stick.js state
     // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
-      ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; const off = bestPackageOff(snapshot.product); return `<div class="order-dock"${off ? ` data-off="${off}"` : ''}><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
+      ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; const off = bestPackageOff(snapshot.product, snapshot.discountTiers); return `<div class="order-dock"${off ? ` data-off="${off}"` : ''}><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
     // The offer strip's animation (storefront.effects): the ACTIVE effect's id and its switched-on messages, as inert data the storefront
     // reads when the strip needs it. Only that effect's stylesheet is ever fetched. An empty id means "no animation"; no block at all
     // (a page published before this existed) means the default effect with its default words.

@@ -36,10 +36,16 @@ export function dockArt(label, isDefaultText) {
  * The biggest percentage off among the product's packages, worked out when the page is built: a bundle of `quantity` units priced below
  * quantity x the single-unit price. Rounded DOWN, so the badge never promises more than the price list gives; 0 when no package saves anything.
  */
-export function bestPackageOff(product) {
+export function bestPackageOff(product, productTiers = []) {
   const unit = Number(product?.price)
-  if (!Array.isArray(product?.packageOptions)) return 0
   let bestBps = 0
+  // 0. the product's own quantity discounts ("Buy 2, save 10%" ... "Buy 5+, save 25%"), which the package badges show too. Pages whose savings
+  //    live only here (every package one unit, no bundle price cut) used to get no star at all.
+  if (Array.isArray(productTiers)) for (const t of productTiers) {
+    const bps = Number.isInteger(t?.discountBps) ? t.discountBps : Math.round(Number(t?.discountPercent) * 100)
+    if (Number.isInteger(bps) && bps > bestBps && bps <= 9000) bestBps = bps
+  }
+  if (!Array.isArray(product?.packageOptions)) return Math.floor(bestBps / 10) / 10
   for (const p of product.packageOptions) {
     // 1. the package's own quantity discounts (what the package badges show): whole basis points of 0..9000, as the order form reads them
     const tiers = Array.isArray(p?.discountTiers) ? p.discountTiers : []

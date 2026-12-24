@@ -17,14 +17,13 @@ import { loadCss, loadJs } from "./fxLoad.js";
   var D = document, B = D.body;
   var dock = D.querySelector(".order-dock");
   var phone = window.matchMedia && matchMedia("(max-width:767px)").matches;
-  var off = dock ? parseFloat(dock.getAttribute("data-off")) || 0 : 0;
   // the button is a phone-only element (a wider screen hides it): nothing of it runs there
   if (!dock || dock.getAttribute("data-fx") || !phone) { loadJs(FORM); return; }
   dock.setAttribute("data-fx", "1");
   if (!CSS) return;
   loadCss(CSS, function (ok) {
     if (ok) run();
-    loadJs(off && ok ? STAR : FORM);
+    loadJs(ok ? STAR : FORM);
   });
 
   function run() {
