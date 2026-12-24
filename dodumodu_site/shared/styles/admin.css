@@ -220,6 +220,20 @@ p:last-child { margin-bottom: 0; }
   background: none; border: 0; cursor: pointer;
 }
 .burger-line { display: block; height: 2px; background: #fff; border-radius: 1px; }
+/* The burger is the only way to the navigation on a phone: it never shrinks, and everything else in the bar gives way to it. */
+.nav-burger { flex: 0 0 auto; min-width: 2.25rem; box-sizing: border-box; }
+.burger-line { width: 100%; }
+.topbar { min-width: 0; }
+.dm-topbar-logo { flex: 0 1 auto; min-width: 0; }
+.dm-bar { max-width: 100%; height: auto; }
+.topbar-right { flex: 0 1 auto; min-width: 0; }
+.topbar-link { white-space: nowrap; }
+@media (max-width: 30rem) {
+  .topbar { padding: 0 3%; gap: 2%; }
+  .dm-bar { width: clamp(84px, 32vw, 170px); }
+  .topbar-right { gap: 3%; }
+}
+@media (max-width: 22.5rem) { .topbar-link { display: none; } }
 
 /* ----------------------------------------------------------------- layout */
 

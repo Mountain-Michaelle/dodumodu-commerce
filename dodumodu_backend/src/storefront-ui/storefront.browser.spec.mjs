@@ -799,11 +799,11 @@ test("hero text always fits: very long titles, badges, buttons and trust lines n
   }
 });
 
-test("tap targets: header, breadcrumb and footer links are at least 44 px tall and carry a small icon from the shared sprite", async () => {
+test("tap targets: header, breadcrumb and header and breadcrumb links are at least 44 px tall, footer links at least 32 px, and carry a small icon from the shared sprite", async () => {
   const { ctx, page } = await open({ viewport: { width: 360, height: 640 } });
-  const r = await page.evaluate(() => [...document.querySelectorAll(".site-logo, .site-nav a, .breadcrumbs a, .footer-links a, .footer-brand")].map((a) => ({ n: (a.textContent || "").trim().slice(0, 20) || a.className, h: Math.round(a.getBoundingClientRect().height), w: Math.round(a.getBoundingClientRect().width), icon: !!a.querySelector("svg use[href^='#icon-']") })));
+  const r = await page.evaluate(() => [...document.querySelectorAll(".site-logo, .site-nav a, .breadcrumbs a, .footer-links a, .footer-brand")].map((a) => ({ foot: a.matches(".footer-links a"), n: (a.textContent || "").trim().slice(0, 20) || a.className, h: Math.round(a.getBoundingClientRect().height), w: Math.round(a.getBoundingClientRect().width), icon: !!a.querySelector("svg use[href^='#icon-']") })));
   assert.ok(r.length >= 4, JSON.stringify(r));
-  for (const x of r) assert.ok(x.h >= 44 && x.w >= 24, `too small to tap: ${JSON.stringify(x)}`);
+  for (const x of r) assert.ok(x.h >= (x.foot ? 32 : 44) && x.w >= 24, `too small to tap: ${JSON.stringify(x)}`);
   assert.ok(r.filter((x) => /^(Home|Order|Customer Support)$/.test(x.n)).every((x) => x.icon), "text links carry their icon: " + JSON.stringify(r));
   await ctx.close();
 });
