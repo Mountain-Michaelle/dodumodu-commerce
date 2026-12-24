@@ -1000,7 +1000,7 @@ test("Bottom button effects also load on data saver and when the script runs aft
   await ctx.close();
 });
 
-test("Bottom button effects: when they play (light on every pause, star 10-30 s then 5-15 s, 10 s rest)", async () => {
+test("Bottom button effects: when they play (the light on every pause)", async () => {
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   await page.addInitScript(() => { window.__r = 0; Math.random = () => window.__r; });
@@ -1020,20 +1020,39 @@ test("Bottom button effects: when they play (light on every pause, star 10-30 s 
   assert.equal(await cls("dkon"), true, "the star stays while the page scrolls");
   await page.clock.runFor(6000); // light (shortest hold 5 s) has gone
   assert.equal(await cls("dkfx"), false, "the light faded after its hold");
-  await page.clock.runFor(5000);
-  assert.equal(await cls("dkon"), false, "first star: shortest stay is 10 s and it is gone by 30 s");
-  await pause(4500); // inside the 10 s rest
-  assert.equal(await cls("dkfx"), true, "the light plays on every pause");
-  assert.equal(await cls("dkon"), false, "no star during its 10 s rest");
-  await page.clock.runFor(12000);
-  await page.evaluate(() => { window.__r = 0.999; });
-  await pause(4500);
-  assert.equal(await cls("dkon"), true, "the star comes back on a pause after the rest");
-  await page.clock.runFor(10000);
-  assert.equal(await cls("dkon"), true, "still there inside 15 s");
-  await page.clock.runFor(5500);
-  assert.equal(await cls("dkon"), false, "later stars last at most 15 s");
   await ctx.close();
+});
+
+test("Bottom button star: zooms in, then pulses and turns in a random order (text stays), goes when still; 10 s rest; stops when the button hides", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, mobile: true, path: "/serum-two-priced" });
+  const { page } = a;
+  await page.waitForLoadState("load"); await page.waitForTimeout(5000);
+  const still = () => page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, window.scrollY > 501 ? 500 : 503); });
+  const state = () => page.evaluate(() => { const d = document.querySelector(".order-dock"); return ["dkon", "dkz", "dkro"].filter((x) => d.classList.contains(x)).join("+"); });
+  await still();
+  const seen = []; let gone = -1, t = 0;
+  for (; t < 200; t++) { // 100 ms steps, up to 20 s
+    const c = await state();
+    if (c && seen[seen.length - 1] !== c) seen.push(c);
+    if (seen.length && !c) { gone = t / 10; break; }
+    await page.waitForTimeout(100);
+  }
+  assert.ok(gone > 0, "the star disappears by itself once both movements are done; saw " + seen.join(" > "));
+  assert.deepEqual(seen.filter((x) => x !== "dkon").sort(), ["dkon+dkro", "dkon+dkz"], "it both turns and pulses, once each: " + seen.join(" > "));
+  assert.ok(gone < 20, "and it does not linger");
+  // the words never turn: only the burst group has the rotation
+  assert.equal(await page.evaluate(() => { const d = document.querySelector(".order-dock"); d.classList.add("dkon", "dkro"); const r = getComputedStyle(d.querySelector(".dkr")).animationName, t = getComputedStyle(d.querySelector(".dkt3")).animationName; d.classList.remove("dkon", "dkro"); return r + "|" + t; }), "dkrot|dkq", "the burst turns, the text only pulses in place");
+  // 10 s of rest before it can come back
+  await still(); await page.waitForTimeout(4000);
+  assert.equal(await state(), "", "no star in the 10 s rest");
+  // the button hides (the order form is on screen): everything stops at once
+  await page.waitForTimeout(8000); await still(); await page.waitForTimeout(4200);
+  assert.match(await state(), /^dkon/, "the star comes back after the rest");
+  await page.evaluate(() => { document.body.classList.add("dock-off"); });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => { const d = document.querySelector(".order-dock"); return ["dkon", "dkz", "dkro", "dkfx", "dkpz"].filter((x) => d.classList.contains(x)); }), [], "a hidden button plays nothing");
+  assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
+  await a.ctx.close();
 });
 
 test("Order form extras: best package ribbon + one pulse, live countdown to the 3 pm cutoff, nothing pushed around", async () => {
@@ -1322,4 +1341,20 @@ test("Offer strip placeholder: the form never moves when the strip arrives, and 
   await n.page.waitForTimeout(2500);
   assert.equal(await n.page.evaluate(() => document.querySelectorAll(".dkpre, .dkcut:not(.dkoff)").length), 0, "no effect chosen on a promo day: the placeholder is removed");
   await n.ctx.close();
+});
+
+test("Animations only run in view: the offer strip stops off screen and plays again when seen", async () => {
+  const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-fx-thunder-v1", tweak: async (p) => { await p.clock.setFixedTime(new Date(SUN)); } });
+  const { page } = a;
+  await page.waitForLoadState("load"); await page.waitForTimeout(1500);
+  const run = () => page.evaluate(() => document.querySelector(".dkcut").classList.contains("snrun"));
+  await page.evaluate(() => document.querySelector(".dkcut").scrollIntoView({ block: "center" })); await page.waitForTimeout(1200);
+  assert.equal(await run(), true, "playing while on screen");
+  await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(1500);
+  assert.equal(await run(), false, "stopped once it left the screen");
+  await page.evaluate(() => document.querySelector(".dkcut").scrollIntoView({ block: "center" })); await page.waitForTimeout(1500);
+  assert.equal(await run(), true, "plays again when seen");
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }); await page.waitForTimeout(1300);
+  assert.equal(await run(), false, "and stops when the tab is hidden");
+  await a.ctx.close();
 });
