@@ -55,6 +55,7 @@ function inlineStyleHashes() {
 }
 const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Same page with Pay on Delivery offered in Lagos (the default snapshot publishes no COD states, i.e. COD off).
+const HTML_TIERS = renderProduct({ ...snapshot, product: { ...snapshot.product, price: 3000000, packageOptions: [{ id: "pk-a", label: "A", price: 2800000, quantity: 1 }, { id: "pk-b", label: "B", price: 3000000, quantity: 1, badge: "Best Seller" }] }, discountTiers: [{ label: null, minQuantity: 1, discountPercent: 0 }, { label: "Buy 2, save 10%", minQuantity: 2, discountPercent: 10 }, { label: "Buy 5+, save 25%", minQuantity: 5, discountPercent: 25 }] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Pay on delivery for 1-5 items in Lagos only; 6 or more (or any other state) pays online.
 const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
@@ -111,6 +112,7 @@ before(async () => {
     else if (u === "/serum-two-trim") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(TRIMMED.html);
     else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
     else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
+    else if (u === "/serum-tiers-only") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_TIERS);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
     else if (u.startsWith("/serum-fx-") && HTML_FX[u.slice(10)]) res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_FX[u.slice(10)]);
     else if (u === "/serum-two-badged") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_BADGED);
@@ -1356,5 +1358,19 @@ test("Animations only run in view: the offer strip stops off screen and plays ag
   assert.equal(await run(), true, "plays again when seen");
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }); await page.waitForTimeout(1300);
   assert.equal(await run(), false, "and stops when the tab is hidden");
+  await a.ctx.close();
+});
+
+test("Bottom button star on a page whose savings are only the product's quantity discounts (the real Glow Serum shape)", async () => {
+  const a = await open({ viewport: { width: 390, height: 800 }, mobile: true, path: "/serum-tiers-only" });
+  const { page } = a;
+  await page.waitForLoadState("load"); await page.waitForTimeout(5000);
+  assert.equal(await page.$eval(".order-dock", (e) => e.getAttribute("data-off")), "25", "the biggest quantity discount is the star's number");
+  await page.evaluate(() => { document.body.classList.add("stick-on"); window.scrollTo(0, 600); }); await page.waitForTimeout(300); await page.evaluate(() => scrollBy(0, 3));
+  await page.waitForTimeout(4500);
+  assert.equal(await page.$eval(".order-dock", (e) => e.classList.contains("dkon")), true, "the star shows");
+  const box = await page.$eval(".order-dock .dkw", (e) => { const r = e.getBoundingClientRect(); return [r.width, getComputedStyle(e).opacity]; });
+  assert.ok(box[0] > 80 && Number(box[1]) > 0.9, "and it is really visible: " + box.join(" / "));
+  assert.match(await page.$eval(".order-dock .dkw", (e) => e.textContent), /25%/);
   await a.ctx.close();
 });
