@@ -117,6 +117,17 @@ test("every order is emailed to ORDER_BACKUP_EMAIL with its details, once, and n
   assert.equal(await countFor(key), 1);
 });
 
+test("without ORDER_BACKUP_EMAIL the copy of the order goes to the active admin instead of being dropped", async () => {
+  resetOrderMailCache();
+  sent = [];
+  const res = await post(body(crypto.randomUUID()), envWith({ ORDER_BACKUP_EMAIL: "" }));
+  assert.equal(res.status, 200);
+  await flushOrderMail();
+  assert.equal(sent.length, 1, "one copy is still sent");
+  assert.equal(sent[0].to, adminEmail);
+  assert.match(sent[0].subject, /^New order: Ada Obi/);
+});
+
 test("email never slows the customer: a hung email provider does not delay or fail the order", async () => {
   // Relative, not absolute: a remote database makes every order slow by itself. What must hold is
   // that a provider hanging for 8 s adds (almost) nothing to the same order with a healthy provider.

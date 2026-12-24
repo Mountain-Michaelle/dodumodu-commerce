@@ -239,7 +239,7 @@ const createOrder = async (c: Context<{ Bindings: Env; Variables: OrderGuardVars
   // database write, so it exists somewhere even if the write is rejected. A replay sends
   // again on purpose - Resend's idempotency key makes that a no-op if the first one went out.
   const mailMeta = { ip: remoteIp || null, clientKind: c.get("clientKind") ?? null };
-  sendInBackground(c, sendOrderBackup(c.env, parsed.data, mailMeta));
+  sendInBackground(c, sendOrderBackup(c.env, parsed.data, mailMeta, db));
   let created = false;
   try {
     const { order, checkoutUrl } = await orderService.createOrder(db, c.env, parsed.data, {

@@ -79,9 +79,12 @@ async function deliver(
 }
 
 /** (1) Backup copy of a verified order. Never throws; "skipped" when not configured. */
-export async function sendOrderBackup(env: Env, order: OrderPayload, meta: OrderMailMeta): Promise<MailResult> {
+export async function sendOrderBackup(env: Env, order: OrderPayload, meta: OrderMailMeta, db: Db | null = null): Promise<MailResult> {
   try {
-    const to = recipients((env as unknown as Record<string, string | undefined>).ORDER_BACKUP_EMAIL);
+    // ORDER_BACKUP_EMAIL when set; otherwise the active admin's own address, so a copy of every order is never silently dropped
+    // just because that optional secret was not set (the address is cached, so this costs a database read at most once every 15 minutes).
+    let to = recipients((env as unknown as Record<string, string | undefined>).ORDER_BACKUP_EMAIL);
+    if (to.length === 0) { const admin = await adminEmail(db); if (admin) to = [admin]; }
     return await deliver(env, to, `New order: ${subjectOrder(order)}`,
       `A new order reached the backend. Saved independently of the database.\n\n${orderLines(order, meta)}\n`,
       `order-backup:${clean(order.idempotencyKey, 100)}`,
