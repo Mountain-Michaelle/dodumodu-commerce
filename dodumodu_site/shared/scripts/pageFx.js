@@ -1,10 +1,10 @@
 // The order form's extras (see fxDock.js): the best package is marked and pulses once when the form first comes into view, and a live
 // countdown runs to the same 3 pm (WAT) cutoff the delivery dates use. Its styles are the chunk's own stylesheet (styles/fx/form.css).
-import { CUTOFF_HOUR, isPastCutoff } from "./deliveryOptions.js";
+import { offerStrip } from "./offerStrip.js";
 
 const BADGE_NUMBER = /(\d+(?:\.\d+)?)\s*%/;
 
-export function pageFx() {
+export function pageFx(fxUrls) {
   const D = document, list = D.getElementById("package-list"), head = D.querySelector("#order-section .order-head");
   if (!list && !head) return;
 
@@ -37,44 +37,6 @@ export function pageFx() {
     }
   }
 
-  // ---- the countdown to the 3 pm cutoff: the same rule as the form's delivery dates, so it can never promise what the form will not offer ----
-  if (head) {
-    const el = D.createElement("p");
-    el.className = "dkcut";
-    el.innerHTML = '<span class="dkdot" aria-hidden="true"></span><span></span>';
-    const txt = el.lastChild;
-    const two = (n) => (n < 10 ? "0" + n : "" + n);
-    const paint = () => {
-      const now = new Date();
-      if (isPastCutoff(now)) { txt.textContent = "Order now for delivery tomorrow"; return false; }
-      const w = new Date(now.getTime() + 3600000); // Africa/Lagos is UTC+1 all year
-      const left = Math.max(0, (CUTOFF_HOUR * 60 - (w.getUTCHours() * 60 + w.getUTCMinutes())) * 60 - w.getUTCSeconds());
-      const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
-      txt.innerHTML = "Order within <b>" + (h ? h + "h " : "") + two(m) + "m " + two(s) + "s</b> for delivery today";
-      return true;
-    };
-    let timer = 0, inView = false, placed = false;
-    const run = () => {
-      clearInterval(timer);
-      if (!inView || D.hidden || !paint()) return;
-      timer = setInterval(() => { if (!paint()) clearInterval(timer); }, 1000); // one tick a second, only while it is on screen
-    };
-    const place = () => {
-      if (placed) return true;
-      const r = head.getBoundingClientRect();
-      if (r.bottom > 0 && r.top < innerHeight) return false; // never push the form around while the customer is looking at it
-      paint();
-      head.parentNode.insertBefore(el, head.nextSibling); // after the heading block, not inside it: the heading keeps exactly its own paragraphs
-      placed = true;
-      if (window.IntersectionObserver) {
-        new IntersectionObserver((es) => { inView = es[0].isIntersecting; run(); }).observe(el);
-      } else { inView = true; run(); }
-      D.addEventListener("visibilitychange", run);
-      return true;
-    };
-    if (!place()) {
-      const once = () => { if (place()) removeEventListener("scroll", once); };
-      addEventListener("scroll", once, { passive: true });
-    }
-  }
+  // ---- the strip on top of the form: the countdown, or the animated offers (offerStrip.js) ----
+  offerStrip(fxUrls, head);
 }

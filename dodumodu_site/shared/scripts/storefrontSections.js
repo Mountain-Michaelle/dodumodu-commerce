@@ -1,5 +1,7 @@
 // Shared product-storefront defaults and normalization. A stored {} means the
 // existing storefront; partial saves are merged without resetting other groups.
+import { EFFECT_IDS, EFFECT_LIMITS, EFFECT_WHEN, DEFAULT_EFFECT_ID, DEFAULT_EFFECT_TEXTS } from '../effects/registry.js';
+
 export const ORDERABLE_SECTION_IDS = [
   'gallery', 'summary', 'benefits', 'testimonials', 'middleCta',
   'whatsapp', 'howToUse', 'order', 'faq', 'finalCta',
@@ -84,6 +86,28 @@ const copy = (value) => Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]))
     : value;
 
+const effectTexts = (value) => value.slice(0, EFFECT_LIMITS.texts).filter(record).map((t) => ({
+  main: typeof t.main === 'string' ? t.main.replace(/\s+/g, ' ').trim().slice(0, EFFECT_LIMITS.main) : '',
+  sub: typeof t.sub === 'string' ? t.sub.replace(/\s+/g, ' ').trim().slice(0, EFFECT_LIMITS.sub) : '',
+  when: EFFECT_WHEN.includes(t.when) ? t.when : 'any',
+  on: typeof t.on === 'boolean' ? t.on : true,
+})).filter((t) => t.main);
+
+/**
+ * The offer strip's animation: which effect is active ('' = none; only ONE ships at a time) and each effect's own messages.
+ * Nothing stored means the first effect with its default words, which is what every page showed before this was editable.
+ */
+export function normalizeEffects(raw) {
+  const source = record(raw) ? raw : {};
+  const items = record(source.items) ? source.items : {};
+  return {
+    active: source.active === '' || EFFECT_IDS.includes(source.active) ? source.active : DEFAULT_EFFECT_ID,
+    items: Object.fromEntries(EFFECT_IDS.map((id) => [id, {
+      texts: record(items[id]) && Array.isArray(items[id].texts) ? effectTexts(items[id].texts) : copy(DEFAULT_EFFECT_TEXTS),
+    }])),
+  };
+}
+
 /** Fill omitted or malformed settings from the legacy defaults; unknown keys are dropped. */
 export function normalizeStorefront(raw) {
   function normalize(defaultValue, value) {
@@ -106,7 +130,7 @@ export function normalizeStorefront(raw) {
     }
     return typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : defaultValue;
   }
-  return normalize(DEFAULT_STOREFRONT, raw);
+  return { ...normalize(DEFAULT_STOREFRONT, raw), effects: normalizeEffects(record(raw) ? raw.effects : undefined) };
 }
 
 function merged(existing, patch) {

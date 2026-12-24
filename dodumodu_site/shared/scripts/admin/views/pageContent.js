@@ -5,6 +5,7 @@ import {
   openModal, errorState,
 } from "../ui.js";
 import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
+import { effectsPanel } from "./effectsPanel.js";
 import { splitFooterLinks, joinFooterLinks, contactProblem } from "../footerContacts.js";
 import {
   normalizeStorefront, SECTION_IDS, SECTION_LABELS,
@@ -81,6 +82,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
     const contacts = splitFooterLinks(storefront.footer.links);
     const footerLinks = listEditor(contacts.others, footerLinkFields, { addLabel: "Add footer link", max: 8 });
 
+    const fx = effectsPanel(storefront.effects, { slug: product.slug || "" });
     const titleField = (key, label) => adminField({ name: `title_${key}`, label, value: titles[key] || "" });
     const ctaFields = (key) => {
       const c = storefront[key];
@@ -131,6 +133,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
           ...SUMMARY_FLAGS.map((key) => adminField({ name: `summary_${key}`, label: words(key), type: "checkbox", value: storefront.summary[key] })),
         ]), el("h4", { text: "Trust badges" }), badges.node,
       ]),
+      group("Offer strip animation", [fx.node]),
       group("Benefits", [titleField("benefits", "Section heading"), benefits.node]),
       group("Customer reviews and WhatsApp screenshots", [grid([
         titleField("testimonials", "Customer reviews heading"), titleField("whatsapp", "WhatsApp screenshots heading"),
@@ -196,7 +199,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
               ratingValue: values.ratingValue, ratingCount: values.ratingCount,
               heroAlt: values.heroAlt, deliveryBadge: values.deliveryBadge,
               benefits: benefits.getValue(), howToUse: steps.getValue(), faq: faqs.getValue(),
-              trustBadges: badges.getValue(), storefront,
+              trustBadges: badges.getValue(), storefront: { ...storefront, effects: fx.getValue() },
             });
             toast(publishAfter ? "Draft saved. Opening publish…" : "Draft saved. It is live once you publish.", "success", 5000);
             modal.close();

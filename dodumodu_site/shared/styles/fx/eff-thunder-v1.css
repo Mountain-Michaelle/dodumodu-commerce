@@ -1,0 +1,22 @@
+/* Effect "Thunder strike" v1. Golden and ember-orange lightning: every message arrives through a strike, a random strike cracks while it
+   stays, then the words quench like hot metal (gold, to ember, to dark ash, gone). Bolts are three jagged shapes the stage re-seats each time. */
+#order-section .snx-thunder-v1{background:radial-gradient(ellipse at 50% 140%,rgba(255,80,10,.4),rgba(255,80,10,0) 62%),#0d0a06}
+.snx-thunder-v1 .snmsg b{text-shadow:-.7px -.7px 0 #1a0a00,.7px -.7px 0 #1a0a00,-.7px .7px 0 #1a0a00,.7px .7px 0 #1a0a00,0 -.7px 0 #1a0a00,0 .7px 0 #1a0a00,-.7px 0 0 #1a0a00,.7px 0 0 #1a0a00,0 0 9px rgba(255,200,60,.95),0 0 20px rgba(255,110,20,.6)}
+.snx-thunder-v1 .snmsg small{text-shadow:-.7px -.7px 0 #1a0a00,.7px -.7px 0 #1a0a00,-.7px .7px 0 #1a0a00,.7px .7px 0 #1a0a00,0 -.7px 0 #1a0a00,0 .7px 0 #1a0a00,-.7px 0 0 #1a0a00,.7px 0 0 #1a0a00,0 0 8px rgba(255,120,20,.7)}
+.snb{position:absolute;top:-4%;display:block;width:26px;height:108%;opacity:0}
+.snb::before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(180deg,#fffbe6,#ffd24a 45%,#ff7a1a);clip-path:polygon(58% 0,34% 34%,54% 38%,16% 100%,72% 52%,48% 48%,84% 0)}
+.snb::after{content:"";position:absolute;left:-70%;top:0;width:240%;height:100%;background:radial-gradient(ellipse,rgba(255,196,60,.55),rgba(255,196,60,0) 66%)}
+.snb:nth-child(1){left:10%}.snb:nth-child(2){left:46%;width:30px}.snb:nth-child(3){left:80%}
+.snb:nth-child(2)::before{clip-path:polygon(46% 0,70% 30%,48% 36%,84% 100%,28% 58%,52% 52%,22% 0)}
+.snh{position:absolute;left:0;top:0;display:block;width:100%;height:100%;opacity:0;background:radial-gradient(ellipse at 50% 50%,rgba(255,226,130,.75),rgba(255,150,30,.25) 55%,rgba(255,150,30,0) 80%)}
+@keyframes snzap{0%{opacity:0}6%{opacity:1}14%{opacity:.25}22%{opacity:1}40%{opacity:.7}100%{opacity:0}}
+@keyframes snflash{0%{opacity:0}5%{opacity:.95}12%{opacity:.15}20%{opacity:.7}45%{opacity:.2}100%{opacity:0}}
+@keyframes snthin{0%{opacity:0;transform:scale(1.06)}5%{opacity:0}7%{opacity:1;transform:scale(1.03)}12%{opacity:.35}17%{opacity:1;transform:scale(1)}24%{opacity:.8}30%,84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.97)}}
+@keyframes snquench{0%,70%{color:#fff3c4}84%{color:#ffa63a}94%{color:#a8480c}100%{color:#3a1604}}
+@keyframes snquenchs{0%,70%{color:#ffb347}84%{color:#e8741a}94%{color:#8a3a0a}100%{color:#3a1604}}
+.snx-thunder-v1 .snmsg.sngo{animation:snthin 3.1s linear both}
+.snx-thunder-v1 .snmsg.sngo b{animation:snquench 3.1s linear both}
+.snx-thunder-v1 .snmsg.sngo small{animation:snquenchs 3.1s linear both}
+.snx-thunder-v1 .snz1 .snb:nth-child(1),.snx-thunder-v1 .snz2 .snb:nth-child(2),.snx-thunder-v1 .snz3 .snb:nth-child(3){animation:snzap .5s linear both}
+.snx-thunder-v1 .snz2 .snb:nth-child(3),.snx-thunder-v1 .snz3 .snb:nth-child(1){animation:snzap .42s linear .08s both}
+.snx-thunder-v1 .snz1 .snh,.snx-thunder-v1 .snz2 .snh,.snx-thunder-v1 .snz3 .snh{animation:snflash .5s linear both}

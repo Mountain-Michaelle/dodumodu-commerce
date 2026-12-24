@@ -1573,3 +1573,13 @@ input[readonly] { background: var(--surface-alt); color: var(--text-muted); }
 .colour-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: .375rem; margin: .5rem 0 1rem; }
 .colour-swatch { aspect-ratio: 1; min-height: 2rem; border-radius: .5rem; border: 1px solid var(--color-border, #ccc); cursor: pointer; padding: 0; }
 .colour-swatch:focus-visible, .colour-pick:focus-within { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+/* Offer strip animation picker (page content editor) */
+.fx-panel { display: grid; gap: .75rem; }
+.fx-effect { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .625rem .75rem; }
+.fx-effect.is-active { border-color: var(--primary, #b8860b); background: var(--surface-alt); }
+.fx-choice { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; }
+.fx-choice input { margin-top: .25rem; flex: 0 0 auto; }
+.fx-texts { display: grid; gap: .625rem; margin-top: .75rem; }
+.fx-texts h5 { margin: 0; font-size: .8125rem; }
+.fx-test { display: grid; gap: .5rem; }

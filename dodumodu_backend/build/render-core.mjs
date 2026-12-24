@@ -21,6 +21,13 @@ import { createRich, hasMarkup, hasBlocks } from './rich-copy.mjs'
 
 // ---- HTML text escaping (for element content) ----
 const HTML_ESCAPE = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+/** `<script type="application/json" id="fx-data">` for the active effect; `<` is escaped so the data can never close the tag. */
+function fxData(effects) {
+  const id = effects.active
+  const texts = id ? (effects.items[id]?.texts || []).filter((t) => t.on).map((t) => ({ main: t.main, sub: t.sub, when: t.when })) : []
+  return `<script type="application/json" id="fx-data">${JSON.stringify({ id, texts }).replace(/</g, '\\u003c')}</script>`
+}
+
 export function escapeHtml(text) {
   if (text == null) return ''
   return String(text).replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch])
@@ -470,6 +477,10 @@ export function renderProductWith(template, snapshot, opts = {}) {
     // as the header (body.stick-on) and tucked away by CSS while the order form is on screen or already passed.
     ORDER_DOCK: orderEnabled && storefront.dock.enabled
       ? (() => { const t = storefront.dock.text.trim() || DOCK_DEFAULT_TEXT; const off = bestPackageOff(snapshot.product); return `<div class="order-dock"${off ? ` data-off="${off}"` : ''}><a class="order-dock-btn" href="#order-form" tabindex="-1" aria-label="${escapeHtml(t)}">${dockArt(escapeHtml(t), t === DOCK_DEFAULT_TEXT)}</a></div>` })() : '',
+    // The offer strip's animation (storefront.effects): the ACTIVE effect's id and its switched-on messages, as inert data the storefront
+    // reads when the strip needs it. Only that effect's stylesheet is ever fetched. An empty id means "no animation"; no block at all
+    // (a page published before this existed) means the default effect with its default words.
+    FX_DATA: orderEnabled ? fxData(storefront.effects) : '',
     NAV_CTA: orderEnabled ? `<a class="nav-cta" href="#order-form">${escapeHtml(storefront.nav.orderText)}</a>` : '',
     PRODUCT_HOME: escapeUrl(`/${snapshot.slug}/`), // logo, breadcrumbs: back to this same page, never the site homepage
     HOME_TEXT: escapeHtml(storefront.nav.homeText),

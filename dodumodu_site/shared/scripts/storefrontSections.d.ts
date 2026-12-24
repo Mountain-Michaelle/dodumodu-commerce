@@ -6,6 +6,7 @@ export declare const CTA_BACKGROUNDS: readonly ["none", "subtle"];
 export declare const CTA_FONT_SIZES: readonly ["default", "16", "20"];
 export declare const DEFAULT_STOREFRONT: Record<string, any>;
 export declare const DEFAULT_TRUST_BADGES: Array<{ icon: string; text: string }>;
+export declare function normalizeEffects(raw: unknown): { active: string; items: Record<string, { texts: Array<{ main: string; sub: string; when: "any" | "sunday"; on: boolean }> }> };
 export declare function normalizeStorefront(raw: unknown): Record<string, any>;
 export declare function mergeStorefront(existing: unknown, patch: unknown): Record<string, unknown>;
 export declare function isSafeFooterHref(href: unknown): boolean;

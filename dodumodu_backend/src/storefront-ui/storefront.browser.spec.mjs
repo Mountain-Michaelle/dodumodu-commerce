@@ -9,6 +9,7 @@
 //   * the main frame navigates exactly once for the whole session (no reload), and the renderer never crashes, even at 6x CPU slowdown
 // The Cloudflare script/iframe is a local stand-in (the sandbox cannot reach challenges.cloudflare.com), routed by URL, so the page's own
 // CSP and frame-src are what is tested, not Cloudflare's. Run: npm run test:storefront:browser   (needs `npm run build` in dodumodu_site first)
+import { EFFECTS } from "../../../dodumodu_site/shared/effects/registry.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -31,7 +32,7 @@ const DIST = join(here, "../../../dodumodu_site/dist");
 if (!existsSync(DIST)) throw new Error("build the site first: (cd ../dodumodu_site && npm run build)");
 const JS = readdirSync(DIST).find((f) => /^site\..*\.min\.js$/.test(f));
 const CHECK = readdirSync(DIST).find((f) => /^check\..*\.min\.js$/.test(f)); // the bot check's own file, fetched at the first form selection
-const FXFILES = readdirSync(DIST).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)); // the lazy effect chunks, fetched after load when idle
+const FXFILES = readdirSync(DIST).filter((f) => /^fx[a-z]+(?:-[a-z0-9-]+)?\.[a-f0-9]{8}\.min\.(js|css)$/.test(f)); // the lazy effect chunks, fetched after load when idle
 const CSS = readdirSync(DIST).find((f) => /^site\..*\.min\.css$/.test(f));
 const SOURCE = readFileSync(join(DIST, "../products/glow-serum/index.html"), "utf8").replace("</head>", '<script>window.API_BASE="";window.IMAGE_DELIVERY_BASE="/media"</script></head>');
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -95,6 +96,10 @@ const BADGED = [
   { id: "pkg-plain", label: "Starter", quantity: 1, price: 900000, discountTiers: [] },
 ];
 const HTML_BADGED = renderProduct({ ...snapshot, product: { ...snapshot.product, packageOptions: BADGED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+// The same badged page with each offer-strip effect active (and one with none), exactly as the admin's choice reaches a published page.
+const fxPage = (effects) => renderProduct({ ...snapshot, page: { ...snapshot.page, storefront: { effects } }, product: { ...snapshot.product, packageOptions: BADGED } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+const HTML_FX = { none: fxPage({ active: "" }), custom: fxPage({ active: "thunder-v1", items: { "thunder-v1": { texts: [{ main: "Only {discount}% off", sub: "today only", when: "any", on: true }, { main: "Hidden one", sub: "", when: "any", on: false }] } } }) };
+for (const e of EFFECTS) HTML_FX[e.id] = fxPage({ active: e.id });
 const axeSource = readFileSync(join(import.meta.dirname, "../../node_modules/axe-core/axe.min.js"), "utf8");
 
 let server, base, browser;
@@ -107,6 +112,7 @@ before(async () => {
     else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
     else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
+    else if (u.startsWith("/serum-fx-") && HTML_FX[u.slice(10)]) res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_FX[u.slice(10)]);
     else if (u === "/serum-two-badged") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_BADGED);
     else if (u === "/serum-two-inline") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE);
     else if (u === "/serum-two-inline-broken") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_INLINE_BROKEN);
@@ -959,7 +965,7 @@ test("Bottom button effects: lazy file after load on phones only, star from the 
   assert.deepEqual(await a.page.evaluate(() => document.adoptedStyleSheets.length), 0, "real stylesheets, not constructed ones (old Android has none)");
   // every rule of every effect stylesheet was accepted by the browser (one bad rule would silently drop an effect)
   const countRules = (t) => { let d = 0, n = 0; for (const ch of t) { if (ch === "{") { if (d === 0) n++; d++; } else if (ch === "}") d--; } return n; };
-  for (const f of FXFILES.filter((x) => x.endsWith(".css") && !x.startsWith("fxthanks"))) {
+  for (const f of FXFILES.filter((x) => x.endsWith(".css") && !x.startsWith("fxthanks") && !x.startsWith("fxeff-"))) {
     const got = await a.page.evaluate((name) => { const sh = [...document.styleSheets].find((x) => (x.href || "").includes(name)); return sh ? sh.cssRules.length : -1; }, f);
     assert.equal(got, countRules(readFileSync(join(DIST, f), "utf8")), `${f}: all rules accepted`);
   }
@@ -1038,13 +1044,19 @@ test("Order form extras: best package ribbon + one pulse, live countdown to the 
   assert.equal(best.length, 1, "exactly one package carries the ribbon");
   assert.equal(await a.page.$eval(".package-option.dkbest", (e) => getComputedStyle(e, "::after").content), '"BEST VALUE"');
   const cut = await a.page.$eval(".dkcut", (e) => e.textContent);
+  const dock = await a.page.evaluate(() => { const c = document.querySelector(".dkcut"), f = document.getElementById("order-form"), cr = c.getBoundingClientRect(), fr = f.getBoundingClientRect(), cs = getComputedStyle(c), fs = getComputedStyle(f); return { sib: c.nextElementSibling === f, left: Math.round(cr.left), fleft: Math.round(fr.left), w: Math.round(cr.width), fw: Math.round(fr.width), gap: Math.round(fr.top - cr.bottom), ctl: cs.borderTopLeftRadius, cbl: cs.borderBottomLeftRadius, ftl: fs.borderTopLeftRadius }; });
+  assert.equal(dock.sib, true, "the countdown is docked on the form");
+  assert.deepEqual([dock.left, dock.w, dock.gap], [dock.fleft, dock.fw, 0], "same width and position as the form, touching it");
+  assert.notEqual(dock.ctl, "0px", "the strip carries the card's top corners");
+  assert.equal(dock.cbl, "0px", "and no bottom corners");
+  assert.equal(dock.ftl, "0px", "the form gives up its top corners to the strip");
   assert.match(cut, /^Order within (\d+h )?\d\d?m \d\ds for delivery today$|^Order now for delivery tomorrow$/);
-  assert.equal(await a.page.$eval("#order-section p.dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
+  assert.equal(await a.page.$eval("#order-section .dkcut", (e) => getComputedStyle(e).color), "rgb(255, 212, 94)", "gold on dark: not overridden by the page's own paragraph colour");
   assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), false, "no pulse until the form is on screen");
   await a.page.evaluate(() => document.getElementById("package-field").scrollIntoView());
   await a.page.waitForTimeout(500);
   assert.equal(await a.page.$eval("#package-list", (e) => e.classList.contains("dkpulse")), true, "the ring pulses when the form first comes into view");
-  await a.page.evaluate(() => document.querySelector("p.dkcut").scrollIntoView());
+  await a.page.evaluate(() => document.querySelector(".dkcut").scrollIntoView());
   await a.page.waitForTimeout(400);
   const t1 = await a.page.$eval(".dkcut", (e) => e.textContent);
   await a.page.waitForTimeout(1300);
@@ -1164,4 +1176,133 @@ test("Sustained scrolling: the light and star keep going for 3 s, then the light
   assert.equal(await cls("dkpz"), true, "the pause starts the nudge again");
   assert.equal(await page.$eval(".dock-arrow", (e) => e.getAttribute("style") || ""), "", "no leftover inline state after the glide back");
   await ctx.close();
+});
+
+
+test("Sundays: no countdown, a light ember-and-sparks strip with short messages that pop in and out (Lagos time)", async () => {
+  for (const [time, sunday] of [["2026-12-27T11:10:56Z", true], ["2026-12-27T23:30:00Z", false], ["2026-12-26T23:30:00Z", true], ["2026-12-23T11:10:56Z", false]]) {
+    const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-badged", tweak: (p) => p.clock.setFixedTime(new Date(time)) });
+    const { page } = a;
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(900);
+    await page.evaluate(() => scrollTo(0, 99999));
+    await page.waitForTimeout(400);
+    await page.evaluate(() => scrollBy(0, -1));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelector(".dkcut").scrollIntoView());
+    await page.waitForTimeout(700);
+    const r = await page.evaluate(() => { const c = document.querySelector(".dkcut"); const m = c.querySelector(".snmsg"); return { sun: c.classList.contains("dkcut--sun"), text: (m ? m.textContent : "") + "|" + c.querySelector(".dktxt").textContent, stars: c.querySelectorAll(".sns").length, starVis: c.querySelector(".sns") ? getComputedStyle(c.querySelector(".sns")).visibility : "", h: Math.round(c.getBoundingClientRect().height), anim: m ? getComputedStyle(m).animationName : "" }; });
+    if (sunday) {
+      assert.equal(r.sun, true, time + ": Sunday strip");
+      assert.doesNotMatch(r.text, /within|\d\ds/, "no countdown digits on a Sunday");
+      assert.match(r.text, /Sunday blessings|Free delivery|\d+% discount/);
+      assert.equal(r.stars, 9, "nine sparks are built");
+      assert.equal(r.starVis, "visible", "the sparks are not hidden by another effect's stylesheet");
+      assert.equal(r.anim, "snpop", "the message pops");
+      assert.ok(r.h >= 60, "room for two lines, so nothing moves when a message changes");
+    } else {
+      assert.equal(r.sun, false, time + ": a normal day keeps its countdown");
+      assert.match(r.text, /Order within|Order now for delivery tomorrow/);
+      assert.equal(r.stars, 0, "no Sunday parts are built on a normal day");
+    }
+    assert.deepEqual(await page.evaluate(() => window.__v), [], "no CSP violation");
+    assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+    await a.ctx.close();
+  }
+  // reduced motion: the words stay, nothing flies
+  const b = await open({ viewport: { width: 360, height: 740 }, path: "/serum-two-badged", tweak: async (p) => { await p.clock.setFixedTime(new Date("2026-12-27T11:10:56Z")); await p.emulateMedia({ reducedMotion: "reduce" }); } });
+  await b.page.waitForLoadState("load"); await b.page.waitForTimeout(900);
+  await b.page.evaluate(() => scrollTo(0, 99999)); await b.page.waitForTimeout(400); await b.page.evaluate(() => scrollBy(0, -1)); await b.page.waitForTimeout(300);
+  const rm = await b.page.evaluate(() => { const m = document.querySelector(".snmsg"); return m ? [getComputedStyle(m).opacity, getComputedStyle(document.querySelector(".snfx")).display] : null; });
+  assert.deepEqual(rm, ["1", "none"], "reduced motion: message visible, sparks off");
+  await b.ctx.close();
+});
+
+// ---- Offer-strip effects (admin-chosen; only the active effect's stylesheet is fetched) ----
+const SUN = "2026-12-27T11:10:56Z", SAT_EVE = "2026-12-26T15:30:00Z", SAT_AM = "2026-12-26T09:00:00Z", MON = "2026-12-28T11:10:56Z";
+async function stripAt(path, time, { reduced = false, wait = 1200 } = {}) {
+  const a = await open({ viewport: { width: 360, height: 740 }, path, tweak: async (p) => { await p.clock.setFixedTime(new Date(time)); if (reduced) await p.emulateMedia({ reducedMotion: "reduce" }); } });
+  const { page } = a;
+  await page.waitForLoadState("load"); await page.waitForTimeout(900);
+  await page.evaluate(() => scrollTo(0, 99999)); await page.waitForTimeout(400);
+  await page.evaluate(() => scrollBy(0, -1)); await page.waitForTimeout(300);
+  await page.evaluate(() => { const c = document.querySelector(".dkcut"); if (c) c.scrollIntoView(); });
+  await page.waitForTimeout(wait);
+  const r = await page.evaluate(() => {
+    const c = document.querySelector(".dkcut"); const vis = Boolean(c) && getComputedStyle(c).display !== "none";
+    const sheets = [...document.styleSheets].map((s) => s.href || "").filter((h) => /fxeff-/.test(h)).map((h) => /fxeff-([a-z0-9-]+)\./.exec(h)[1]);
+    return { vis, text: vis ? c.textContent : "", sheets, parts: vis ? [...c.querySelectorAll(".snfx > *")].map((n) => n.className) : [], msg: vis && c.querySelector(".snmsg b") ? getComputedStyle(c.querySelector(".snmsg b")).textShadow : "" };
+  });
+  return { a, r };
+}
+
+test("Offer strip effects: each effect ships alone, with its own parts, dark text outline and no CSP violation (Sunday)", async () => {
+  for (const e of EFFECTS) {
+    const { a, r } = await stripAt("/serum-fx-" + e.id, SUN);
+    assert.equal(r.vis, true, e.id + ": strip shows on a Sunday");
+    assert.deepEqual(r.sheets, [e.id], e.id + ": only the active effect's stylesheet is fetched");
+    assert.equal(r.parts.length, e.parts.reduce((n, p) => n + p[1], 0), e.id + ": parts built from the registry");
+    assert.match(r.text, /Sunday blessings|Free delivery|\d+% discount/, e.id + ": default messages");
+    assert.doesNotMatch(r.text, /tomorrow|within|\d\ds/, e.id + ": no delivery promise or countdown on a Sunday");
+    assert.match(r.msg, /rgb\(26, 10, 0\)/, e.id + ": dark text outline");
+    assert.deepEqual(await a.page.evaluate(() => window.__v), [], e.id + ": no CSP violation");
+    assert.deepEqual(a.log.console.filter((c) => c.type === "error" || c.type === "pageerror"), []);
+    await a.ctx.close();
+  }
+});
+
+test("Offer strip: Saturday evening shows only the promo messages (no 'tomorrow'); Saturday morning and Monday keep the countdown", async () => {
+  for (let i = 0; i < 3; i++) { // random message each time: none of them may promise tomorrow
+    const { a, r } = await stripAt("/serum-fx-thunder-v1", SAT_EVE, { wait: 600 });
+    assert.equal(r.vis, true); assert.deepEqual(r.sheets, ["thunder-v1"]);
+    assert.doesNotMatch(r.text, /tomorrow|within|\d\ds/, "Saturday evening: no delivery-tomorrow promise");
+    assert.doesNotMatch(r.text, /Sunday blessings/, "the Sunday-only message does not show on Saturday");
+    await a.ctx.close();
+  }
+  for (const t of [SAT_AM, MON]) {
+    const { a, r } = await stripAt("/serum-fx-thunder-v1", t, { wait: 600 });
+    assert.match(r.text, /Order within|Order now for delivery tomorrow/, t + ": countdown");
+    assert.deepEqual(r.sheets, [], t + ": no effect stylesheet is fetched on a countdown day");
+    await a.ctx.close();
+  }
+});
+
+test("Offer strip: admin texts are used, a switched-off text is not, none means no strip on promo days", async () => {
+  const { a, r } = await stripAt("/serum-fx-custom", SUN, { wait: 800 });
+  assert.match(r.text, /Only \d+% off/, "custom text with the discount filled in");
+  assert.doesNotMatch(r.text, /Hidden one|Free delivery|Sunday blessings/);
+  assert.equal(await a.page.evaluate(() => (JSON.parse(document.getElementById("fx-data").textContent).texts || []).length), 1, "only enabled texts are shipped");
+  await a.ctx.close();
+  const n = await stripAt("/serum-fx-none", SUN, { wait: 500 });
+  assert.equal(n.r.vis, false, "no effect chosen: no strip on a Sunday");
+  assert.deepEqual(n.r.sheets, []);
+  await n.a.ctx.close();
+  const rm = await stripAt("/serum-fx-thunder-v1", SUN, { reduced: true, wait: 500 });
+  assert.equal(rm.r.vis, true); assert.match(rm.r.text, /\w/, "reduced motion: the words stay");
+  await rm.a.ctx.close();
+});
+
+test("Offer strip test mode: ?fxtest/?fxday plays the chosen effect as that day, for that visitor only", async () => {
+  const run = async (query, wait = 1000) => {
+    const a = await open({ viewport: { width: 360, height: 740 }, path: "/serum-fx-none" + query });
+    await a.page.waitForLoadState("load"); await a.page.waitForTimeout(1500);
+    await a.page.evaluate(() => { const c = document.querySelector(".dkcut"); if (c) c.scrollIntoView(); });
+    await a.page.waitForTimeout(wait);
+    const r = await a.page.evaluate(() => { const c = document.querySelector(".dkcut"); return { vis: Boolean(c) && getComputedStyle(c).display !== "none", text: c ? c.textContent : "", tag: (document.querySelector(".sntest") || {}).textContent || "", sheets: [...document.styleSheets].map((s) => s.href || "").filter((h) => /fxeff-/.test(h)) }; });
+    return { a, r };
+  };
+  const words = encodeURIComponent(JSON.stringify([["Test word", "if you order now", "any"]]));
+  for (const day of ["sat", "sun"]) {
+    const { a, r } = await run(`?fxtest=thunder-v1&fxday=${day}&fxt=${words}`);
+    assert.equal(r.vis, true, day + ": strip shows even though the page has no effect chosen");
+    assert.match(r.text, /Test word/); assert.doesNotMatch(r.text, /tomorrow|within/);
+    assert.match(r.tag, /Test: thunder-v1/); assert.equal(r.sheets.length, 1); assert.match(r.sheets[0], /fxeff-thunder-v1/);
+    assert.deepEqual(await a.page.evaluate(() => window.__v), [], "no CSP violation");
+    await a.ctx.close();
+  }
+  const m = await run("?fxtest=thunder-v1&fxday=mon");
+  assert.match(m.r.text, /Order within|Order now for delivery tomorrow/, "Monday test: the normal countdown");
+  assert.deepEqual(m.r.sheets, []); await m.a.ctx.close();
+  const bad = await run("?fxtest=nope&fxday=sun", 500);
+  assert.equal(bad.r.tag, "", "an unknown effect id is ignored"); await bad.a.ctx.close();
 });
