@@ -43,28 +43,28 @@ def write(path, data):
     assert len(data) <= LIMIT, (path, len(data))
     print(f"{os.path.relpath(path, out):42s} {len(data)/1024:5.1f} KB")
 
-logo = trim(Image.open(f"{masters}/dodumodu-logo-master.png").convert("RGBA"))
-mark = trim(Image.open(f"{masters}/dodumodu-icon-mark-master.png").convert("RGBA"))
+logo = trim(Image.open(f"{masters}/dodumo-logo-master.png").convert("RGBA"))
+mark = trim(Image.open(f"{masters}/dodumo-icon-mark-master.png").convert("RGBA"))
 TRANSPARENT, SOLID = (0, 0, 0, 0), (255, 255, 255, 255)
 
 # 1) Wordmark, for the checkout/brand header, emails, documents. Centred with an even margin; wide shape.
 for w in (1200, 600, 300):
     h = round(w * 0.27)
-    write(f"{out}/logo/dodumodu-logo-{w}w.png", png_best(fit_on_canvas(logo, w, h, TRANSPARENT, 0.03, 0.08)))   # transparent
-    write(f"{out}/logo/dodumodu-logo-{w}w-white.png", png_best(fit_on_canvas(logo, w, h, SOLID, 0.03, 0.08)))   # opaque white
+    write(f"{out}/logo/dodumo-logo-{w}w.png", png_best(fit_on_canvas(logo, w, h, TRANSPARENT, 0.03, 0.08)))   # transparent
+    write(f"{out}/logo/dodumo-logo-{w}w-white.png", png_best(fit_on_canvas(logo, w, h, SOLID, 0.03, 0.08)))   # opaque white
     if w >= 600:
-        data, q, sub = jpg_bytes(fit_on_canvas(logo, w, h, SOLID, 0.03, 0.08)); write(f"{out}/logo/dodumodu-logo-{w}w.jpg", data)
+        data, q, sub = jpg_bytes(fit_on_canvas(logo, w, h, SOLID, 0.03, 0.08)); write(f"{out}/logo/dodumo-logo-{w}w.jpg", data)
 
 # 2) Square icon (the cart-D + leaf ring), art centred inside the circle-safe area (WhatsApp, Facebook, Instagram, Google crop to a circle).
 for s in (1024, 640, 512, 192, 96):
     sq = fit_on_canvas(mark, s, s, SOLID, 0.17)
-    write(f"{out}/icon/dodumodu-icon-{s}.png", png_best(sq))
+    write(f"{out}/icon/dodumo-icon-{s}.png", png_best(sq))
     if s >= 192:
-        data, q, sub = jpg_bytes(sq); write(f"{out}/icon/dodumodu-icon-{s}.jpg", data)
-write(f"{out}/icon/dodumodu-icon-512-transparent.png", png_best(fit_on_canvas(mark, 512, 512, TRANSPARENT, 0.10)))
+        data, q, sub = jpg_bytes(sq); write(f"{out}/icon/dodumo-icon-{s}.jpg", data)
+write(f"{out}/icon/dodumo-icon-512-transparent.png", png_best(fit_on_canvas(mark, 512, 512, TRANSPARENT, 0.10)))
 
 # 3) The full wordmark centred on a square, for places that insist on a square (WhatsApp Business cover/catalogue, marketplaces).
 for s in (1024, 640):
     sq = fit_on_canvas(logo, s, s, SOLID, 0.08)
-    write(f"{out}/icon/dodumodu-wordmark-square-{s}.png", png_best(sq))
-    data, q, sub = jpg_bytes(sq); write(f"{out}/icon/dodumodu-wordmark-square-{s}.jpg", data)
+    write(f"{out}/icon/dodumo-wordmark-square-{s}.png", png_best(sq))
+    data, q, sub = jpg_bytes(sq); write(f"{out}/icon/dodumo-wordmark-square-{s}.jpg", data)

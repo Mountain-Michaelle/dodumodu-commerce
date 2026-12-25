@@ -1,4 +1,4 @@
-# DODUMODU — Local Auth & UI Test Guide (docs/guide.md)
+# Dodumo — Local Auth & UI Test Guide (docs/guide.md)
 
 **Audience:** you, testing locally as a real user against the local backend.
 **Scope:** the `ADMIN_AUTH_V2` auth flow (email code → phrase/TOTP → session → admin console), how to build + run everything locally, the live-email reality, first-admin setup, and an end-to-end walkthrough.
