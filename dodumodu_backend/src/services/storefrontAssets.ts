@@ -59,7 +59,7 @@ export function collectMediaKeys(htmls: string[], ownHosts: string[], prefix: st
   return [...keys].sort();
 }
 
-export type AssetPage = { slug: string; html: string; botCheckEnabled: boolean };
+export type AssetPage = { slug: string; html: string; botCheckEnabled: boolean; lastmod?: string; images?: string[]; noindex?: boolean };
 export type AssetInput = {
   pages: AssetPage[];                 // every published product page, as the build rendered it
   flagshipSlug: string;               // served at "/"
@@ -169,7 +169,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   for (const [path, body] of Object.entries(input.fxFiles ?? {})) files[path.replace(/^\//, "")] = body;
   if (input.siteUrl) {
     files["robots.txt"] = robotsTxt(input.siteUrl);
-    Object.assign(files, sitemapFiles(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, true])), input.blog?.entries));
+    Object.assign(files, sitemapFiles(input.siteUrl, Object.fromEntries(input.pages.map((p) => [p.slug, { lastmod: p.lastmod, images: p.images, noindex: p.noindex }])), input.blog?.entries));
   }
 
   // Permanent redirects (Cloudflare static assets read _redirects): an article whose address changed keeps answering at the old one, and

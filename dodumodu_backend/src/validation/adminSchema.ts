@@ -294,8 +294,17 @@ const effectsSchema = z.object({
   active: z.enum(["", ...EFFECT_IDS] as [string, ...string[]]).optional(),
   items: z.object(Object.fromEntries(EFFECT_IDS.map((id) => [id, z.object({ texts: z.array(effectTextSchema).max(EFFECT_LIMITS.texts).optional() }).strict().optional()]))).strict().optional(),
 }).strict();
+const seoSchema = z.object({
+  focusKeyword: z.string().trim().max(80).optional(),
+  brand: z.string().trim().max(60).optional(),
+  gtin: z.string().trim().regex(/^\d{0,14}$/, "GTIN is digits only (8, 12, 13 or 14)").optional(),
+  mpn: z.string().trim().max(60).optional(),
+  availability: z.enum(["InStock", "OutOfStock", "PreOrder", "LimitedAvailability"]).optional(),
+  noindex: z.boolean().optional(),
+}).strict();
 export const storefrontSchema = z.object({
   effects: effectsSchema.optional(),
+  seo: seoSchema.optional(),
   sections: z.object(Object.fromEntries(SECTION_KEYS.map((key) => [key, sectionStateSchema.optional()]))).strict().optional(),
   nav: z.object({
     orderText: labelText(120).optional(), homeText: labelText(80).optional(), categoryText: labelText(80).optional(),

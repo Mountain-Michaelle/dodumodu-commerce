@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url)), out = process.argv[2];
-const jobs = [["dodumodu-logo", 2142, 504], ["dodumodu-icon-mark", 2142, 504]];
+const jobs = [["dodumo-logo", 2142, 504], ["dodumo-icon-mark", 2142, 504]];
 const b = await chromium.launch();
 for (const [name, w, h] of jobs) {
   const svg = readFileSync(join(here, "../source", name + ".svg"), "utf8").replace(/ width="2142" height="504"/, ` width="${w * 2}" height="${h * 2}"`);

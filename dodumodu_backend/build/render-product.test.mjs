@@ -108,9 +108,9 @@ test('renderProduct rejects invalid slugs', () => {
 
 test('renderProduct includes JSON-LD with escaped strings', () => {
   const html = renderProduct(baseSnapshot, { css: '', jsPath: '/site.js' })
-  assert.ok(html.includes('"@type": "Product"'))
-  assert.ok(html.includes('"description": "A bright serum with \\u003cscript\\u003ealert(\\"xss\\")\\u003c/script\\u003e"'))
-  assert.ok(html.includes('"@id": "/glow-serum/#product"'))
+  assert.ok(html.includes('"@type":"Product"'))
+  assert.ok(html.includes('"description":"A bright serum with \\u003cscript\\u003ealert(\\"xss\\")\\u003c/script\\u003e"'))
+  assert.ok(html.includes('"@id":"/glow-serum/#product"'))
   // It is a real <script type="application/ld+json"> block (it used to be bare text printed in the page body),
   // and a value containing </script> cannot close it early.
   const m = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
@@ -137,7 +137,7 @@ test('canonical, og:url and og:image are absolute so a crawler can use them', ()
   assert.ok(html.includes('<meta property="og:image:width" content="640">'))
   assert.ok(html.includes('<meta property="og:image:height" content="640">'))
   assert.ok(html.includes('<meta name="twitter:image" content="https://media.example.com/uploads/hero.jpg">'))
-  assert.ok(html.includes(`"@id": "${SITE}/glow-serum/#product"`))
+  assert.ok(html.includes(`"@id":"${SITE}/glow-serum/#product"`))
 })
 
 test('a same-origin delivery base (/media) still yields an absolute og:image', () => {

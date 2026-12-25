@@ -1,4 +1,4 @@
-# DODUMODU — skincare store
+# Dodumo — skincare store
 
 One codebase that runs in two places:
 

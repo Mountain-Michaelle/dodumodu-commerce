@@ -6,6 +6,7 @@ import {
 } from "../ui.js";
 import { DEFAULT_SECTION_TITLES, SECTION_TITLE_KEYS } from "../../sectionTitles.js";
 import { effectsPanel } from "./effectsPanel.js";
+import { seoPanel } from "./seoPanel.js";
 import { splitFooterLinks, joinFooterLinks, contactProblem } from "../footerContacts.js";
 import {
   normalizeStorefront, SECTION_IDS, SECTION_LABELS,
@@ -82,6 +83,8 @@ export function openPageContentEditor(product, { onPublish } = {}) {
     const contacts = splitFooterLinks(storefront.footer.links);
     const footerLinks = listEditor(contacts.others, footerLinkFields, { addLabel: "Add footer link", max: 8 });
 
+    // normalizeStorefront drops keys it does not know, so the saved `seo` object is read raw and written back by seoPanel.
+    const seo = seoPanel((content.storefront && content.storefront.seo) || {}, { product });
     const fx = effectsPanel(storefront.effects, { slug: product.slug || "" });
     const titleField = (key, label) => adminField({ name: `title_${key}`, label, value: titles[key] || "" });
     const ctaFields = (key) => {
@@ -111,7 +114,8 @@ export function openPageContentEditor(product, { onPublish } = {}) {
 
     const form = el("form", { class: "form", onsubmit: (event) => event.preventDefault() },
       el("p", { class: "form-note" }, "This is a DRAFT. Nothing reaches customers until you publish: use Save & publish, or Publish… from the product. Lower position numbers appear first; the gallery and summary always stay side by side."),
-      group("Section visibility and order", sectionSettings, true),
+      group("Search & Google (SEO)", [seo.node], true),
+      group("Section visibility and order", sectionSettings),
       group("Header and breadcrumb", grid([
         adminField({ name: "nav_orderText", label: "Header order button", value: storefront.nav.orderText }),
         adminField({ name: "nav_homeText", label: "Home breadcrumb label", value: storefront.nav.homeText }),
@@ -199,7 +203,7 @@ export function openPageContentEditor(product, { onPublish } = {}) {
               ratingValue: values.ratingValue, ratingCount: values.ratingCount,
               heroAlt: values.heroAlt, deliveryBadge: values.deliveryBadge,
               benefits: benefits.getValue(), howToUse: steps.getValue(), faq: faqs.getValue(),
-              trustBadges: badges.getValue(), storefront: { ...storefront, effects: fx.getValue() },
+              trustBadges: badges.getValue(), storefront: { ...storefront, effects: fx.getValue(), seo: seo.getValue() },
             });
             toast(publishAfter ? "Draft saved. Opening publish…" : "Draft saved. It is live once you publish.", "success", 5000);
             modal.close();
