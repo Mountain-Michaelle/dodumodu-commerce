@@ -13,7 +13,7 @@ test("renderEmptyCatalog produces valid HTML with no product data", () => {
   const html = renderEmptyCatalog({ css, jsPath, csp, buildId });
 
   assert.ok(html.includes("<!doctype html>"));
-  assert.ok(html.includes("<title>Storefront — DODUMODU</title>"));
+  assert.ok(html.includes("<title>Storefront — Dodumo</title>"));
   assert.ok(html.includes("No products are published yet."));
   assert.ok(html.includes(`<style>${css}</style>`));
   assert.ok(html.includes(`<script src="site.abc123.min.js" defer></script>`));

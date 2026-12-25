@@ -47,7 +47,7 @@ test("a verified snapshot is served after a rebuild that baked nothing; unverifi
   const first = await livePage(env, SLUG, { fresh: true });
   assert.equal(first?.source, "database");
   assert.equal(readPublishVersion(first!.html), REF1);
-  assert.match(first!.html, /<title>First - DODUMODU<\/title>/);
+  assert.match(first!.html, /<title>First - Dodumo<\/title>/);
   // The stored payload has no free-delivery list (as any snapshot older than the list); the page still carries the server's CURRENT one.
   assert.match(first!.html, /"freeDeliveryStates":\["Lagos","Ogun"\]/, "the delivery note reads the server's list, not a frozen or empty one");
   assert.ok((await liveSlugs(env)).includes(SLUG));
@@ -67,5 +67,5 @@ test("a verified snapshot is served after a rebuild that baked nothing; unverifi
   await db.delete(siteBuilds).where(eq(siteBuilds.buildId, "rs_b3"));
   const second = await livePage(env, SLUG, { fresh: true });
   assert.equal(readPublishVersion(second!.html), REF2);
-  assert.match(second!.html, /Second - DODUMODU/);
+  assert.match(second!.html, /Second - Dodumo/);
 });
