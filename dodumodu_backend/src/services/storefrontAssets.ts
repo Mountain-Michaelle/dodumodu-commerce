@@ -81,6 +81,7 @@ export type AssetInput = {
   siteUrl: string;                    // "" = do not emit robots.txt / sitemap.xml (the Worker keeps serving them)
   imageOrigin: string;                // the media host the thank-you page's own CSP may load from ("" = same origin)
   runtime: PageRuntime;
+  brandFiles?: string[];              // site-root icon files (/favicon.ico ...): an icon changes rarely, so a day of cache, not a year
   mediaPrefix?: string;               // set when uploaded images are shipped as assets under /media/<prefix>/
   blog?: { files: Record<string, string>; entries: SitemapExtra[]; redirects?: Array<{ from: string; to: string }> }; // the blog: its static pages (blog/**/index.html, blog/rss.xml) and the sitemap lines. Absent = no blog
 };
@@ -115,7 +116,6 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
   const mode = input.inlineMode ?? "off";
   const avifMode = input.avifMode ?? "off";
   const trimMode = input.trimMode ?? "off";
-  const favicons: string[] = [];
   const trimReport: { pages: number; fellBack: string[]; savedBytes: number } = { pages: 0, fellBack: [], savedBytes: 0 };
   for (const page of input.pages) {
     const finalized = finalizePage(page.html, page.botCheckEnabled, input.runtime);
@@ -125,10 +125,10 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     const useAvif = avifMode === "on" && twinned !== null && twinned.images > 0;
     const picked = useAvif ? twinned!.html : finalized;
     // Trimming is checked against the page it started from; if a check fails the page ships exactly as it was (the automatic fallback).
-    const trim = trimMode === "off" ? null : trimPage(picked, { extraText: input.js, faviconPath: (h) => `/fav.${h}.svg` });
+    const trim = trimMode === "off" ? null : trimPage(picked, { extraText: input.js });
     if (trim?.fellBack) trimReport.fellBack.push(`${page.slug}: ${trim.fellBack}`);
     const trimmed = trim && !trim.fellBack && trim.savedBytes > 0 ? trim : null;
-    if (trimmed) { trimReport.pages += 1; trimReport.savedBytes += trimmed.savedBytes; Object.assign(files, trimmed.files); favicons.push(...Object.keys(trimmed.files)); }
+    if (trimmed) { trimReport.pages += 1; trimReport.savedBytes += trimmed.savedBytes; }
     const base = trimMode === "on" && trimmed ? trimmed.html : picked;
     // Inlining happens AFTER finalizing: the policy and the page are final, so the hash written is the hash of what ships.
     files[`${page.slug}/index.html`] = mode === "on" ? await inlineAppScript(base, { jsPath: input.jsPath, js: input.js }) : base;
@@ -192,7 +192,7 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
     ...(avifMode === "ab" ? [rule("/:slug/avif/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
     // The thank-you page has no <meta> policy of its own, so it gets the full one the Worker used to compute for it.
     ...(trimMode === "ab" ? [rule("/:slug/lean/", { "Content-Security-Policy": FRAME_ONLY, "Cache-Control": HTML_CACHE })] : []),
-    ...[...new Set(favicons)].map((f) => rule(`/${f}`, { "Content-Security-Policy": LOCKED, "Cache-Control": IMMUTABLE })),
+    ...(input.brandFiles ?? []).map((f) => rule(`/${f}`, { "Cache-Control": "public, max-age=86400" })),
     rule("/thank-you", { "Content-Security-Policy": await htmlCsp(input.thankYouHtml, input.imageOrigin), "Cache-Control": NO_STORE_DRIFT }),
     rule(input.jsPath, { "Content-Security-Policy": LOCKED, "Cache-Control": hashed ? IMMUTABLE : NO_STORE_DRIFT }),
   ];

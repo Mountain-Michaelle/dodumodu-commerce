@@ -84,7 +84,7 @@ test('formatPrice converts minor units to naira display', () => {
 
 test('renderProduct fills all slots and leaves no unreplaced placeholders', () => {
   const html = renderProduct(baseSnapshot, { css: 'body{}', jsPath: '/site.abcd.js', csp: "default-src 'self'", buildId: 'build_123' })
-  assert.ok(html.includes('<title>Radiance Glow Serum - DODUMODU</title>'))
+  assert.ok(html.includes('<title>Radiance Glow Serum - Dodumo</title>'))
   assert.ok(html.includes('pub_0123456789abcdef0123'))
   assert.ok(html.includes('build_123'))
   assert.ok(html.includes('/glow-serum/'))

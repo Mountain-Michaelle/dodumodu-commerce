@@ -202,3 +202,17 @@ test('search-engine details: rich snippet directives, author, blog entity, readi
   assert.match(post, /<article>/)
   assert.equal((post.match(/<h1\b/g) || []).length, 1, 'exactly one h1')
 })
+
+test('every name a search engine or a feed reads is "Dodumo" (titles, og:site_name, JSON-LD, RSS), never "DODUMODU"', () => {
+  const r = render(model(fixtureSet().posts))
+  for (const f of ['blog/index.html', 'blog/harmattan-skin-care-tips/index.html', 'blog/rss.xml']) {
+    const html = r.files[f]
+    const seo = f.endsWith('.xml') ? html : (html.match(/<head>[\s\S]*?<\/head>/) || [''])[0]
+    assert.doesNotMatch(seo, /DODUMODU|Dodumodu/, `${f}: head/feed names the brand "Dodumo"`)
+    assert.match(seo, /Dodumo/, f)
+  }
+  assert.match(r.files["blog/index.html"], /<title>[^<]*The Dodumo journal<\/title>/)
+  assert.match(r.files['blog/index.html'], /property="og:site_name" content="Dodumo"/)
+  assert.match(r.files['blog/harmattan-skin-care-tips/index.html'], /<title>[^<]*\| Dodumo<\/title>|<title>[^<]{61,}<\/title>/)
+  assert.match(r.files['blog/index.html'], /<h1>The Dodumo journal<\/h1>/)
+})

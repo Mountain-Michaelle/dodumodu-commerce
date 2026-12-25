@@ -11,9 +11,23 @@ Ready to upload. Every file is centred, optimised, and under 50 KB. Source of tr
 | **Checkout / website brand logo** (transparent) | `logo/dodumodu-logo-600w.png` (shown at 300 px wide, sharp on phones); `logo/dodumodu-logo-300w.png` for 1x |
 | Logo on white (emails, documents, invoices) | `logo/dodumodu-logo-1200w-white.png`, `logo/dodumodu-logo-600w.jpg` |
 
-| **Favicon** (the first "dod": cart-D, leaf ring, cart-D) | `favicon/favicon.svg` (any size), `favicon/favicon.ico` (16/32/48), `favicon/favicon-32.png`, `-48`, `-192`, `-512`; `favicon/apple-touch-icon.png` (180, white) |
 
-The pages already carry the "dod" favicon inline (`favicon/favicon-inline.svg` is that lean copy: no extra request).
+## Favicon (the Dodumo badge: amber badge, white cart-D)
+
+Source of truth: `source/dodumo-favicon.svg`. Everything in `favicon/` is generated from it:
+
+    node tools/build-favicon.mjs        # needs `sharp` (installed in dodumodu_backend)
+
+| File | Used for |
+|---|---|
+| `favicon.svg` | modern browser tabs (any size) |
+| `favicon.ico` (16/32/48) | older browsers, and crawlers that ask for `/favicon.ico` |
+| `favicon-48.png`, `-96.png`, `-192.png`, `-512.png`, `-32.png` | Google search results (needs a multiple of 48 px), Android, the Organization `logo` (512) |
+| `apple-touch-icon.png` (180, opaque amber) | iOS home screen |
+
+The publish build copies this whole folder to the **site root** (`/favicon.ico`, `/favicon.svg`, `/apple-touch-icon.png` ...), every page links it, and the
+deploy verifier checks they are served. There is no inline icon in any page any more. The home page's JSON-LD names the site "Dodumo" and points its
+Organization `logo` at `/favicon-512.png`: that is what Google uses for the site name and the icon beside the result.
 
 PNG keeps edges and transparency crisp (flat-colour art compresses very small). JPG is for places that refuse PNG.
 

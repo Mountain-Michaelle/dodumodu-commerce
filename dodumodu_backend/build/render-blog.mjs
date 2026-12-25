@@ -131,7 +131,7 @@ export function renderBlog(frame, model, opts) {
   // ---- categories ----
   for (const c of model.categories) {
     const path = categoryPath(c.slug)
-    const description = `Read ${c.posts.length} ${c.posts.length === 1 ? 'article' : 'articles'} about ${c.name} from the DODUMODU team.`
+    const description = `Read ${c.posts.length} ${c.posts.length === 1 ? 'article' : 'articles'} about ${c.name} from the ${SITE_NAME} team.`
     assemble(path, {
       head: pageHead({
         title: `${c.name} articles | ${BLOG_TITLE}`, description, path, siteUrl, image: coverUrl(c.posts[0], 'feat'), share: shareFor(c.posts[0]),
@@ -165,7 +165,7 @@ export function renderBlog(frame, model, opts) {
     const own = post && post.cover ? shareImage(post.cover, opts) : null
     if (own) return { image: own, alt: post.coverAlt || post.title || '' }
     const fb = fallbackKey ? shareImage(fallbackKey, opts) : null
-    return fb ? { image: fb, alt: 'DODUMODU' } : null
+    return fb ? { image: fb, alt: SITE_NAME } : null
   }
   function coverUrl(post, kind) {
     if (!post) return ''

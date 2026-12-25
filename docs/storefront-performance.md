@@ -201,7 +201,7 @@ decode risk above). Test any change to this on a real cheap phone.
 
 ## HTML trim (`HTML_TRIM`: off, ab, on)
 
-Removes only what a visitor cannot see from every page: HTML comments, icon-sprite symbols nothing uses (checked against the markup, inline scripts, the site script and the CSS), and the favicon moved from a data: URI inside every page to one hashed, immutable file (`/fav.<hash>.svg`). Whitespace, CSS rules and elements are never touched. Expected gain is small (about 0.3 KB gzipped, a few ms); the switch exists so it is measured, not assumed.
+Removes only what a visitor cannot see from every page: HTML comments, icon-sprite symbols nothing uses (checked against the markup, inline scripts, the site script and the CSS). (The favicon is no longer inline: it is the file family under `/favicon.*`, see `dodumodu_site/brand/README.md`.) Whitespace, CSS rules and elements are never touched. Expected gain is small (about 0.3 KB gzipped, a few ms); the switch exists so it is measured, not assumed.
 
 - `off`: untouched. `ab`: also a noindex copy at `/<slug>/lean/` to compare. `on`: every page trimmed.
 - Unset behaves as `ab` for now (`TRIM_WHEN_UNSET` in `scripts/build-site.mjs`; set `HTML_TRIM=off` or change that word to revert).
