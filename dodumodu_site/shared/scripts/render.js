@@ -258,13 +258,19 @@ export function packagesHaveOffers(packages, fallbackPrice = 0) {
   return packages.some((pkg) => nextDiscount(pkg, 0, pkg.price ?? fallbackPrice) !== null);
 }
 
-// "Add 1 more for 39% off": what the chosen package earns at the next tier, from ITS OWN tiers, or "" when there is none
-// (then nothing is shown). `count` is how many of the package are ordered.
+// One short line about money, from the chosen package's OWN tiers and the same arithmetic the server charges:
+//   saving now + a higher tier   "You saved ₦5,000 · add 1 more to save ₦12,000"
+//   saving now, top tier         "You saved ₦12,000"
+//   nothing yet, a tier above    "Add 1 more to save ₦5,000"
+// Both amounts are the TOTAL saving on the whole order at that quantity. "" when there is nothing to say.
 export function packageNudge(pkg, count, fallbackPrice = 0) {
   if (!pkg) return "";
-  const next = nextDiscount(pkg, count, pkg.price ?? fallbackPrice);
-  if (!next) return "";
-  return `Add ${next.minQuantity - count} more for ${formatBps(next.discountBps)}% off`;
+  const base = { price: pkg.price ?? fallbackPrice, discountTiers: pkg.discountTiers, discountPercent: pkg.discountPercent };
+  const saved = computePackageBreakdown(base, count).discountAmount;
+  const next = nextDiscount(pkg, count, base.price);
+  const more = next ? `add ${next.minQuantity - count} more to save ${formatNaira(computePackageBreakdown(base, next.minQuantity).discountAmount)}` : "";
+  if (saved > 0) return `You saved ${formatNaira(saved)}${more ? ` · ${more}` : ""}`;
+  return more ? more.charAt(0).toUpperCase() + more.slice(1) : "";
 }
 
 export function syncPackagePrices(container, packages, count, fallbackPrice = 0) {
