@@ -81,7 +81,7 @@ const galleryOpts = { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS
 const HTML_AVIF = avifPage(renderProduct(gallerySnap, galleryOpts), () => true, { hero: true }).html;
 const HTML_AVIF_UNSUPPORTED = HTML_AVIF.replace(/type="image\/avif"/g, 'type="image/x-not-supported"');
 // HTML trim: the same gallery page trimmed as the build does it (comments, unused icons, favicon moved to a file); it must look and behave the same.
-const TRIMMED = trimPage(HTML_GALLERY, { faviconPath: (h) => `/fav.${h}.svg`, extraText: readFileSync(join(DIST, JS), "utf8") });
+const TRIMMED = trimPage(HTML_GALLERY, { extraText: readFileSync(join(DIST, JS), "utf8") });
 // Hero text that always fits: the same page with absurdly long dashboard text (a long unbroken word, a long badge, a long button label).
 const LONG = "Supercalifragilisticexpialidocious".repeat(3);
 const HTML_LONG = HTML
@@ -110,7 +110,6 @@ before(async () => {
     if (u === "/serum-two-gallery") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_GALLERY);
     else if (u === "/serum-two-avif" || u === "/serum-two-noavif") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(u.endsWith("noavif") ? HTML_AVIF_UNSUPPORTED : HTML_AVIF);
     else if (u === "/serum-two-trim") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(TRIMMED.html);
-    else if (/^\/fav\.[a-f0-9]{8}\.svg$/.test(u) && TRIMMED.files[u.slice(1)]) res.writeHead(200, { "content-type": "image/svg+xml" }).end(TRIMMED.files[u.slice(1)]);
     else if (u === "/serum-two-long") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_LONG);
     else if (u === "/serum-tiers-only") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_TIERS);
     else if (u === "/serum-two-priced") res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(HTML_PRICED);
@@ -818,7 +817,7 @@ test("tap targets: header, breadcrumb and header and breadcrumb links are at lea
 
 test("HTML trim: the trimmed page paints pixel-for-pixel like the original, loads its favicon file under the CSP, and has no violations", async () => {
   assert.equal(TRIMMED.fellBack, null, String(TRIMMED.fellBack));
-  assert.ok(TRIMMED.savedBytes > 0 && Object.keys(TRIMMED.files).length === 1);
+  assert.ok(TRIMMED.savedBytes > 0);
   const shot = async (path) => {
     const { ctx, page, log, violations } = await open({ path });
     await page.waitForFunction(() => [...document.querySelectorAll(".carousel img")].every((i) => i.complete && !i.hasAttribute("data-src")));
@@ -847,7 +846,6 @@ test("HTML trim: the trimmed page paints pixel-for-pixel like the original, load
   // The trimmed page may differ from the original by no more than two loads of the original differ from each other (plus 0.05% of the
   // pixels): a missing icon or a shifted line would exceed that many times over.
   assert.ok(diff <= noise + (ra.data.length / ra.info.channels) * 0.0005, `${diff} pixels differ between the original and the trimmed page (the original against itself: ${noise})`);
-  assert.ok(!JSON.stringify(b.log.failed).includes("/fav."), "the favicon file did not fail: " + JSON.stringify(b.log.failed));
 });
 
 test("AVIF: an AVIF browser fetches the AVIF files only (hero first, the rest after it), every photo is decoded and shown, and none is left held", async () => {

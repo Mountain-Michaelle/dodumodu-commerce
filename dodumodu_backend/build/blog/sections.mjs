@@ -4,6 +4,7 @@ import { escapeHtml, escapeHtmlAttr, escapeUrl } from '../render-core.mjs'
 import { icon, iconSprite } from './icons.mjs'
 import { imageUrl, srcsetFor, DEFAULT_QUALITY } from '../../../dodumodu_site/shared/scripts/imageUrls.js'
 import { renderProductCard } from '../home/sections.mjs'
+import { SITE_NAME } from '../site-name.mjs'
 
 const LOGO = (cls, w, h) => `<svg class="${cls}" viewBox="1 -16 2142 504" width="${w}" height="${h}" aria-hidden="true" focusable="false"><use href="#dm-logo"/></svg>`
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -104,8 +105,8 @@ export function renderIndexMain(model, pageNumber, ctx) {
   const featured = first ? posts[0] : null
   const rest = first ? posts.slice(1) : posts
   const heading = first
-    ? '<p class="eyebrow">Journal</p><h1>The DODUMODU journal</h1><p>Skincare guides, ingredient explainers and advice from the DODUMODU team.</p>'
-    : `<p class="eyebrow">Journal</p><h1>All articles, page ${pageNumber}</h1><p>Skincare guides, ingredient explainers and advice from the DODUMODU team.</p>`
+    ? `<p class="eyebrow">Journal</p><h1>The ${SITE_NAME} journal</h1><p>Skincare guides, ingredient explainers and advice from the ${SITE_NAME} team.</p>`
+    : `<p class="eyebrow">Journal</p><h1>All articles, page ${pageNumber}</h1><p>Skincare guides, ingredient explainers and advice from the ${SITE_NAME} team.</p>`
   const feat = featured ? `<section class="feat" aria-label="Latest article">${renderPostCard(featured, ctx, { level: 2, kind: 'feat', eager: true })}</section>` : ''
   const grid = rest.length ? `<section class="wrap" aria-label="Articles"><ul class="pgrid" role="list">${rest.map((p) => cardItem(p, ctx)).join('')}</ul></section>` : ''
   return `<section class="bh"><div class="wrap">${heading}${renderSearch()}${renderChips(model, null)}</div></section>${renderResults()}<div data-blog-browse>${feat}${grid}<div class="wrap">${renderPager(pageNumber, model.pages.length)}</div></div><div class="back"></div>`

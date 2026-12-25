@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { buildHomeModel } from './home/model.mjs'
 import { renderHeader, renderFooter } from './home/sections.mjs'
 import { escapeHtmlAttr } from './render-core.mjs'
+import { SITE_NAME } from './site-name.mjs'
 
 const sha256b64 = (s) => createHash('sha256').update(s).digest('base64')
 const CHALLENGES = 'https://challenges.cloudflare.com'
@@ -31,8 +32,8 @@ export function cartCsp({ styleHash, imageOrigins = [], connectOrigins = [], tur
 const ICONS = '<svg class="hd-icons" aria-hidden="true" focusable="false"><symbol id="cart-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol><symbol id="cart-bag" viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2"/></symbol><symbol id="cart-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></symbol></svg>'
 
 const VIEWS = {
-  cart: { title: 'Your cart | DODUMODU', main: '<h1>Shopping cart</h1><div id="cart-root" aria-live="polite"><noscript><p class="note">The cart needs JavaScript. You can still order any product from its own page.</p></noscript></div>' },
-  done: { title: 'Thank you | DODUMODU', main: '<div id="cart-root" aria-live="polite"><noscript><p class="note">Your payment is being confirmed. We will contact you on the phone number you gave.</p></noscript></div>' },
+  cart: { title: `Your cart | ${SITE_NAME}`, main: '<h1>Shopping cart</h1><div id="cart-root" aria-live="polite"><noscript><p class="note">The cart needs JavaScript. You can still order any product from its own page.</p></noscript></div>' },
+  done: { title: `Thank you | ${SITE_NAME}`, main: '<div id="cart-root" aria-live="polite"><noscript><p class="note">Your payment is being confirmed. We will contact you on the phone number you gave.</p></noscript></div>' },
 }
 
 function assertCartPage(html, sheet) {

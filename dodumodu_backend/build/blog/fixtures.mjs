@@ -9,7 +9,7 @@ export const snap = (over = {}) => {
     excerpt: `Excerpt ${n}: a summary that is comfortably long enough to be a real sentence for search results.`,
     bodyHtml: `<p>${WORDS}</p><h2>First part</h2><p>${WORDS}</p><h2>Second part</h2><p>${WORDS}</p><h2>Third part</h2><p>${WORDS}</p>`,
     category: { slug: 'skincare-tips', name: 'Skincare Tips' }, tags: ['harmattan'],
-    author: { name: 'Dodumodu Team', role: 'Skincare editors' },
+    author: { name: 'Dodumo Team', role: 'Skincare editors' },
     seoTitle: `SEO title ${n} for the post`, seoDescription: `Meta description ${n}: unique text that is long enough to be useful in a result.`,
     canonicalUrl: '', indexable: true, featured: false, featuredOrder: 0, cover: null, videos: [], relatedProducts: [], cta: null,
     words: 360, dates: { published: '2026-12-01T09:00:00.000Z', updated: '2026-12-05T09:00:00.000Z' },

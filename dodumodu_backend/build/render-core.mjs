@@ -13,6 +13,7 @@ import { imageUrl, srcsetFor, DEFAULT_SIZES, DEFAULT_QUALITY, DEFAULT_WIDTHS } f
 import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/sectionTitles.js'
 import { normalizeStorefront, isSafeFooterHref, SUPPORT_EMAIL, SUPPORT_EMAIL_LABEL } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
+import { SITE_NAME } from './site-name.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
 import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
@@ -118,7 +119,7 @@ function jsonLd(snapshot, canonicalUrl, imageUrls) {
     `"image": [${images}],`,
     `"description": "${escapeJsonString(p.description ?? '')}",`,
     `"sku": "${escapeJsonString(p.slug)}",`,
-    '"brand": {"@type": "Brand", "name": "DODUMODU"},',
+    `"brand": {"@type": "Brand", "name": "${escapeJsonString(SITE_NAME)}"},`,
     '"aggregateRating": {',
     '"@type": "AggregateRating",',
     `"ratingValue": "${escapeJsonString(rating)}",`,
@@ -389,7 +390,7 @@ export function renderProductWith(template, snapshot, opts = {}) {
   const heroAlt = page.heroAlt || p.name
   const ogImage = absoluteUrl(heroSrc, siteUrl)
   // The admin's SEO fields were saved and published but never used. Fall back to the old derived values when they are empty.
-  const title = (p.seoTitle && String(p.seoTitle).trim()) || `${p.name} - DODUMODU`
+  const title = (p.seoTitle && String(p.seoTitle).trim()) || `${p.name} - ${SITE_NAME}`
   const description = (p.seoDescription && String(p.seoDescription).trim()) || (p.description ?? '')
 
   const ogImageTags = ogImage

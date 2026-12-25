@@ -3,10 +3,11 @@
 import { escapeHtml, escapeHtmlAttr, absoluteUrl } from '../render-core.mjs'
 import { postPath, categoryPath, pagePath } from './sections.mjs'
 import { shareImageTags } from '../share-image.mjs'
+import { SITE_NAME } from '../site-name.mjs'
 
-export const SITE_NAME = 'DODUMODU'
-export const BLOG_TITLE = 'The DODUMODU journal'
-export const BLOG_DESCRIPTION = 'Skincare guides, ingredient explainers and advice from the DODUMODU team.'
+export { SITE_NAME }
+export const BLOG_TITLE = `The ${SITE_NAME} journal`
+export const BLOG_DESCRIPTION = `Skincare guides, ingredient explainers and advice from the ${SITE_NAME} team.`
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 const ldJson = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`
@@ -51,7 +52,7 @@ const crumbList = (items, abs) => ({
 export function postJsonLd(post, { siteUrl, image }) {
   const abs = (path) => absoluteUrl(path, siteUrl) || path
   const url = abs(postPath(post.slug))
-  const team = /team|dodumodu/i.test(post.author)
+  const team = /team|dodumo/i.test(post.author)
   const article = {
     '@type': 'BlogPosting',
     '@id': `${url}#article`,

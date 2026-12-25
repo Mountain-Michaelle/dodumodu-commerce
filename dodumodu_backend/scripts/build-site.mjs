@@ -145,11 +145,13 @@ export function renderEmptyCatalog({ css, jsPath, csp, buildId }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Storefront — DODUMODU</title>
+<title>Storefront — Dodumo</title>
 <meta name="description" content="No products published yet.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#fff8f5">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3C/svg%3E">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>${css}</style>
 </head>
@@ -563,6 +565,10 @@ if (runtime && hasBlog) {
   console.log(`  blog: ${rendered.counts.posts} post(s), ${rendered.counts.categories} categor${rendered.counts.categories === 1 ? 'y' : 'ies'}, ${rendered.counts.pages} index page(s)${blogModel.featured.length ? `, ${blogModel.featured.length} featured on the home page` : ''}`)
 }
 
+// The favicon family (dodumodu_site/brand/favicon) is served from the site root: /favicon.ico, /favicon.svg, /favicon-96.png, /apple-touch-icon.png ...
+// (Google and every browser look there). The pages carry no inline icon any more.
+const BRAND_DIR = join(__dirname, '..', '..', 'dodumodu_site', 'brand', 'favicon')
+const brandFiles = readdirSync(BRAND_DIR).sort()
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
@@ -586,6 +592,7 @@ const assetFiles = await buildAssetFiles({
   imageOrigin: mediaOrigin(parts.imageDeliveryBase),
   runtime: runtime ?? { turnstileSiteKey: '', orderPublicApi: '' },
   mediaPrefix: runtime ? (runtime.imageKeyPrefix || 'uploads') : undefined,
+  brandFiles,
 })
 
 rmSync(ASSETS_OUT, { recursive: true, force: true })
@@ -594,6 +601,7 @@ for (const [file, body] of Object.entries(assetFiles)) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, body)
 }
+for (const f of brandFiles) writeFileSync(join(ASSETS_OUT, f), readFileSync(join(BRAND_DIR, f)))
 for (const [file, bytes] of mediaFiles) {
   const target = join(ASSETS_OUT, file)
   mkdirSync(dirname(target), { recursive: true })

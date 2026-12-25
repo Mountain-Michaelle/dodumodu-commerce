@@ -103,6 +103,17 @@ check("the Worker's Turnstile key and order address are baked in", () => {
   assert.match(glow, /data-sitekey="0x4AAAAAAAAAAAAAAA"/)
   assert.match(glow, /<meta name="rt" content="\/rfdgttddj_fggfghhjh">/)
 })
+check('the favicon family ships at the site root, is linked from every page (no inline icon) and has a cache rule', () => {
+  for (const f of ['favicon.ico', 'favicon.svg', 'favicon-48.png', 'favicon-96.png', 'favicon-192.png', 'favicon-512.png', 'apple-touch-icon.png']) assert.ok(files.includes(f), `${f} missing`)
+  assert.doesNotMatch(readFileSync(join(a.assets, 'favicon.svg'), 'utf8'), /c2pa|<metadata/, 'the vector icon carries no embedded metadata')
+  for (const [name, html] of [['glow-serum', glow], ['night-cream', cream], ['home', readFileSync(join(a.assets, 'index.html'), 'utf8')]]) {
+    assert.match(html, /<link rel="icon" href="\/favicon\.ico" sizes="48x48">/, name)
+    assert.match(html, /<link rel="icon" href="\/favicon\.svg" type="image\/svg\+xml" sizes="any">/, name)
+    assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/, name)
+    assert.doesNotMatch(html, /rel="icon"[^>]*data:image/, `${name}: no inline data-URI icon`)
+  }
+  assert.match(readFileSync(join(a.assets, '_headers'), 'utf8'), /\/favicon\.ico\n  Cache-Control: public, max-age=86400/)
+})
 check('a product with the bot check off has no key', () => assert.match(cream, /id="cf-turnstile" data-sitekey=""/))
 check('the lazy effect chunks (button, star, form, thank-you) are written as immutable assets and the product page policy lets its own stylesheets load', () => {
   const names = readdirSync(a.assets).filter((f) => /^fx[a-z]+\.[a-f0-9]{8}\.min\.(js|css)$/.test(f))
@@ -286,25 +297,20 @@ const trAb = await build(['--snapshots'], { HTML_TRIM: 'ab', IMAGE_AVIF: 'off' }
 const trOn = await build(['--snapshots'], { HTML_TRIM: 'on', IMAGE_AVIF: 'off' })
 const trUnset = await build(['--snapshots'], { IMAGE_AVIF: 'off' })
 const rd = (b, f) => readFileSync(join(b.assets, f), 'utf8')
-check('HTML_TRIM=off: no /lean/ copy, no favicon file, page keeps its data favicon', () => {
+check('HTML_TRIM=off: no /lean/ copy', () => {
   assert.equal(trOff.status, 0, trOff.log.slice(-600))
-  assert.ok(!ls(trOff.assets).some((x) => x.includes('/lean/') || /^fav\./.test(x)))
-  assert.match(rd(trOff, 'glow-serum/index.html'), /rel="icon"[^>]*href="data:image\/svg/)
+  assert.ok(!ls(trOff.assets).some((x) => x.includes('/lean/')))
 })
 check('HTML_TRIM unset: behaves as ab (temporary test default)', () => {
   assert.equal(JSON.parse(readFileSync(join(trUnset.dir, 'build-meta.json'), 'utf8')).trimMode, 'ab')
 })
-check('HTML_TRIM=ab: control identical to off; /lean/ is smaller, noindex, favicon is a file, every <use> still resolves', () => {
+check('HTML_TRIM=ab: control identical to off; /lean/ is smaller, noindex, every <use> still resolves', () => {
   assert.equal(trAb.status, 0, trAb.log.slice(-600))
   assert.equal(rd(trAb, 'glow-serum/index.html'), rd(trOff, 'glow-serum/index.html'))
   const lean = rd(trAb, 'glow-serum/lean/index.html')
   assert.ok(lean.length < rd(trOff, 'glow-serum/index.html').length)
   assert.match(lean, /name="robots" content="noindex/)
   assert.ok(!/<!--/.test(lean.replace(/<script[\s\S]*?<\/script>/g, '')))
-  const fav = lean.match(/rel="icon"[^>]*href="(\/fav\.[a-f0-9]{8}\.svg)"/)
-  assert.ok(fav, 'favicon link points at a file')
-  assert.ok(ls(trAb.assets).includes(fav[1].slice(1)))
-  assert.match(rd(trAb, '_headers'), /\/fav\.[a-f0-9]{8}\.svg\n[^\n]*\n? *Cache-Control: public, max-age=31536000, immutable/)
   for (const m of lean.matchAll(/<use\b[^>]*href="#([^"]+)"/g)) assert.ok(lean.includes(`id="${m[1]}"`), m[1])
 })
 check('HTML_TRIM=on: the page itself is trimmed, no /lean/ copy', () => {

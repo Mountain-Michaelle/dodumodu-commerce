@@ -6,7 +6,6 @@ const SVG = "%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpa
 const page = (extra = "", script = "") => `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="img-src &#39;self&#39; data:;"><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${SVG}"><style>.a{fill:url(#icon-style)}</style></head><body><!-- build note -->
 <svg style="display:none"><symbol id="icon-check"><path d="M0"/></symbol><symbol id="icon-clock"><path d="M1"/></symbol><symbol id="icon-style"><path d="M2"/></symbol><symbol id="icon-js"><path d="M3"/></symbol></svg>
 <svg><use href="#icon-check"/></svg><pre><!-- keep --></pre>${extra}<script>var x="icon-js"${script}</script></body></html>`;
-const fav = (h: string) => `/fav.${h}.svg`;
 
 test("modes", () => {
   assert.equal(parseTrimMode(undefined), "off");
@@ -15,29 +14,20 @@ test("modes", () => {
   assert.throws(() => parseTrimMode("yes"));
 });
 
-test("removes comments, unused symbols and the data favicon; keeps what is referenced", () => {
-  const r = trimPage(page(), { faviconPath: fav });
+test("removes comments and unused symbols (the icon links are never touched); keeps what is referenced", () => {
+  const r = trimPage(page());
   assert.equal(r.fellBack, null);
   assert.deepEqual(r.removed.symbols, ["icon-clock"]);
   assert.ok(!r.html.includes("build note"));
   assert.ok(r.html.includes("<pre><!-- keep --></pre>"));
   for (const id of ["icon-check", "icon-style", "icon-js"]) assert.ok(r.html.includes(`id="${id}"`), id);
-  assert.match(r.html, /href="\/fav\.[a-f0-9]{8}\.svg"/);
-  assert.equal(Object.keys(r.files).length, 1);
-  assert.ok(Object.values(r.files)[0].startsWith("<svg"));
+  assert.match(r.html, /<link rel="icon"/, "the icon link stays exactly as it was");
   assert.ok(r.savedBytes > 0);
 });
 
 test("a symbol named only in the site script text is kept", () => {
-  const r = trimPage(page(), { extraText: "x('icon-clock')", faviconPath: fav });
+  const r = trimPage(page(), { extraText: "x('icon-clock')" });
   assert.ok(r.html.includes('id="icon-clock"'));
-});
-
-test("falls back to the original when the CSP would block the favicon file", () => {
-  const html = page().replace("&#39;self&#39; ", "");
-  const r = trimPage(html, { faviconPath: fav });
-  assert.equal(r.html, html);
-  assert.match(r.fellBack ?? "", /img-src/);
 });
 
 test("nothing to trim leaves the page unchanged", () => {
