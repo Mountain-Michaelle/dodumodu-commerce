@@ -442,13 +442,13 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   const nudge = doc.getElementById("package-nudge");
   assert.equal(nudge.textContent, ""); assert.equal(nudge.dataset.room, "true");
   choose(doc, "duo"); // tiers 1:27.5%, 2:30%, 4:40%
-  assert.equal(nudge.textContent, "Add 1 more for 30% off");
-  plus(doc).click(); assert.equal(nudge.textContent, "Add 2 more for 40% off");
-  plus(doc).click(); assert.equal(nudge.textContent, "Add 1 more for 40% off");
-  plus(doc).click(); assert.equal(nudge.textContent, "", "no higher tier: nothing is said");
+  assert.equal(nudge.textContent, "You saved ₦7,425 · add 1 more to save ₦16,200");
+  plus(doc).click(); assert.equal(nudge.textContent, "You saved ₦16,200 · add 2 more to save ₦43,200");
+  plus(doc).click(); assert.equal(nudge.textContent, "You saved ₦24,300 · add 1 more to save ₦43,200");
+  plus(doc).click(); assert.equal(nudge.textContent, "You saved ₦43,200", "top tier: only what was saved");
   choose(doc, "family"); // tiers 1:0%, 2:25.8%
-  assert.equal(nudge.textContent, "Add 1 more for 25.8% off", "a package that earns nothing yet is told what the first discount takes");
-  plus(doc).click(); assert.equal(nudge.textContent, "", "at the top tier nothing more is offered");
+  assert.equal(nudge.textContent, "Add 1 more to save ₦36,120", "a package that earns nothing yet is told what the first discount takes");
+  plus(doc).click(); assert.equal(nudge.textContent, "You saved ₦36,120", "top tier");
   choose(doc, "evil"); assert.equal(nudge.textContent, "", "a package with no discounts says nothing");
   assert.deepEqual(errors.map((e) => e.message), []);
   // a product with no discounts anywhere reserves nothing and shows nothing
@@ -456,7 +456,7 @@ const submit = (doc) => doc.getElementById("order-form").dispatchEvent(new doc.d
   assert.equal(flat.doc.getElementById("package-list").classList.contains("has-offers"), false);
   assert.equal(flat.doc.getElementById("package-nudge").dataset.room, "false");
   choose(flat.doc, "a"); assert.equal(flat.doc.getElementById("package-nudge").textContent, "");
-  console.log("PASS  admin badge ribbon (escaped), 'Add N more for X% off' from each package's own tiers, none when none, room reserved only when discounts exist");
+  console.log("PASS  admin badge ribbon (escaped), 'You saved / add N more to save' from each package's own tiers, none when none, room reserved only when discounts exist");
 }
 
 /* ---------- 16. Older browsers: what actually ships ---------- */

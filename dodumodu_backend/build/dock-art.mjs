@@ -41,7 +41,9 @@ export function bestPackageOff(product, productTiers = []) {
   let bestBps = 0
   // 0. the product's own quantity discounts ("Buy 2, save 10%" ... "Buy 5+, save 25%"), which the package badges show too. Pages whose savings
   //    live only here (every package one unit, no bundle price cut) used to get no star at all.
-  if (Array.isArray(productTiers)) for (const t of productTiers) {
+  // Only when the product has NO packages: a package prices from its OWN tiers, so product-level ones never reach a packaged order.
+  const hasPackages = Array.isArray(product?.packageOptions) && product.packageOptions.length > 0
+  if (!hasPackages && Array.isArray(productTiers)) for (const t of productTiers) {
     const bps = Number.isInteger(t?.discountBps) ? t.discountBps : Math.round(Number(t?.discountPercent) * 100)
     if (Number.isInteger(bps) && bps > bestBps && bps <= 9000) bestBps = bps
   }

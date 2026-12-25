@@ -309,8 +309,8 @@
 .package-list.has-offers .package-price { min-height: 2.5rem; justify-content: center; }
 .price-breakdown-hold { visibility: hidden; }
 .price-breakdown-hold--badge { margin-top: 4px; padding: 2px 8px; font-size: 0.72rem; }
-.package-nudge { margin: 0; font-size: 0.85rem; font-weight: 600; line-height: 1.5rem; color: var(--color-success-text); }
-.package-nudge[data-room="true"] { min-height: 1.5rem; margin-top: 6px; }
+.package-nudge { margin: 0; font-size: 0.85rem; font-weight: 600; line-height: 1.25rem; color: var(--color-success-text); }
+.package-nudge[data-room="true"] { min-height: 2.5rem; margin-top: 6px; }
 
 /* A package the admin highlighted: gold-orange border and a ribbon with the admin's words. The still part, always present;
    the glowing ember animation is in the lazy fx stylesheet. After the "chosen" rule so a chosen card keeps its gold. */

@@ -55,7 +55,7 @@ function inlineStyleHashes() {
 }
 const HTML = renderProduct(snapshot, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Same page with Pay on Delivery offered in Lagos (the default snapshot publishes no COD states, i.e. COD off).
-const HTML_TIERS = renderProduct({ ...snapshot, product: { ...snapshot.product, price: 3000000, packageOptions: [{ id: "pk-a", label: "A", price: 2800000, quantity: 1 }, { id: "pk-b", label: "B", price: 3000000, quantity: 1, badge: "Best Seller" }] }, discountTiers: [{ label: null, minQuantity: 1, discountPercent: 0 }, { label: "Buy 2, save 10%", minQuantity: 2, discountPercent: 10 }, { label: "Buy 5+, save 25%", minQuantity: 5, discountPercent: 25 }] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
+const HTML_TIERS = renderProduct({ ...snapshot, product: { ...snapshot.product, price: 3000000, packageOptions: [{ id: "pk-a", label: "A", price: 2800000, quantity: 1, discountTiers: [{ minQuantity: 1, discountBps: 0 }, { minQuantity: 2, discountBps: 1000 }, { minQuantity: 5, discountBps: 2500 }] }, { id: "pk-b", label: "B", price: 3000000, quantity: 1, badge: "Best Seller" }] }, discountTiers: [{ label: null, minQuantity: 1, discountPercent: 0 }, { label: "Buy 2, save 10%", minQuantity: 2, discountPercent: 10 }, { label: "Buy 5+, save 25%", minQuantity: 5, discountPercent: 25 }] }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 const HTML_COD = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 5 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
 // Pay on delivery for 1-5 items in Lagos only; 6 or more (or any other state) pays online.
 const HTML_COD6 = renderProduct({ ...snapshot, paymentRules: { codStates: ["Lagos"], codBulkThreshold: 6 } }, { css: readFileSync(join(DIST, CSS), "utf8"), jsPath: `/${JS}`, csp, buildId: "b", siteUrl: "http://localhost", deliveryBase: "/media", sprite: parts.sprite, runtimeConfig: parts.runtimeConfig, inlineScripts: parts.inlineScripts, turnstileSiteKey: SITEKEY });
@@ -1114,17 +1114,17 @@ test("Highlighted packages: ember border and ribbon from the admin's badge, a li
   await page.locator("label[for='package-0']").click();
   await page.waitForTimeout(100);
   const first = await snap();
-  assert.equal(first.nudge, "Add 1 more for 10% off", "the next tier of THIS package, from its own settings");
+  assert.match(first.nudge, /^Add 1 more to save ₦[\d,]+$/, "the next tier of THIS package, from its own settings");
   const seen = [];
   for (let n = 1; n <= 6; n++) {
     seen.push((await snap()));
     await page.locator(".quantity-stepper-btn[data-action='increment']").click();
     await page.waitForTimeout(60);
   }
-  assert.equal(seen[0].nudge, "Add 1 more for 10% off");
-  assert.equal(seen[1].nudge, "Add 2 more for 39% off", "after the first tier is reached, the next one is offered");
-  assert.equal(seen[2].nudge, "Add 1 more for 39% off");
-  assert.equal(seen[3].nudge, "", "top tier reached: the line empties, it never says 0 more");
+  assert.match(seen[0].nudge, /^Add 1 more to save ₦/);
+  assert.match(seen[1].nudge, /^You saved ₦[\d,]+ · add 2 more to save ₦[\d,]+$/, "after the first tier is reached, the next one is offered");
+  assert.match(seen[2].nudge, /^You saved ₦[\d,]+ · add 1 more to save ₦/);
+  assert.match(seen[3].nudge, /^You saved ₦[\d,]+$/, "top tier reached: only what was saved, it never says 0 more");
   for (const s of seen) {
     s.cards.forEach((h, i) => assert.ok(Math.abs(h - first.cards[i]) < 1, "every card keeps its height at every quantity"));
     assert.ok(Math.abs(s.form - first.form) < 1, `the field under the quantity box stays where it was (${s.form} vs ${first.form}; under a pixel is font rounding, a real jump was 54)`);
@@ -1362,7 +1362,7 @@ test("Animations only run in view: the offer strip stops off screen and plays ag
   await a.ctx.close();
 });
 
-test("Bottom button star on a page whose savings are only the product's quantity discounts (the real Glow Serum shape)", async () => {
+test("Bottom button star on a page whose savings come from the packages' own quantity discounts (the real Glow Serum shape)", async () => {
   const a = await open({ viewport: { width: 390, height: 800 }, mobile: true, path: "/serum-tiers-only" });
   const { page } = a;
   await page.waitForLoadState("load"); await page.waitForTimeout(5000);
