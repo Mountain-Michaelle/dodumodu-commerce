@@ -14,6 +14,7 @@ import { DEFAULT_SECTION_TITLES } from '../../dodumodu_site/shared/scripts/secti
 import { normalizeStorefront, isSafeFooterHref, SUPPORT_EMAIL, SUPPORT_EMAIL_LABEL } from '../../dodumodu_site/shared/scripts/storefrontSections.js'
 import { arrangeSections } from './section-registry.mjs'
 import { SITE_NAME } from './site-name.mjs'
+import { structuredData, seoSettings } from './seo.mjs'
 import { NIGERIA_STATES, stateLabel } from '../../dodumodu_site/shared/scripts/nigeriaStates.js'
 import { dockArt, DOCK_DEFAULT_TEXT, bestPackageOff } from './dock-art.mjs'
 import { isStateInList } from '../../dodumodu_site/shared/scripts/codRules.js'
@@ -101,45 +102,7 @@ const originOf = (url) => { try { return new URL(url).origin } catch { return ''
 const IMAGE_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif' }
 const imageTypeOf = (url) => IMAGE_TYPES[(String(url).split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase()] ?? ''
 
-// Build the JSON-LD Product block from snapshot data, escaping every string.
-function jsonLd(snapshot, canonicalUrl, imageUrls) {
-  const p = snapshot.product
-  const rating = snapshot.page?.ratingValue ?? '4.9'
-  const count = snapshot.page?.ratingCount ?? '0'
-  const price = String(Number(p.price ?? 0) / 100)
-  const images = imageUrls.slice(0, 5).map((u) => `"${escapeJsonString(u)}"`).join(',')
-  return [
-    '{',
-    '"@context": "https://schema.org",',
-    '"@graph": [',
-    '{',
-    '"@type": "Product",',
-    `"@id": "${escapeJsonString(canonicalUrl)}#product",`,
-    `"name": "${escapeJsonString(p.name)}",`,
-    `"image": [${images}],`,
-    `"description": "${escapeJsonString(p.description ?? '')}",`,
-    `"sku": "${escapeJsonString(p.slug)}",`,
-    `"brand": {"@type": "Brand", "name": "${escapeJsonString(SITE_NAME)}"},`,
-    '"aggregateRating": {',
-    '"@type": "AggregateRating",',
-    `"ratingValue": "${escapeJsonString(rating)}",`,
-    `"reviewCount": "${escapeJsonString(count)}",`,
-    '"bestRating": "5",',
-    '"worstRating": "1"',
-    '},',
-    '"offers": {',
-    '"@type": "Offer",',
-    `"url": "${escapeJsonString(canonicalUrl)}",`,
-    '"priceCurrency": "NGN",',
-    `"price": "${escapeJsonString(price)}",`,
-    '"priceValidUntil": "2027-12-31",',
-    '"itemCondition": "https://schema.org/NewCondition"',
-    '}',
-    '}',
-    ']',
-    '}',
-  ].join('')
-}
+// The JSON-LD (Product with one Offer per package, FAQPage, BreadcrumbList) is built in seo.mjs from the same snapshot.
 
 // ---- Page content blocks ----------------------------------------------------
 // product_pages stores benefits / how-to / FAQ / trust badges as arrays of objects (see
@@ -521,7 +484,8 @@ export function renderProductWith(template, snapshot, opts = {}) {
     PAGE_DATA: pageDataScript(snapshot),
     INLINE_SCRIPTS: opts.inlineScripts ?? '',
     SVG_SPRITE: opts.sprite ?? '',
-    JSON_LD: `<script type="application/ld+json">${jsonLd(snapshot, canonicalUrl, ldImages)}</script>`,
+    JSON_LD: `<script type="application/ld+json">${structuredData(snapshot, { canonicalUrl, siteUrl, imageUrls: ldImages })}</script>`,
+    ROBOTS: seoSettings(snapshot).noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
   }
 
   // One pass over the TEMPLATE: a value that happens to contain "{{SOMETHING}}" (a product

@@ -19,6 +19,7 @@ import { buildBlogModel } from '../build/blog/model.mjs'
 import { renderBlog } from '../build/render-blog.mjs'
 import { buildHomeModel } from '../build/home/model.mjs'
 import { pickFlagshipSlug, productRedirects } from '../build/flagship.mjs'
+import { pageSeoFacts } from '../build/seo.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -364,6 +365,7 @@ for (const row of products) {
     publishRef,
     etag: etag(html),
     lazyCss: out.lazyCss || undefined, // the file behind the page's <link data-rc>, served at /rc/<slug>/<name>.css
+    seo: pageSeoFacts(snapshot, siteUrl, { deliveryBase: parts.imageDeliveryBase }),
     botCheckEnabled: snapshot.botCheckEnabled !== false, // a snapshot older than the field keeps the check ON, as before
   }
 
@@ -570,7 +572,7 @@ if (runtime && hasBlog) {
 const BRAND_DIR = join(__dirname, '..', '..', 'dodumodu_site', 'brand', 'favicon')
 const brandFiles = readdirSync(BRAND_DIR).sort()
 const assetFiles = await buildAssetFiles({
-  pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
+  pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled, ...p.seo })) : [],
   flagshipSlug,
   productRedirects: productRedirects(products),
   home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,

@@ -20,6 +20,7 @@ import {
   verifyStorefront, resolvePublishState,
 } from "../services/storefrontStatus";
 import { ProductNotFoundError } from "../services/catalogService";
+import { SeoBlockedError } from "../services/publishService";
 import {
   statusUpdateSchema, testimonialUpsertSchema,
   discountTiersReplaceSchema, paymentRulesUpdateSchema,
@@ -726,6 +727,22 @@ adminRoute.post("/products/:id/publish", async (c) => {
     if (err instanceof ProductNotFoundError) {
       return c.json({ error: "Product not found" }, 404);
     }
+    if (err instanceof SeoBlockedError) {
+      return c.json({ error: "Publish blocked: fix these SEO problems first", issues: err.issues }, 422);
+    }
+    throw err;
+  }
+});
+
+/** The SEO score and checklist for the saved state of a product (what a publish would be judged on). */
+adminRoute.get("/products/:id/seo", async (c) => {
+  const db = createDb(c.env.DATABASE_URL);
+  const product = await productsRepo.findById(db, Number(c.req.param("id")));
+  if (!product) return c.json({ error: "Product not found" }, 404);
+  try {
+    return c.json(await publishService.seoAudit(db, c.env, product.slug));
+  } catch (err) {
+    if (err instanceof ProductNotFoundError) return c.json({ error: "Product not found" }, 404);
     throw err;
   }
 });

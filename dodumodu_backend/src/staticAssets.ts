@@ -7,7 +7,7 @@ export function robotsTxt(siteUrl: string): string {
   const base = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const lines = [
     "User-agent: *",
-    "Allow: /products/",
+    "Allow: /",
     "Disallow: /admin/",
     "Disallow: /thank-you.html",
     "Disallow: /thank-you",
@@ -26,14 +26,22 @@ export const SITEMAP_MAX_URLS = 45_000;
 const LASTMOD = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/;
 const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** What a sitemap may know about a product page: when it last changed, its photos (Google Images), and whether it is hidden. */
+export type SitemapProduct = { lastmod?: string; images?: string[]; noindex?: boolean };
+
 function sitemapUrls(siteUrl: string, products: Record<string, unknown>, extra: SitemapExtra[]): string[] {
   const base = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const urls = [
     `  <url><loc>${base === "" ? "/" : base + "/"}</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
   ];
-  for (const slug of Object.keys(products)) {
+  for (const [slug, value] of Object.entries(products)) {
+    const info: SitemapProduct = value && typeof value === "object" ? (value as SitemapProduct) : {};
+    if (info.noindex) continue; // a page told "noindex" must not be advertised in the sitemap
     const loc = base === "" ? `/${slug}/` : `${base}/${slug}/`;
-    urls.push(`  <url><loc>${loc}</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`);
+    const lastmod = info.lastmod && LASTMOD.test(info.lastmod) ? `<lastmod>${info.lastmod}</lastmod>` : "";
+    const images = (info.images ?? []).filter((u) => /^https?:\/\//.test(u)).slice(0, 20)
+      .map((u) => `<image:image><image:loc>${xmlEsc(u)}</image:loc></image:image>`).join("");
+    urls.push(`  <url><loc>${loc}</loc>${lastmod}<changefreq>weekly</changefreq><priority>0.8</priority>${images}</url>`);
   }
   for (const e of extra) {
     const loc = xmlEsc(base === "" ? e.path : `${base}${e.path}`);
@@ -44,7 +52,7 @@ function sitemapUrls(siteUrl: string, products: Record<string, unknown>, extra: 
 }
 
 const urlset = (urls: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 ${urls.join("\n")}
 </urlset>
 `;

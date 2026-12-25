@@ -13,6 +13,15 @@ import { triggerGitHubDispatch } from "../external/githubDeployTrigger";
 import { deliveryService } from "./deliveryService";
 import { codPolicyService } from "./codPolicyService";
 import { ProductNotFoundError } from "./catalogService";
+import { seoAudit, type SeoIssue } from "../../build/seo.mjs";
+
+/** A publish refused because the page has SEO errors (no image, no alt text, no description, no price). */
+export class SeoBlockedError extends Error {
+  constructor(public readonly issues: SeoIssue[]) {
+    super(`SEO check failed: ${issues.map((i) => i.code).join(", ")}`);
+    this.name = "SeoBlockedError";
+  }
+}
 
 // A publish captures one product page as a single JSON document: everything a
 // static build needs to render that page, read once, at one moment.
@@ -157,8 +166,16 @@ export const publishService = {
    * nothing about what was published. The caller gets the snapshot AND the failure, with the exact
    * reason, and retries against the SAME publish ref.
    */
+  /** The SEO audit of the SAVED state: what a publish would be judged on right now. */
+  async seoAudit(db: Db, env: Env, slug: string) {
+    return seoAudit((await publishService.assemble(db, env, slug)) as never);
+  },
+
   async publish(db: Db, env: Env, slug: string, publishedBy: string) {
     const payload = await publishService.assemble(db, env, slug);
+    // Real enforcement: errors (not warnings) stop the publish before anything is recorded.
+    const audit = seoAudit(payload as never);
+    if (audit.errors.length > 0) throw new SeoBlockedError(audit.errors);
     const contentHash = await contentHashOf(payload);
 
     const latest = await publishesRepo.latestForProduct(db, payload.product.id);
