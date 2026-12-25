@@ -106,6 +106,13 @@ test("a stale storefront is NOT live, whatever the deploy hook said", () => {
   }), "DEPLOYING");
 });
 
+test("a finished (verified) build with an older page still served is PUBLISHED, never REBUILDING", () => {
+  // The route maps a finished build to "verified", not "triggered": nothing is running, so nothing is "rebuilding".
+  assert.equal(resolvePublishState({
+    latestPublishRef: "pub_00000000000000000007", buildStatus: "verified", liveVersion: "pub_00000000000000000006",
+  }), "PUBLISHED");
+});
+
 test("a verified page is LIVE even if the last hook attempt failed", () => {
   // The ordering matters: a naive "failed wins" rule would hide a page that IS
   // already being served.

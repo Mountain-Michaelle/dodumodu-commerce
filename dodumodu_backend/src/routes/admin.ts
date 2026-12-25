@@ -758,8 +758,11 @@ adminRoute.get("/products/:id/status", async (c) => {
   // and LIVE is decided only by the storefront marker below.
   const effective =
     progress?.state === "failed" ? "failed"
-      : progress?.state === "running" || progress?.state === "verified" ? "triggered"
-        : latest?.buildStatus ?? "pending";
+      // Only a build that is RUNNING means "rebuilding". A build that finished (verified) while the public page still
+      // carries another version is not rebuilding: nothing is running, so the panel must say "not live yet" and offer Retry.
+      : progress?.state === "running" ? "triggered"
+        : progress?.state === "verified" ? "verified"
+          : latest?.buildStatus ?? "pending";
 
   // Edited since the last publish? Skipped while a build is running: the panel polls then, and the answer is not needed.
   const unpublishedChanges = progress?.state === "running" ? null
@@ -792,6 +795,9 @@ adminRoute.get("/products/:id/status", async (c) => {
     storefrontUrl: verification.url || null,
     // "unconfigured" locally is normal, not an error; the admin renders it as "not verified".
     verificationReason: verification.reason,
+    // The operator's pause switch (Settings -> Background jobs). While true the cron does nothing, so NO automatic rebuild will start:
+    // the panel must say so instead of implying one is coming.
+    backgroundJobsPaused: await backgroundJobs.isPaused(c.env).catch(() => false),
     checkedAt: new Date().toISOString(),
   });
 });

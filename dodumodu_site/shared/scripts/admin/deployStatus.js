@@ -67,6 +67,10 @@ export function stateDetail(status) {
     return `The build failed${where}. The snapshot is safe and the storefront is unchanged.`;
   }
   if (!status.publishVersion) return "This product has never been published.";
+  // Nothing is building, yet the public page carries a different version: say exactly that, and what to do.
+  if (status.liveVersion && status.liveVersion !== status.publishVersion) {
+    return `Your latest publish is not live yet: the storefront is still serving an older version and no build is running.${status.backgroundJobsPaused ? " Background jobs are paused, so nothing will rebuild it automatically." : ""} Use Retry Deployment to rebuild.`;
+  }
   if (status.verificationReason === "unconfigured") {
     return "Published. Live status cannot be checked until SITE_URL is configured.";
   }
