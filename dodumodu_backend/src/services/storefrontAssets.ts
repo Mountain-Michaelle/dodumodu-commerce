@@ -63,6 +63,7 @@ export type AssetPage = { slug: string; html: string; botCheckEnabled: boolean }
 export type AssetInput = {
   pages: AssetPage[];                 // every published product page, as the build rendered it
   flagshipSlug: string;               // served at "/"
+  productRedirects?: Array<{ from: string; to: string }>; // a product whose address changed keeps answering at the old one (301)
   thankYouHtml: string;
   js: string;
   jsPath: string;                     // "/site.<hash>.min.js"
@@ -173,9 +174,14 @@ export async function buildAssetFiles(input: AssetInput): Promise<Record<string,
 
   // Permanent redirects (Cloudflare static assets read _redirects): an article whose address changed keeps answering at the old one, and
   // the numbered-page address that does not exist ("/blog/page/1/") goes to the archive. Capped at the platform's limit; newest wins.
-  if (input.blog && Object.keys(input.blog.files).length) {
-    const lines = [`/blog/page/1/ /blog/ 301`, ...(input.blog.redirects ?? []).map((r) => `/blog/${r.from}/ /blog/${r.to}/ 301`)];
-    files["_redirects"] = lines.slice(0, 2000).join("\n") + "\n";
+  {
+    const hasBlog = Boolean(input.blog && Object.keys(input.blog.files).length);
+    const lines = [
+      // Only to a page that is really baked: never a redirect into a 404.
+      ...(input.productRedirects ?? []).filter((r) => input.pages.some((p) => p.slug === r.to)).map((r) => `/${r.from}/ /${r.to}/ 301`),
+      ...(hasBlog ? [`/blog/page/1/ /blog/ 301`, ...(input.blog?.redirects ?? []).map((r) => `/blog/${r.from}/ /blog/${r.to}/ 301`)] : []),
+    ];
+    if (lines.length) files["_redirects"] = lines.slice(0, 2000).join("\n") + "\n";
   }
 
   input.onTrimReport?.(trimReport);
