@@ -37,6 +37,16 @@ ok("the control keeps its slot (no layout jump) between idle and building", last
 b = buttons(renderDeploymentStatus({ ...base, liveVersion: "pub_old", state: "FAILED", build: { state: "failed", failedStep: "deploy", steps: [] }, deployError: "x" }, { onRetry: noop }));
 ok("failed: 'Retry Deployment' is offered and enabled", b.some((x) => x.text === "Retry Deployment" && !x.disabled), JSON.stringify(b));
 
+// A finished build while the public page still carries another version: never "rebuilding", says so plainly, Retry offered.
+{
+  const n = renderDeploymentStatus({ ...base, state: "PUBLISHED", liveVersion: "pub_old", build: { state: "verified", steps: [] } }, { onRetry: noop });
+  ok("older page live, no build running: not 'rebuilding'", !/REBUILDING/.test(n.textContent), n.textContent);
+  ok("it says the publish is not live yet and no build is running", /not live yet/.test(n.textContent) && /no build is running/.test(n.textContent));
+  const pz = renderDeploymentStatus({ ...base, state: "PUBLISHED", liveVersion: "pub_old", backgroundJobsPaused: true, build: { state: "verified", steps: [] } }, { onRetry: noop });
+  ok("with background jobs paused it says nothing will rebuild automatically", /paused, so nothing will rebuild it automatically/.test(pz.textContent) && !/paused/.test(n.textContent));
+  ok("and Retry Deployment is offered and enabled", buttons(n).some((x) => x.text === "Retry Deployment" && !x.disabled));
+}
+
 // Marking.
 const txt = (n) => n.textContent;
 ok("an automatic build says it was internally triggered (running)",
