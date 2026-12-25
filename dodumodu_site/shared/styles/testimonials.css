@@ -53,7 +53,9 @@
   .testimonial-card.has-photo .testimonial-image { width: 300px; max-width: 300px; flex: 0 0 300px; }
   /* The text starts at the top of the card, level with the top of the photo (not centred against it). */
   .testimonial-card.has-photo .testimonial-body { flex: 1; width: auto; align-self: flex-start; }
-  .screenshot-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 300px)); justify-content: center; }
+  /* A wrapping, centred row (not a grid): an odd picture out on the last row sits in the middle, never against one side. */
+  .screenshot-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  .screenshot-grid > .testimonial-screenshot { flex: 0 1 300px; width: 300px; max-width: 100%; }
 }
 
 /* Text-only reviews: the initial-letter tile that stands in for a photo.
