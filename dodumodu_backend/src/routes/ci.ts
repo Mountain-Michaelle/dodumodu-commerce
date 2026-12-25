@@ -46,6 +46,7 @@ ciRoute.onError((err, c) => {
 ciRoute.get("/snapshots", async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const rows = await publishesRepo.latestPerProduct(db);
+  const history = await publishesRepo.slugHistory(db);
   const summary = c.req.query("summary") === "1";
   return c.json({
     snapshots: rows.map((r) => {
@@ -55,6 +56,8 @@ ciRoute.get("/snapshots", async (c) => {
         slug: p.product?.slug,
         publishId: r.id,
         publishRef: r.publishRef,
+        // Earlier addresses of this product: the build turns each into a permanent redirect to the current one.
+        previousSlugs: (history.get(r.productId) ?? []).filter((x) => x !== p.product?.slug),
         ...(summary ? {} : { name: p.product?.name, description: p.product?.description, price: p.product?.price, payload: r.payload }),
       };
     }),

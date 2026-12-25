@@ -87,6 +87,21 @@ export const publishesRepo = {
     return rows.filter((r) => (seen.has(r.productId) ? false : (seen.add(r.productId), true)));
   },
 
+  /** Every slug each product was ever published under (oldest first): the source of the old-address redirects. */
+  async slugHistory(db: Db): Promise<Map<number, string[]>> {
+    const rows = await db.select({ productId: productPublishes.productId, payload: productPublishes.payload })
+      .from(productPublishes).orderBy(productPublishes.id);
+    const out = new Map<number, string[]>();
+    for (const r of rows) {
+      const slug = (r.payload as { product?: { slug?: string } } | null)?.product?.slug;
+      if (!slug) continue;
+      const list = out.get(r.productId) ?? [];
+      if (!list.includes(slug)) list.push(slug);
+      out.set(r.productId, list);
+    }
+    return out;
+  },
+
   /** Products that have been published at least once (a draft that was never published must never be published by a side effect). */
   async publishedProductIds(db: Db): Promise<number[]> {
     const rows = await db.selectDistinct({ id: productPublishes.productId }).from(productPublishes);

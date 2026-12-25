@@ -23,6 +23,8 @@ const snapshot = (slug) => ({
 })
 let runtimeConfig = { turnstileSiteKey: '0x4AAAAAAAAAAAAAAA', orderPublicApi: 'rfdgttddj_fggfghhjh', adminBasePath: '/xyz-admin' }
 let runtimeStatus = 200
+let renamed = false // true: ONE product whose slug was changed from glow-serum (the build must not depend on any particular slug)
+const snapshotSet = () => renamed ? [{ ...snapshot('sadoer-set'), previousSlugs: ['glow-serum', 'older-name'] }] : [snapshot('glow-serum'), snapshot('night-cream')]
 // A real (photo-like) WebP, so the AVIF step has something it can really encode and measure.
 const { default: sharp } = await import('sharp')
 const REAL = await (async () => {
@@ -42,7 +44,7 @@ const server = http.createServer((req, res) => {
     return void res.writeHead(404).end('Not found')
   }
   if (req.headers.authorization !== `Bearer ${SECRET}`) { res.writeHead(401).end(); return }
-  if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: [snapshot('glow-serum'), snapshot('night-cream')] }))
+  if (req.url.startsWith('/ci/snapshots')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ snapshots: snapshotSet() }))
   if (/^\/ci\/builds\/[^/]+\/start$/.test(req.url)) { req.resume(); return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}') } // set when the workflow's BUILD_ID is present
   if (req.url.startsWith('/ci/blog')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(fixtureSet()))
   if (req.url === '/ci/runtime-config') return void res.writeHead(runtimeStatus, { 'content-type': 'application/json' }).end(JSON.stringify(runtimeConfig))
@@ -73,6 +75,18 @@ function build(extraArgs = [], env = {}) {
 const ls = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')).sort() : [])
 let failures = 0
 const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`) } catch (e) { failures += 1; console.log(`FAIL  ${name}\n      ${String(e.message).split('\n')[0]}`) } }
+
+// 0) a renamed product: no "glow-serum" anywhere. The build must still succeed, serve the product at "/", and 301 the old addresses.
+renamed = true
+const r0 = await build(['--snapshots'])
+check('a product renamed away from glow-serum still builds (no hard-coded flagship), is served at /, and the old addresses redirect', () => {
+  assert.equal(r0.status, 0, r0.log.slice(-500).replace(/\n/g, ' ; '))
+  assert.ok(existsSync(join(r0.assets, 'sadoer-set/index.html')) && existsSync(join(r0.assets, 'index.html')))
+  const red = readFileSync(join(r0.assets, '_redirects'), 'utf8')
+  assert.match(red, /^\/glow-serum\/ \/sadoer-set\/ 301$/m)
+  assert.match(red, /^\/older-name\/ \/sadoer-set\/ 301$/m)
+})
+renamed = false
 
 // 1) the publish build: everything is emitted and carries the Worker's settings
 const a = await build(['--snapshots'])

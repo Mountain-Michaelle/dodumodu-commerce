@@ -18,6 +18,7 @@ import { renderCartPages } from '../build/render-cart.mjs'
 import { buildBlogModel } from '../build/blog/model.mjs'
 import { renderBlog } from '../build/render-blog.mjs'
 import { buildHomeModel } from '../build/home/model.mjs'
+import { pickFlagshipSlug, productRedirects } from '../build/flagship.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const backendRoot = resolve(__dirname, '..')
@@ -278,7 +279,7 @@ const products = snapshots
   .map((r) => {
     if (!REF.test(r.publishRef ?? '')) throw new Error(`snapshot for ${r.slug} has no valid publish ref (${r.publishRef})`)
     return { id: r.productId, slug: r.slug, name: r.name, description: r.description, price: r.price,
-      publishId: r.publishId, publishRef: r.publishRef, snapshot: r.payload }
+      publishId: r.publishId, publishRef: r.publishRef, previousSlugs: r.previousSlugs ?? [], snapshot: r.payload }
   })
 
 // A run the Worker dispatched (BUILD_ID given) reports what it will build BEFORE rendering, so a failure from here
@@ -326,9 +327,10 @@ const CSP = buildCsp({
 
 // ---------------------------------------------------------------------------
 // 3) Render every product page from its snapshot.
-//    The flagship / is glow-serum.
+//    The flagship (also served at /) is chosen by pickFlagshipSlug: never a hard-coded slug.
 // ---------------------------------------------------------------------------
-const flagshipSlug = 'glow-serum'
+const flagshipSlug = pickFlagshipSlug(products.filter((p) => p.slug && p.snapshot).map((p) => p.slug), process.env.FLAGSHIP_SLUG) ?? 'glow-serum' // no product at all: the empty-catalog page is rendered and the name is never looked up
+console.log(`  flagship (served at /): ${flagshipSlug}`)
 const PRODUCTS = {}
 let flagshipHtml = null
 
@@ -564,6 +566,7 @@ if (runtime && hasBlog) {
 const assetFiles = await buildAssetFiles({
   pages: runtime ? Object.entries(PRODUCTS).map(([slug, p]) => ({ slug, html: p.html, botCheckEnabled: p.botCheckEnabled })) : [],
   flagshipSlug,
+  productRedirects: productRedirects(products),
   home: runtime ? { html: home.html, csp: home.csp, js: homeJs, jsPath: homeJsPath } : undefined,
   blog,
   cart: runtime ? { cartHtml: cartPages.cart.html, doneHtml: cartPages.done.html, csp: cartPages.cart.csp, js: cartJs, jsPath: cartJsPath } : undefined,
