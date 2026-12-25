@@ -280,7 +280,7 @@ console.log(`      (js ${kb(adminParts[0].raw).trim()}, css ${kb(adminParts[1].r
 // css pin moved again: tap-target sizes + hero text that always fits (breadcrumb/footer links, long titles and badges).
 // css pin moved again: no underline on the header button (+1 declaration).
 // css pin moved again: the phone order button floats 10% of the screen height above the bottom edge (percentage, not a fixed 12px).
-const EXPECTED_CUSTOMER = { js: "site.0337b4ba.min.js", css: "site.bd88b90f.min.css" };
+const EXPECTED_CUSTOMER = { js: "site.0337b4ba.min.js", css: "site.8ee6fd55.min.css" };
 for (const [kind, expected] of Object.entries(EXPECTED_CUSTOMER)) {
   const actual = kind === "js" ? siteJsFile : siteCssFile;
   const ok = actual === expected;
