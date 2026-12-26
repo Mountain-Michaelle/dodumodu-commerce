@@ -77,6 +77,14 @@ Replace `YOURSITE.com` with your domain, and `/media/uploads/` with your image p
 wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${1}.wm.webp")
 ```
 
+### The storefront serves images from /media on the main domain
+
+dodumo.com's own pages load their pictures from `dodumo.com/media/uploads/...` (the Worker route), not from `media.dodumo.com`, so the rule above never saw them.
+Production has a second rule, "Watermark direct image links (storefront /media)", that matches host `dodumo.com` and path `/media/uploads/`, and rewrites to the same
+`.wm.webp` twin. It is the safe way round: it fires only when the browser says the picture is being opened as a page (`Sec-Fetch-Dest: document/iframe/embed/object`) or
+hot-linked from another site (`image` + `cross-site`). A browser or proxy that sends no such headers gets the normal picture, so no customer is ever shown a watermark on
+the page. Crawlers and link-preview bots are excluded by name.
+
 ### What each part decides
 
 | Request | Result |
