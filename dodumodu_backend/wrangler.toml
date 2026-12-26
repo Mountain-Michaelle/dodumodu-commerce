@@ -121,6 +121,11 @@ STOREFRONT_DB_FALLBACK = "off"
 AUTH_FROM_EMAIL = "Dodumo Login <login@dodumo.com>"
 ORDERS_FROM_EMAIL = "Dodumo Orders <orders@dodumo.com>"
 ALERTS_FROM_EMAIL = "Dodumo Alerts <alerts@dodumo.com>"
+# Where operational mail goes. These are plain variables (not secrets), so they live here: a deploy replaces whatever
+# was typed in the dashboard with what this file says, and a variable missing here would be wiped on the next push.
+SPAM_ORDER_EMAIL = "michaelnabeau@gmail.com"   # held / spam-suspected orders
+RPF_ALERT_EMAIL = "michaelnabeau@gmail.com"    # reconciliation / payment-failure alerts
+ORDER_BACKUP_EMAIL = "dodumodustores@gmail.com" # a copy of every order
 
 [[r2_buckets]]
 binding = "MEDIA_BUCKET"
