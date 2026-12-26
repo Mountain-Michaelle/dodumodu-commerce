@@ -681,6 +681,7 @@ export function initProductPage({ slug, productId }) {
     }
   }
 
+  const SLOW_DOWN = "You are sending requests very quickly. Please wait a moment, then tap Try again. Your details are safe and nothing was charged.";
   const inWords = (s) => (s < 90 ? "a minute" : `${Math.ceil(s / 60)} minutes`);
 
   /** Worth sending again: a dropped connection, a busy service, a plain rate limit. An intentional refusal (ORDER_NOT_ACCEPTED)
@@ -688,7 +689,7 @@ export function initProductPage({ slug, productId }) {
   // Gateway/timeout answers from a weak network or Cloudflare's edge (408, 502, 504, 52x) are as transient as a dropped connection; the
   // same key makes every retry the SAME order. A plain 500 is a server fault: not retried here (the retry button still offers it).
   const isTransient = (err) => !err.status || err.status === 503 || err.status === 408 || err.status === 502 || err.status === 504 || (err.status >= 520 && err.status <= 524)
-    || (err.status === 429 && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
+    || (err.status === 429 && err.code && err.code !== "ORDER_NOT_ACCEPTED" && err.code !== "PAYMENT_RATE_LIMITED");
   // Each try gets a little longer than the one before: a slow 2G reply is allowed to finish, a dead connection is not waited on forever.
   const ATTEMPT_MS = [12000, 16000, 22000];
   /** Resolves when the browser is back online, or after ms (whichever is first). Only used when the browser says it is offline. */
@@ -711,6 +712,9 @@ export function initProductPage({ slug, productId }) {
       } catch (err) {
         lastErr = err;
         if (err.code === "PAYMENT_RATE_LIMITED") return say(ui.statusEl, ""), offerRetry(err.retryAfterSeconds);
+        // Cloudflare's own speed limit answers 429 with no code (the request never reached us). Retrying at once would only extend it, so
+        // the SAME retry modal says so kindly and counts down. The idempotency key is kept: Try again is the same order.
+        if (err.status === 429 && !err.code) return say(ui.statusEl, ""), offerRetry(err.retryAfterSeconds || 10, SLOW_DOWN);
         if (!isTransient(err)) {
           if (payload.turnstileToken || payload.checkSignal === "failed_click") resetTurnstile();
           // A final answer - retrying will not change it. The attempt is over, so the key goes too: the next submit is a new
@@ -776,7 +780,7 @@ export function initProductPage({ slug, productId }) {
   }
 
   /** The "try again" modal: shown over the form, focused so Enter works, and the submit button is free again. */
-  function offerRetry(wait = 0) {
+  function offerRetry(wait = 0, message = "") {
     retryBanner.dataset.visible = "true";
     submitButton.disabled = false;
     submitButton.dataset.loading = "false";
@@ -785,7 +789,7 @@ export function initProductPage({ slug, productId }) {
     const show = () => {
       const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
       manualRetryButton.disabled = s > 0;
-      retryText.textContent = s ? "Too many unfinished payments. Try again in " + new Date(s * 1000).toISOString().slice(11, 19) + "." : retryDefault;
+      retryText.textContent = s ? (message ? message + " (" + s + "s)" : "Too many unfinished payments. Try again in " + new Date(s * 1000).toISOString().slice(11, 19) + ".") : retryDefault;
       if (!s) clearInterval(tick);
     };
     show();

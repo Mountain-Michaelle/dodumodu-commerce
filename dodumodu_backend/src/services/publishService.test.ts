@@ -1,7 +1,7 @@
 import { contentHashOf } from "./publishRef";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { publishService } from "./publishService";
+import { SeoBlockedError, publishService } from "./publishService";
 import { productsRepo } from "../data/productsRepo";
 import { productPagesRepo } from "../data/productPagesRepo";
 import { testimonialsRepo } from "../data/testimonialsRepo";
@@ -53,7 +53,8 @@ function harness() {
   productsRepo.findBySlug = async () => PRODUCT as never;
   productPagesRepo.forProduct = async () => ({ summaryHtml: "<p>Summary</p>", sectionTitles: { benefits: "Why people love it", testimonials: "What customers say", whatsapp: "Real WhatsApp messages", howToUse: "How to use", faq: "Frequently asked questions", middleCta: "Ready to order?", order: "Place your order", finalCta: "Still thinking?" } }) as never;
   productPagesRepo.save = async () => ({ summaryHtml: "<p>Summary</p>" }) as never;
-  productsRepo.imagesForProduct = async () => [] as never;
+  // A publishable page has a photo with alt text: the SEO gate refuses a publish without one (see seoAudit).
+  productsRepo.imagesForProduct = async () => [{ r2Key: "uploads/hero.jpg", altText: "Radiance glow serum bottle", width: 800, height: 800, variants: [] }] as never;
   testimonialsRepo.listActiveForProduct = async () => [] as never;
   discountTiersRepo.findActive = async () => [] as never;
   paymentRulesRepo.get = async () => ({ codStates: ["Lagos"], codBulkThreshold: 5 }) as never;
@@ -119,6 +120,20 @@ async function withHarness(
 
 const db = {} as never;
 const ok = async () => new Response(null, { status: 204 });
+
+test("a page with no photo, or a photo without alt text, is refused before anything is recorded", async () => {
+  for (const [images, code] of [[[], "no-image"], [[{ r2Key: "u/a.jpg", altText: "", width: 800, height: 800 }], "image-alt-missing"]] as const) {
+    await withHarness(ok, async (ctx) => {
+      productsRepo.imagesForProduct = async () => images as never;
+      await assert.rejects(
+        publishService.publish(db, env("tok"), "glow-serum", "owner@test"),
+        (err: unknown) => err instanceof SeoBlockedError && err.issues.some((i) => i.code === code),
+      );
+      assert.equal(ctx.rows.length, 0, "no snapshot is recorded");
+      assert.equal(ctx.dispatches.length, 0, "no build is started");
+    });
+  }
+});
 
 test("a publish gets a random pub_ + 20 hex ref and a queued build whose id is sent to GitHub", async () => {
   await withHarness(ok, async (ctx) => {
