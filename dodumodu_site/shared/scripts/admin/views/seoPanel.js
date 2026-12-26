@@ -19,6 +19,23 @@ function counter(range) {
   };
 }
 
+/** The score, the problems that block publishing, the advice, and the checks that passed, as one block. */
+export function auditNode(audit) {
+  const list = (items, kind, heading) => {
+    if (!items.length) return null;
+    return el("div", { class: `seo-issues seo-${kind}` }, el("h5", { text: heading }),
+      el("ul", {}, items.map((i) => el("li", {}, el("strong", { text: `${i.message} ` }), el("span", { class: "hint", text: i.fix })))));
+  };
+  return el("div", {},
+    typeof audit.score === "number" ? el("div", { class: `seo-score seo-${String(audit.grade).replace(/\s+/g, "-")}` },
+      el("strong", { class: "seo-score-num", text: String(audit.score) }),
+      el("span", { text: ` / 100 · ${GRADE_LABEL[audit.grade] || audit.grade}` })) : null,
+    list(audit.errors, "errors", `Blocks publishing (${audit.errors.length})`),
+    list(audit.warnings, "warnings", `Worth fixing (${audit.warnings.length})`),
+    audit.passed && audit.passed.length ? el("details", {}, el("summary", { text: `${audit.passed.length} checks passed` }),
+      el("ul", {}, audit.passed.map((p) => el("li", { text: String(p).replace(/-/g, " ") })))) : null);
+}
+
 /**
  * "Search & Google": the focus keyword and structured-data facts (stored in the page's storefront.seo), a live Google result
  * preview, and the server's SEO score for the SAVED page (the same audit a Publish is judged on).
@@ -52,23 +69,7 @@ export function seoPanel(seo, { product }) {
       hint ? el("span", { class: "hint", text: hint }) : null);
   }
 
-  function showAudit(audit) {
-    clear(result);
-    result.append(
-      el("div", { class: `seo-score seo-${String(audit.grade).replace(/\s+/g, "-")}` },
-        el("strong", { class: "seo-score-num", text: String(audit.score) }),
-        el("span", { text: ` / 100 · ${GRADE_LABEL[audit.grade] || audit.grade}` })));
-    const list = (items, kind, heading) => {
-      if (!items.length) return null;
-      return el("div", { class: `seo-issues seo-${kind}` }, el("h5", { text: heading }),
-        el("ul", {}, items.map((i) => el("li", {}, el("strong", { text: `${i.message} ` }), el("span", { class: "hint", text: i.fix })))));
-    };
-    result.append(
-      list(audit.errors, "errors", `Blocks publishing (${audit.errors.length})`),
-      list(audit.warnings, "warnings", `Worth fixing (${audit.warnings.length})`),
-      audit.passed.length ? el("details", {}, el("summary", { text: `${audit.passed.length} checks passed` }),
-        el("ul", {}, audit.passed.map((p) => el("li", { text: String(p).replace(/-/g, " ") })))) : null);
-  }
+  function showAudit(audit) { clear(result); result.append(auditNode(audit)); }
 
   const check = el("button", { class: "button", type: "button", text: "Check SEO", onclick: async () => {
     check.disabled = true; check.textContent = "Checking…";

@@ -1,6 +1,7 @@
 import { el, mount, clear, formatNaira, formatDateTime, toWireTimestamp, clipped } from "../dom.js";
 import { api, ApiError, qs } from "../api.js";
 import { openPageContentEditor } from "./pageContent.js";
+import { auditNode } from "./seoPanel.js";
 import {
   adminTable, adminSearch, adminFilters, adminPagination, resultCount, adminField,
   fieldset, saveBar, readForm, applyFieldErrors, actionButtons, statusBadge, toast,
@@ -692,7 +693,21 @@ function publishOutcome(result) {
   };
 }
 
+/** Shown instead of the publish confirmation when the page has SEO errors: what is wrong, how to fix it, and a button to the editor. */
+function blockedBySeo(product, audit) {
+  const modal = openModal({ title: `Fix these before publishing ${product.name}`, render: () => el("div", {},
+    el("p", { text: "Google needs these on every product page, so a page without them is not published. Nothing was changed." }),
+    auditNode({ score: audit.score, grade: audit.grade, errors: audit.errors, warnings: [], passed: [] }),
+    el("div", { class: "seo-actions" },
+      el("button", { class: "button button-primary", type: "button", text: "Open page content", onclick: () => { modal.close(); openPageContentEditor(product, { onPublish: openPublish }); } }),
+      el("button", { class: "button", type: "button", text: "Close", onclick: () => modal.close() }))) });
+  return modal;
+}
+
 async function openPublish(product) {
+    // Check the saved page first: a page that would be refused never reaches the confirmation.
+    const audit = await api.get(`/products/${product.id}/seo`).catch(() => null);
+    if (audit && audit.errors && audit.errors.length) return blockedBySeo(product, audit);
     const history = await api.get(`/products/${product.id}/publishes`).catch(() => ({ publishes: [] }));
     const list = history.publishes || [];
 
@@ -701,6 +716,7 @@ async function openPublish(product) {
       confirmLabel: "Publish now",
       body: el("div", {},
         el("p", { text: "This captures the current draft as a new snapshot. Customers see it once the site is rebuilt." }),
+        audit && audit.warnings && audit.warnings.length ? auditNode({ score: audit.score, grade: audit.grade, errors: [], warnings: audit.warnings, passed: [] }) : null,
         list.length
           ? el("div", {},
             el("h3", { class: "dialog-subhead", text: "Previous publishes" }),
@@ -726,6 +742,8 @@ async function openPublish(product) {
     } catch (err) {
       // Only reachable when the PUBLISH itself failed - the snapshot was never
       // written - which is genuinely an error and genuinely different.
+      // The server's own SEO gate (the page changed since the check above): the same window, with the reasons.
+      if (err && err.status === 422 && err.issues) return blockedBySeo(product, { errors: err.issues });
       toastError(err);
     }
   }
