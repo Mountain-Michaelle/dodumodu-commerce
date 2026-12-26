@@ -865,7 +865,7 @@ async function loadDeploymentStatus(product, host) {
           // already in the library. Without the second, every product that wanted
           // the same shot uploaded its own copy and the library filled with
           // near-duplicates while the originals sat unreferenced.
-          adminImageUploader({
+          adminImageUploader({ protectNew: true,
             productId: product.id,
             onUploaded: (media) => {
               images.push({ id: null, r2Key: media.r2Key, altText: "", displayOrder: images.length });

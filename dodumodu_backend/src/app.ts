@@ -21,7 +21,7 @@ import { productPageHandler, richCopyHandler } from "./routes/productPage";
 import { livePage, liveSlugs } from "./services/livePage";
 import { PUBLIC_ORIGIN_HEADER } from "./auth/public-origin";
 import { authRoute as adminAuthRoute, adminRoute as adminAuthAdminRoute } from "./auth/routes";
-import { adminBasePath, isLegacyAdminPath, rewriteAdminHtml } from "./config/adminBase";
+import { adminBasePath, isLegacyAdminPath, rewriteAdminHtml, withImageBase } from "./config/adminBase";
 import { loadSession } from "./auth/middleware";
 import { adminAuthEnabled } from "./auth/config";
 import { ADMIN_CONSOLE_HTML } from "./generated/adminPages";
@@ -230,7 +230,7 @@ async function adminNamespaceDispatcher(c: Context<{ Bindings: Env }>, next: Nex
         const session = await loadSession(c as never);
         if (session) {   // any signed-in operator: the console shows each role only the sections it holds
           const base = active;
-          return c.html(rewriteAdminHtml(ADMIN_CONSOLE_HTML, base), 200);
+          return c.html(withImageBase(rewriteAdminHtml(ADMIN_CONSOLE_HTML, base), c.env.IMAGE_DELIVERY_BASE), 200);
         }
       }
       return c.redirect(`${active}/sign-in/`, 302);

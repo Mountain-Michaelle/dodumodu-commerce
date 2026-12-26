@@ -116,3 +116,14 @@ export function rewriteAdminHtml(html: string, base: string): string {
 export function rewriteAdminJs(js: string, _base: string): string {
   return js;
 }
+
+/**
+ * The admin console is built once with the local default (`window.IMAGE_DELIVERY_BASE="/media"`). In production images are served from
+ * their own domain (IMAGE_DELIVERY_BASE=https://media...), and that is where the watermark rule lives, so the console must use it:
+ * the Media page's live links, its "Check protection" and the watermark drawing all go through this address. Left at "/media" they
+ * would hit the Worker's own image route, which never sees the rule, and protection would look broken.
+ */
+export function withImageBase(html: string, imageBase: string | undefined): string {
+  if (!imageBase || imageBase === "/media") return html;
+  return html.replace(/window\.IMAGE_DELIVERY_BASE=("[^"]*")/, () => `window.IMAGE_DELIVERY_BASE=${JSON.stringify(imageBase)}`);
+}
