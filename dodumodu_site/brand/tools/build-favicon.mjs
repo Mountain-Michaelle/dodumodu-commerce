@@ -16,9 +16,9 @@ const png = (size) => sharp(svg, { density: 384 }).resize(size, size).png({ comp
 for (const n of [32, 48, 96, 192, 512]) writeFileSync(join(OUT, `favicon-${n}.png`), await png(n))
 
 // iOS: an opaque square (it rounds the corners itself); the badge is the same amber as the tile, so there is no visible seam.
-const badge = await sharp(svg, { density: 384 }).resize(156, 156).png().toBuffer()
+const badge = await sharp(svg, { density: 384 }).resize(172, 172).png().toBuffer()
 writeFileSync(join(OUT, 'apple-touch-icon.png'), await sharp({ create: { width: 180, height: 180, channels: 4, background: AMBER } })
-  .composite([{ input: badge, left: 12, top: 12 }]).png({ compressionLevel: 9, palette: true }).toBuffer())
+  .composite([{ input: badge, left: 4, top: 4 }]).png({ compressionLevel: 9, palette: true }).toBuffer())
 
 // favicon.ico: PNG-in-ICO (16, 32, 48), which every current browser reads; crawlers that ask for /favicon.ico get the same art.
 const sizes = [16, 32, 48]
