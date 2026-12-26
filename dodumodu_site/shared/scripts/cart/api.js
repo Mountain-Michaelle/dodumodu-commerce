@@ -9,6 +9,8 @@ async function call(path, init) {
   catch (e) { return { ok: false, status: 0, data: { error: "network", message: "No connection. Check your network and try again." } }; }
   let data = null;
   try { data = await res.json(); } catch (e) { /* not JSON */ }
+  // Cloudflare's speed limit answers 429 with a page, not JSON: say it kindly instead of showing a bare failure.
+  if (res.status === 429 && !(data && data.error)) data = { error: "rate_limited", message: "You are sending requests very quickly. Please wait a few seconds and try again. Nothing was charged." };
   return { ok: res.ok, status: res.status, data: data || {} };
 }
 const toItems = (lines) => lines.map((l) => ({ slug: l.slug, quantity: l.qty, packageId: l.pkg || undefined }));
