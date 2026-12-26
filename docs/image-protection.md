@@ -17,7 +17,7 @@ clean file the page downloaded, and a screenshot is always possible; no website 
 Media page -> tick images (or the heading checkbox for the whole page) -> the bar that appears shows **Protect** / **Leave open** / **Clear**. The selection survives paging and search until cleared.
 Protected images show a dark padlock badge on the thumbnail and a **Protected** label; the rest say **Open**.
 
-- **New uploads are open by default.** (Pass `protectNew: true` to `adminImageUploader` to make a screen protect its uploads instead.)
+- **New product, review and Media-page uploads are protected by default** (blog and category uploads stay open). Pass `protectNew: true` to `adminImageUploader` to protect other screens.
 - The Cloudflare rule cannot tell which images are protected, so it sends EVERY direct open to the twin (`key.wm.webp`). What differs is what the twin holds:
   protected = the watermarked copy drawn in your browser; open = a plain copy of the image made by the server. An open image therefore costs one extra
   stored file the size of the image. Switching an image either way rewrites its twin (cached for an hour, not a year, so a change shows within an hour).
@@ -89,6 +89,8 @@ wildcard_replace(http.request.uri.path, "/media/uploads/*.*", "/media/uploads/${
 | WhatsApp / Facebook / Google / Telegram link previews and crawlers | clean image (so previews stay clean) |
 
 **SEO check after adding it:** Search Console -> URL Inspection -> a product page -> Test live URL -> View tested page; the screenshot and images should load normally.
+
+**The console must use the image domain.** The Worker puts `IMAGE_DELIVERY_BASE` (for example `https://media.dodumo.com`) into the console page, so the Media page's live links and **Check protection** go through the Cloudflare rule. If that variable were `/media`, they would use the Worker's own image route, which never sees the rule, and protection would look broken.
 
 **Check it:** Media page -> **Check protection** (it tests a protected image) says whether the rule is turning a direct fetch into the watermarked copy.
 

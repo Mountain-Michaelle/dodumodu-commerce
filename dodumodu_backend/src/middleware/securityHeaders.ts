@@ -46,7 +46,7 @@ export async function htmlCsp(html: string, imageOrigin = ""): Promise<string> {
     "style-src-attr 'unsafe-inline'",
     `img-src 'self' data: blob: ${imageOrigin}`.trim(),
     "font-src 'self' data:",
-    "connect-src 'self'",
+    `connect-src 'self' ${imageOrigin}`.trim(),
     "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'self'",

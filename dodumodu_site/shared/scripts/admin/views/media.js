@@ -338,7 +338,7 @@ export function mediaView({ shell, identity }) {
               can("media:write") ? el("p", { class: "muted list-hint", text: "Protected images show a watermarked copy when their link is opened directly. Tick images to change them." }) : null),
                         el("div", { class: "list-head-actions" },
             can("media:write") ? el("button", { type: "button", class: "button button-small", text: "Check protection", onclick: (e) => checkProtection(e.currentTarget) }) : null,
-            can("media:write") ? adminImageUploader({
+            can("media:write") ? adminImageUploader({ protectNew: true,
               onUploaded: () => { toast("Image uploaded", "success"); load(); },
             }) : null)),
           can("media:write") ? (bar = el("div", { class: "select-bar", role: "toolbar", "aria-label": "Image protection" })) : null,

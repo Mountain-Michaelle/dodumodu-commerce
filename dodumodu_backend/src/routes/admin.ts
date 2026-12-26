@@ -39,6 +39,7 @@ import { errorShape } from "../shared/httpError";
 import {
   adminBasePath,
   rewriteAdminHtml,
+  withImageBase,
   rewriteAdminJs,
 } from "../config/adminBase";
 import { parseListQuery, pageMeta } from "../shared/listQuery";
@@ -126,7 +127,7 @@ function namespaceHtml(html: string, env: Env): string {
     ENVIRONMENT: env.ENVIRONMENT,
     ADMIN_BASE_PATH: env.ADMIN_BASE_PATH,
   });
-  return active ? rewriteAdminHtml(html, active) : html;
+  return withImageBase(active ? rewriteAdminHtml(html, active) : html, env.IMAGE_DELIVERY_BASE);
 }
 
 function namespaceJs(js: string, env: Env): string {

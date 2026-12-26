@@ -101,11 +101,11 @@ export function testimonialsView({ shell, identity }) {
             el("div", { class: "shot-list" }, ...shots.map((shot, i) => el("div", { class: "uploader-row" },
               el("div", { class: "image-preview" }, el("img", { class: "picker-thumb", src: `${imageBase()}/${shot.r2Key}`, alt: "", loading: "lazy" })),
               // Change: replace THIS image with another upload.
-              adminImageUploader({ label: "Change image", onUploaded: (media, dims) => { shots[i] = toShot(media, dims); paintImageRow(); } }),
+              adminImageUploader({ label: "Change image", protectNew: true, onUploaded: (media, dims) => { shots[i] = toShot(media, dims); paintImageRow(); } }),
               (isNew || i > 0) ? el("button", { class: "button button-small", type: "button", text: "Remove", onclick: () => { shots.splice(i, 1); paintImageRow(); } }) : null))),
             room > 0
               ? el("div", { class: "uploader-row" },
-                adminImageUploader({
+                adminImageUploader({ protectNew: true,
                   max: room,
                   label: shots.length ? "Upload more images…" : (shotLimit() > 1 ? "Choose images…" : "Choose image…"),
                   onUploaded: (media, dims) => { if (shots.length < shotLimit()) { shots.push(toShot(media, dims)); paintImageRow(); } },
@@ -132,7 +132,7 @@ export function testimonialsView({ shell, identity }) {
               ? el("div", { class: "image-preview" },
                 el("img", { class: "picker-thumb", src: `${imageBase()}/${item.r2Key}`, alt: "", loading: "lazy" }))
               : el("span", { class: "muted", text: "No image chosen" }),
-            adminImageUploader({
+            adminImageUploader({ protectNew: true,
               label: item.r2Key ? "Change image" : "Choose image…",
               onUploaded: (media) => { item.r2Key = media.r2Key; paintImageRow(); },
             }),
