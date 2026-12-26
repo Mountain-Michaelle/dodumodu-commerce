@@ -22,6 +22,8 @@ export class ApiError extends Error {
     this.fields = extra.fields || null;
     this.action = extra.action || null;
     this.current = extra.current;
+    // A refused publish (422) carries the SEO problems: [{ code, field, message, fix }].
+    this.issues = Array.isArray(extra.issues) ? extra.issues : null;
   }
 
   /** True when the row moved under the operator and the only fix is to reload it. */
