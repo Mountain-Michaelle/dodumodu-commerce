@@ -117,7 +117,7 @@ STOREFRONT_DB_FALLBACK = "off"
 # `npm run check:config` and the test suite fail if a secret or a FILL-IN placeholder appears below.
 # =============================================================================
 # Sender addresses, one per kind of mail, all on the Resend-verified dodumo.com domain (plain address or "Name <address>").
-# A missing ORDERS/ALERTS value falls back to AUTH_FROM_EMAIL. Recipients (ORDER_BACKUP_EMAIL, SPAM_ORDER_EMAIL, RPF_ALERT_EMAIL) are secrets.
+# A missing ORDERS/ALERTS value falls back to AUTH_FROM_EMAIL. Recipients (ORDER_BACKUP_EMAIL, SPAM_ORDER_EMAIL, RPF_ALERT_EMAIL) are plain variables set further down.
 AUTH_FROM_EMAIL = "Dodumo Login <login@dodumo.com>"
 ORDERS_FROM_EMAIL = "Dodumo Orders <orders@dodumo.com>"
 ALERTS_FROM_EMAIL = "Dodumo Alerts <alerts@dodumo.com>"
