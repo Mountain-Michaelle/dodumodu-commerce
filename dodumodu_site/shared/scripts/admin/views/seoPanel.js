@@ -63,9 +63,9 @@ export function seoPanel(seo, { product }) {
     descCount.update((product.seoDescription || "").trim().length);
   }
 
-  function text(key, label, hint, max) {
+  function text(key, label, hint, max, placeholder) {
     return el("label", { class: "field" }, el("span", { class: "field-label", text: label }),
-      el("input", { class: "input", type: "text", value: state[key], maxlength: max, oninput: (e) => { state[key] = e.target.value; } }),
+      el("input", { class: "input", type: "text", value: state[key], maxlength: max, placeholder: placeholder || "", oninput: (e) => { state[key] = e.target.value; } }),
       hint ? el("span", { class: "hint", text: hint }) : null);
   }
 
@@ -79,22 +79,22 @@ export function seoPanel(seo, { product }) {
   } });
 
   root.append(
-    el("p", { class: "form-note", text: "What Google shows for this page. Errors below block publishing; warnings are advice. Save the draft first: the check reads the saved page." }),
+    el("p", { class: "form-note", text: "Errors block publishing; warnings are advice. Save the draft first, then check." }),
     el("div", { class: "seo-serp", "aria-label": "Google result preview" }, previewUrl, previewTitle, previewDesc),
     el("div", { class: "seo-counts" }, el("span", { text: "Title " }), titleCount.node, el("span", { text: " · Description " }), descCount.node,
-      el("span", { class: "hint", text: " (edit both under Product > Search engine listing)" })),
+      el("span", { class: "hint", text: " (edit under Product)" })),
     el("div", { class: "field-grid field-grid-2" },
-      text("focusKeyword", "Focus keyword", "The phrase shoppers type, e.g. “collagen serum Nigeria”. It should appear in the title, description, URL and a photo's alt text.", 80),
-      text("brand", "Brand", "Shown as the product's brand in search results. Default: Dodumo.", 60),
-      text("gtin", "Barcode (GTIN)", "Optional. Digits only (8, 12, 13 or 14). Helps Google match the product.", 14),
-      text("mpn", "Manufacturer part number", "Optional.", 60),
+      text("focusKeyword", "Focus keyword", "The phrase shoppers search. Use it in title, description and alt text.", 80, "e.g. collagen serum Nigeria"),
+      text("brand", "Brand", "Shown in search results. Default: Dodumo.", 60, "e.g. Dodumo"),
+      text("gtin", "Barcode (GTIN)", "Optional. Digits only: 8, 12, 13 or 14.", 14, "e.g. 6001234567890"),
+      text("mpn", "Manufacturer part number", "Optional.", 60, "e.g. DSR-30ML"),
       el("label", { class: "field" }, el("span", { class: "field-label", text: "Availability shown on Google" }),
         el("select", { class: "input", onchange: (e) => { state.availability = e.target.value; } },
           AVAILABILITY.map(([value, label]) => el("option", { value, text: label, selected: state.availability === value })))),
       el("label", { class: "field field-check" },
         el("input", { type: "checkbox", checked: state.noindex, onchange: (e) => { state.noindex = e.target.checked; } }),
         el("span", { text: " Hide this page from Google (noindex)" }),
-        el("span", { class: "hint", text: "Also removes it from the sitemap. Takes effect after you publish." }))),
+        el("span", { class: "hint", text: "Also leaves the sitemap. Applies after you publish." }))),
     el("div", { class: "seo-actions" }, check), result);
   paint();
   return {

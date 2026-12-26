@@ -161,7 +161,7 @@ export function seoAudit(snapshot) {
   // --- blocking ---
   check(images.length > 0, 'error', { code: 'no-image', field: 'images', message: 'The page has no product image.', fix: 'Add at least one clear product photo: it is what Google and WhatsApp show next to the page.' })
   const noAlt = images.filter((i) => !text(i?.altText)).length
-  check(noAlt === 0, 'error', { code: 'image-alt-missing', field: 'images', message: `${noAlt} image${noAlt === 1 ? ' has' : 's have'} no alt text.`, fix: 'Describe each photo in a few words ("Sadoer collagen face cream jar on a white table"). Alt text is how Google Images finds the product.' })
+  check(noAlt === 0, 'error', { code: 'image-alt-missing', field: 'images', message: `${noAlt} image${noAlt === 1 ? ' has' : 's have'} no alt text.`, fix: 'Describe each photo briefly, e.g. "collagen face cream jar". Google Images finds products by alt text.' })
   check(description.length > 0, 'error', { code: 'description-missing', field: 'seoDescription', message: 'The page has no description for search results.', fix: 'Write a 110-160 character SEO description.' })
   check(Number(p.price) > 0 || list(p.packageOptions).some((x) => Number(x?.price) > 0), 'error', { code: 'price-missing', field: 'price', message: 'The product has no price.', fix: 'Set a price: without one, Google cannot show the product as buyable.' })
   const unnamed = list(p.packageOptions).filter((x) => !text(x?.label)).length

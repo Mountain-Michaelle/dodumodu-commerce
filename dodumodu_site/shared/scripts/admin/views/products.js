@@ -524,8 +524,8 @@ export function productsView({ shell, identity, onNavigate }) {
         }),
       ] }),
       fieldset({ legend: "Search engine listing", columns: 2, fields: [
-        adminField({ name: "seoTitle", label: "SEO title", value: product.seoTitle || "" }),
-        adminField({ name: "seoDescription", label: "SEO description", value: product.seoDescription || "", type: "textarea" }),
+        adminField({ name: "seoTitle", label: "SEO title", value: product.seoTitle || "", placeholder: "30–60 characters, e.g. Collagen Serum Nigeria - Glow Skin Fast | Dodumo", hint: "The blue link on Google. Put the main keyword first." }),
+        adminField({ name: "seoDescription", label: "SEO description", value: product.seoDescription || "", type: "textarea", placeholder: "110–160 characters: what it is, the benefit, delivery and pay on delivery.", hint: "The grey text under the link on Google." }),
       ] }),
       packages.node,
       isNew ? null : (discountsSection = el("div", { class: "form-section" },
